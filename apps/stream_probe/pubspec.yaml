@@ -1,0 +1,21 @@
+name: stream_probe
+description: Local VNVault playback diagnostics.
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  gstreamer_flutter: ^0.1.0
+  material_ui: ^1.11.0
+  selkies_dart: ^0.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/bars.h264

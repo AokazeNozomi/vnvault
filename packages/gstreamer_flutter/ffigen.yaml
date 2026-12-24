@@ -1,0 +1,12 @@
+name: PacketBindings
+description: Packet input into the native GStreamer player.
+output: lib/src/bindings.g.dart
+headers:
+  entry-points:
+    - native/packet.h
+  include-directives:
+    - native/packet.h
+exclude-all-by-default: true
+functions:
+  include:
+    - stream_push_packet

@@ -1,0 +1,25 @@
+name: gstreamer_flutter
+description: Native H.264 and Opus packet playback in a Flutter texture.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.4
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  ffigen: ^23.0.0
+flutter:
+  plugin:
+    platforms:
+      windows:
+        pluginClass: GstreamerFlutterPlugin
+      linux:
+        pluginClass: GstreamerFlutterPlugin
+      ios:
+        pluginClass: GstreamerFlutterPlugin
