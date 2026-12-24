@@ -33,7 +33,7 @@ const guide = (name, title, body) => writeFile(
   '---\ntitle: ' + JSON.stringify(title) + '\n---\n\n' + body.trim() + '\n',
 );
 for (const [slug, file] of Object.entries({
-  saves: '../saves.md', privacy: '../privacy.md', extensions: '../extensions/README.md',
+  saves: '../saves.md', privacy: '../privacy.md', linux: '../linux.md', extensions: '../extensions/README.md',
 })) {
   const source = await read(file);
   const heading = source.match(/^# ([^\r\n]+)/);

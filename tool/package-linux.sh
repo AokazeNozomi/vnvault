@@ -19,6 +19,7 @@ for file in vnvault lib/libapp.so lib/libflutter_linux_gtk.so lib/libgstreamer_f
   fi
 done
 test -x "$bundle/vnvault"
+install -m 0755 ../../tool/prepare-prefix.sh "$bundle/prepare-prefix.sh"
 # Resolve the complete dependency graph from the executable. Flutter's
 # engine is already loaded by the time its plugins request it.
 deps=$(env -u LD_LIBRARY_PATH ldd "$bundle/vnvault")

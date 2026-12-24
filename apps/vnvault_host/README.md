@@ -21,6 +21,28 @@ Run the agent under a supervisor that tears down the entire process tree and dis
 
 The agent advertises availability by authenticated polling. The server forwards only a registered ID and an operation. The agent suspends the game, revokes the previous viewer, selects the requested transport and returns a fresh controller credential. A late disconnect carries the old lease and cannot interrupt a newer connection. Sessions are in memory. Losing the broker, host or display can lose unsaved progress. A fresh server rejects orphaned sessions. A paused game still requires the host filesystem.
 
+### Linux compatibility profiles
+
+An entry in `HOST_TITLES` can also use the launcher's Linux profile format. Assign each title its own prefix. A profile launches the executable from its containing directory and passes arguments directly. The `bin` directory defaults to `/usr/bin`. Choose a trusted directory containing your runner and any Gamescope executable. Set `runner` to `wine` or `umu`. A custom `protonPath` applies to UMU. If the game ID is in `HOST_SAVE_PATHS`, the optional title also enables matching Windows user directories under the prefix.
+
+```json
+{
+  "1": {
+    "title": "Example",
+    "executable": "/games/example/reader.exe",
+    "prefix": "/prefixes/example",
+    "runner": "umu",
+    "protonPath": "/opt/proton/GE-Proton",
+    "japanese": true,
+    "dxvk": true,
+    "gamescope": false,
+    "arguments": []
+  }
+}
+```
+
+See [Linux setup](../../docs/linux.md) for prefix checks. Verify the process tree before relying on suspension.
+
 ## Standalone verification setup
 
 1. Use a disposable Linux environment with its own display, Selkies 2.3.1 in secure WebSocket mode, Dart 3.14, /proc, /bin/sh and /usr/bin/setsid. Run the game as an unprivileged user. Keep the server and supervisor control plane on loopback. Keep unrelated windows and private data off this display.

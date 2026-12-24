@@ -12,6 +12,8 @@ Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a 
 
 ## Playing
 
+See [Linux and Steam Deck setup](../../docs/linux.md) for per-game prefixes, Japanese text and video troubleshooting.
+
 - Install adds a resumable task. Downloads lists pending and paused tasks. Retry after resolving an error. Patches applies a server-provided overlay to a new revision. Roll back selects the previous installed revision.
 - Play runs the local game on desktop. Linux needs a working UMU and Proton or Wine environment. Adjust the runtime settings before launch. Closing a running local game by locking can lose unsaved progress.
 - Save locations lets you choose a local Ludusavi manifest and enter the exact name of the game in that manifest. Use a trusted file. The selected rules replace automatic discovery for this game and installation. Registry synchronization is disabled in the launcher.

@@ -8,7 +8,7 @@ export default defineConfig({
       title: 'VNVault',
       sidebar: [
         { label: 'Start here', slug: '' },
-        { label: 'Guides', items: ['downloads', 'generated/privacy', 'generated/saves', 'generated/extensions'] },
+        { label: 'Guides', items: ['downloads', 'generated/linux', 'generated/privacy', 'generated/saves', 'generated/extensions'] },
         { label: 'Reference', items: [
           'generated/rpc',
           { label: 'HTTP · Scalar', link: '/http/' },

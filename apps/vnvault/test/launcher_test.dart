@@ -107,9 +107,12 @@ void main() {
       expect(find.text('Bright Skies'), findsOneWidget);
       expect(find.textContaining('Private'), findsNothing);
       expect(tester.takeException(), isNull);
+      // Flutter's test font shadows rasterize differently on Linux. Keep
+      // exact pixel comparisons per engine target instead of a tolerance.
+      final platform = Platform.isLinux ? 'linux/' : '';
       await expectLater(
         find.byType(Home),
-        matchesGoldenFile('goldens/library_$width.png'),
+        matchesGoldenFile('goldens/${platform}library_$width.png'),
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();

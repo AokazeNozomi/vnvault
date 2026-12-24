@@ -54,6 +54,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 5
       - run: pwsh -NoProfile -File tool/test_playnite.ps1
+      - run: bash tool/test-prefix.sh
       - run: dart tool/check_server.dart
       - name: Compile host
         run: dart compile exe apps/vnvault_host/bin/agent.dart -o "$RUNNER_TEMP/vnvault-agent"

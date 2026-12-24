@@ -6,6 +6,7 @@ import 'package:vnvault_host/linux_game.dart';
 import 'package:vnvault_host/selkies_display.dart';
 import 'package:vnvault_host/session.dart';
 import 'package:vnvault_client/saves.dart';
+import 'package:vnvault_client/linux_profile.dart';
 import 'package:vnvault_client/vnvault_client.dart'
     show Client, ClientAuthKeyProvider;
 
@@ -31,8 +32,7 @@ Future<void> main() async {
       (jsonDecode(
         await File(_env('HOST_TITLES')).readAsString(),
       ) as Map<String, dynamic>).map(
-        (id, argv) =>
-            MapEntry(int.parse(id), (argv as List<dynamic>).cast<String>()),
+        (id, value) => MapEntry(int.parse(id), HostedTitle.parse(value)),
       );
   final paths =
       (jsonDecode(Platform.environment['HOST_SAVE_PATHS'] ?? '{}')
@@ -94,7 +94,7 @@ class Agent {
   final Client client;
   final Map<int, String> paths;
   final String id, secret;
-  final Map<int, List<String>> titles;
+  final Map<int, HostedTitle> titles;
   final SelkiesDisplay display;
   SaveSync? _sync;
   bool exiting = false;
@@ -129,12 +129,15 @@ class Agent {
       return {'ack': ack};
     }
     if (action == 'start' && _game == null && titles.containsKey(entry)) {
+      final title = titles[entry]!;
       if (paths[entry] case final String directory) {
         final sync = SaveSync.withRequest(
           (game, request) => client.hostAgent.sync(id, secret, game, request),
           entry,
           directory,
           profile: '${client.host}|$id',
+          prefix: title.environment['WINEPREFIX'],
+          title: title.label,
         );
         try {
           await sync.beforeLaunch();
@@ -143,7 +146,11 @@ class Agent {
         }
         _sync = sync;
       }
-      final game = await LinuxGame.start(titles[entry]!);
+      final game = await LinuxGame.start(
+        title.command,
+        environment: title.environment,
+        workingDirectory: title.directory,
+      );
       _game = game;
       _session = Session(display, game);
       _entry = entry;

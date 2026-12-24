@@ -2,28 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:vnvault_client/linux_profile.dart';
 
 import '../vault/windows_job.dart';
 
 part 'steam.dart';
 
-class LaunchProfile {
-  const LaunchProfile({
-    this.wine = false,
-    this.protonPath,
-    this.japanese = true,
-    this.dxvk = true,
-    this.gamescope = false,
-    this.arguments = const [],
-  });
-
-  final bool wine;
-  final String? protonPath;
-  final bool japanese;
-  final bool dxvk;
-  final bool gamescope;
-  final List<String> arguments;
-}
+typedef LaunchProfile = LinuxProfile;
 
 class GameProcess {
   GameProcess._(this.exitCode, this._stop);
@@ -145,7 +130,6 @@ class GameRuntime {
       return GameProcess._(job.exitCode, job.stop);
     }
 
-    final runtime = profile.wine ? 'wine' : 'umu-run';
     final env = <String, String>{
       for (final key in [
         'USER',
@@ -164,13 +148,7 @@ class GameRuntime {
         'LD_LIBRARY_PATH',
       ])
         if (Platform.environment[key] case final String value) key: value,
-      'WINEPREFIX': prefix.absolute.path,
-      if (profile.japanese) ...{'LANG': 'ja_JP.UTF-8', 'LC_ALL': 'ja_JP.UTF-8'},
-      if (!profile.dxvk) 'PROTON_USE_WINED3D': '1',
-      if (!profile.wine) ...{
-        'GAMEID': 'umu-default',
-        'PROTONPATH': profile.protonPath ?? 'GE-Proton',
-      },
+      ...profile.environment(prefix.absolute.path),
       if (mount != null) ...{
         'XDG_CACHE_HOME': p.join(mount.path, 'cache'),
         'XDG_CONFIG_HOME': p.join(mount.path, 'config'),
@@ -201,12 +179,7 @@ class GameRuntime {
     if (generation != _generation) throw StateError('Runtime locked');
     final process = await Process.start(
       '/usr/bin/setsid',
-      [
-        if (profile.gamescope) ...['gamescope', '--'],
-        runtime,
-        path,
-        ...profile.arguments,
-      ],
+      profile.command(path),
       workingDirectory: install,
       includeParentEnvironment: false,
       environment: env,

@@ -18,7 +18,11 @@ final class LinuxGame implements Game {
   int get id => _process.pid;
   Future<int> get exitCode => _process.exitCode;
 
-  static Future<LinuxGame> start(List<String> command) async {
+  static Future<LinuxGame> start(
+    List<String> command, {
+    Map<String, String> environment = const {},
+    String? workingDirectory,
+  }) async {
     if (!Platform.isLinux ||
         command.isEmpty ||
         !command.first.startsWith('/')) {
@@ -30,6 +34,7 @@ final class LinuxGame implements Game {
       '/usr/bin/setsid',
       ['/bin/sh', '-c', r'kill -STOP "$$"; exec "$@"', 'vnvault', ...command],
       includeParentEnvironment: false,
+      workingDirectory: workingDirectory,
       environment: {
         for (final key in [
           'PATH',
@@ -43,6 +48,7 @@ final class LinuxGame implements Game {
           'WAYLAND_DISPLAY',
         ])
           if (Platform.environment[key] case final String value) key: value,
+        ...environment,
       },
     );
     final game = LinuxGame._(process);
