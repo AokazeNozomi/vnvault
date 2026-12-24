@@ -147,8 +147,9 @@ Future<Map<String, dynamic>> _perform(
           snapshot: snapshot,
         );
       } catch (_) {
-        if (await stage.exists() && await stage.list().isEmpty)
+        if (await stage.exists() && await stage.list().isEmpty) {
           await stage.delete();
+        }
         rethrow;
       }
       return {
