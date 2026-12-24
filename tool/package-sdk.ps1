@@ -1,5 +1,5 @@
 # Extract the MSVC x64 SDK into a fresh job-local directory. This does not
-# register installers, alter PATH outside this job, or redistribute GStreamer.
+# register installers or alter PATH outside this job.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

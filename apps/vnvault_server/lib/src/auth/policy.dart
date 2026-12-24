@@ -108,16 +108,40 @@ final class RequestLimits {
     String address, {
     bool login = false,
     bool files = false,
+    bool saves = false,
     int? minute,
   }) {
     final now = minute ?? DateTime.now().millisecondsSinceEpoch ~/ 60000;
-    final key = '$login/$files/${rateBucket(address)}';
+    final key = '$login/$files/$saves/${rateBucket(address)}';
     final last = _buckets.remove(key);
     final count = last != null && last.minute == now ? last.count + 1 : 1;
     if (_buckets.length >= capacity) _buckets.remove(_buckets.keys.first);
     _buckets[key] = (count: count, minute: now);
     // A single unpacked game can require thousands of small file requests.
-    final limit = login ? 10 : (files ? 60000 : 1800);
+    final limit = login
+        ? 10
+        : files
+        ? 60000
+        : saves
+        ? 12000
+        : 1800;
     return count <= limit;
+  }
+}
+
+/// An authenticated host has its own capacity even behind shared NAT.
+/// Polls are independent of transfers. A snapshot has up to 4096 blocks.
+class AgentBudget {
+  int _polls = 0;
+  int _blocks = 0;
+  int _window = -1;
+  bool take({required bool transfer, int? minute}) {
+    final now = minute ?? DateTime.now().millisecondsSinceEpoch ~/ 60000;
+    if (now != _window) {
+      _window = now;
+      _polls = 0;
+      _blocks = 0;
+    }
+    return transfer ? ++_blocks <= 12000 : ++_polls <= 360;
   }
 }

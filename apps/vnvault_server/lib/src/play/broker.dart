@@ -5,6 +5,8 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import '../auth/policy.dart';
+
 String _nonce() {
   final random = Random.secure();
   return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
@@ -79,7 +81,8 @@ class HostBroker {
         host.entry != entry ||
         !host.online ||
         host.state == 'unknown' ||
-        !host.accepts(secret)) {
+        !host.accepts(secret) ||
+        !host.budget.take(transfer: true)) {
       throw StateError('Host unavailable');
     }
     // An authenticated block transfer is also proof of life. Never revive an
@@ -153,6 +156,7 @@ class _Host {
   final String id, name, account;
   final Uri endpoint;
   final Digest secret;
+  final budget = AgentBudget();
   final int Function() milliseconds;
   int? _lastSeen;
   void heartbeat() => _lastSeen = milliseconds();
@@ -202,6 +206,7 @@ class _Host {
 
   Map<String, Object> report(Map<String, dynamic> data) {
     if (!accepts(data['secret'])) throw StateError('Unauthorized host');
+    if (!budget.take(transfer: false)) throw StateError('Host poll limit');
     final current = data['state'];
     if (current is! String ||
         !{'running', 'suspended', 'waiting', 'idle'}.contains(current)) {

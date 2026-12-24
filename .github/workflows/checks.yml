@@ -45,6 +45,14 @@ jobs:
           for project in packages/gstreamer_flutter apps/vnvault_admin apps/vnvault; do
             (cd "$project" && flutter test --no-pub)
           done
+      - name: Preserve screen comparisons
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-screen-comparisons
+          path: apps/vnvault/test/**/failures/*.png
+          if-no-files-found: ignore
+          retention-days: 5
       - run: pwsh -NoProfile -File tool/test_playnite.ps1
       - run: dart tool/check_server.dart
       - name: Compile host

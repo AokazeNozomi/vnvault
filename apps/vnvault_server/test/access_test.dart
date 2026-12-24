@@ -7,6 +7,26 @@ import 'package:vnvault_server/src/access.dart';
 import 'package:vnvault_server/src/auth/policy.dart';
 
 void main() {
+  test('polling a host is independent of NAT and bulk save limits', () {
+    final limits = RequestLimits();
+    final host = AgentBudget();
+    final other = AgentBudget();
+    for (var i = 0; i < 1800; i++) {
+      expect(limits.take('127.0.0.1', minute: 1), isTrue);
+    }
+    expect(limits.take('127.0.0.1', minute: 1), isFalse);
+    for (var i = 0; i < 12000; i++) {
+      expect(limits.take('127.0.0.1', saves: true, minute: 1), isTrue);
+      expect(host.take(transfer: true, minute: 1), isTrue);
+    }
+    expect(host.take(transfer: true, minute: 1), isFalse);
+    for (var i = 0; i < 360; i++) {
+      expect(host.take(transfer: false, minute: 1), isTrue);
+    }
+    expect(host.take(transfer: false, minute: 1), isFalse);
+    expect(other.take(transfer: false, minute: 1), isTrue);
+    expect(host.take(transfer: false, minute: 2), isTrue);
+  });
   const web = {'PUBLIC_BASE_URL': 'https://books.example'};
   const key = '0123456789abcdef0123456789abcdef';
   const host = 'abcdef0123456789abcdef0123456789';

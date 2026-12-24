@@ -19,10 +19,8 @@ if (!$headers -or !(Test-Path -LiteralPath (Join-Path $headers 'include/gstreame
 if (Test-Path -LiteralPath (Join-Path $headers 'bin/gst-inspect-1.0.exe')) {
     $env:PATH = (Join-Path $headers 'bin') + ';' + $env:PATH
 }
-foreach ($element in 'appsrc','appsink','h264parse','avdec_h264','opusdec','videoconvert','audioconvert','audioresample') {
-    & gst-inspect-1.0.exe $element | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Missing GStreamer runtime element $element" }
-}
+$inspect = (Get-Command gst-inspect-1.0.exe -CommandType Application | Select-Object -First 1).Source
+$runtime = Split-Path (Split-Path $inspect -Parent) -Parent
 
 Push-Location -LiteralPath $app
 try {
@@ -30,23 +28,14 @@ try {
         & $Flutter pub get --enforce-lockfile
         if ($LASTEXITCODE -ne 0) { throw 'Dependency resolution failed.' }
     }
+    if (!$env:FLUTTER_WEBRTC_LIBWEBRTC_DIR) {
+        & (Join-Path $PSScriptRoot 'package-webrtc.ps1')
+    }
     & $Flutter build windows --release --no-pub
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 
-    $bundle = (Resolve-Path -LiteralPath 'build/windows/x64/runner/Release').Path
-    foreach ($file in 'vnvault.exe','flutter_windows.dll','gstreamer_flutter_plugin.dll','flutter_webrtc_plugin.dll','libwebrtc.dll','gamepads_windows_plugin.dll','data/app.so','data/icudtl.dat','data/flutter_assets/AssetManifest.bin') {
-        if (!(Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) {
-            throw "Incomplete Windows release. Missing $file"
-        }
-    }
-
-    $output = [System.IO.Directory]::CreateDirectory((Join-Path $app 'build/packages')).FullName
-    $archive = Join-Path $output 'vnvault-windows-x64.zip'
-    $files = @(Get-ChildItem -LiteralPath $bundle | Where-Object { $_.PSIsContainer -or $_.Extension -in '.dll','.exe' })
-    Compress-Archive -LiteralPath $files.FullName -DestinationPath $archive -Force
-    $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$digest  vnvault-windows-x64.zip" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
-    Write-Output "$archive  $digest"
+    & (Join-Path $PSScriptRoot 'package-runtime.ps1') -Release 'build/windows/x64/runner/Release' `
+        -RuntimeRoot $runtime -WebRtcRoot $env:FLUTTER_WEBRTC_LIBWEBRTC_DIR -Output 'build/packages'
 } finally {
     Pop-Location
 }

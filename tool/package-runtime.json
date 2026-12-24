@@ -1,0 +1,122 @@
+{
+  "sourceUrl": "https://gstreamer.freedesktop.org/data/pkg/src/1.26.11/cerbero-1.26.11.tar.gz",
+  "sourceSha256": "0aaba7b31fc40db84f6a732efabd6084519e4ba9146b940ab7fed6ebc8191c35",
+  "gstreamer": "1.26.11",
+  "plugins": [
+    "app",
+    "audioconvert",
+    "audioresample",
+    "autodetect",
+    "coreelements",
+    "d3d11",
+    "directsound",
+    "libav",
+    "opus",
+    "videoconvertscale",
+    "videoparsersbad",
+    "wasapi",
+    "wasapi2"
+  ],
+  "dlls": [
+    "avcodec-61",
+    "avfilter-10",
+    "avformat-61",
+    "avutil-59",
+    "bz2",
+    "ffi-7",
+    "glib-2.0-0",
+    "gmodule-2.0-0",
+    "gobject-2.0-0",
+    "gstapp-1.0-0",
+    "gstaudio-1.0-0",
+    "gstbase-1.0-0",
+    "gstcodecparsers-1.0-0",
+    "gstcodecs-1.0-0",
+    "gstd3d11-1.0-0",
+    "gstd3dshader-1.0-0",
+    "gstdxva-1.0-0",
+    "gstpbutils-1.0-0",
+    "gstreamer-1.0-0",
+    "gsttag-1.0-0",
+    "gstvideo-1.0-0",
+    "intl-8",
+    "opus-0",
+    "orc-0.4-0",
+    "pcre2-8-0",
+    "swresample-5",
+    "swscale-8",
+    "z-1"
+  ],
+  "licenses": [
+    {
+      "name": "bzip2",
+      "url": "https://raw.githubusercontent.com/libarchive/bzip2/bzip2-1.0.8/LICENSE",
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+      "name": "ffmpeg",
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n7.1/COPYING.LGPLv2.1",
+      "sha256": "b634ab5640e258563c536e658cad87080553df6f34f62269a21d554844e58bfe"
+    },
+    {
+      "name": "ffmpeg-notes",
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n7.1/LICENSE.md",
+      "sha256": "cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2"
+    },
+    {
+      "name": "glib",
+      "url": "https://raw.githubusercontent.com/GNOME/glib/2.80.5/LICENSES/LGPL-2.1-or-later.txt",
+      "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    },
+    {
+      "name": "gstreamer",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.26.11/subprojects/gstreamer/COPYING",
+      "sha256": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db"
+    },
+    {
+      "name": "libffi",
+      "url": "https://gitlab.freedesktop.org/gstreamer/meson-ports/libffi/-/raw/meson-3.2.9999.3/LICENSE",
+      "sha256": "0f4d7a0bfb83c37465d42dc305f124189196cc0cc2cc8d6f8461103682aebbc5"
+    },
+    {
+      "name": "opus",
+      "url": "https://raw.githubusercontent.com/xiph/opus/v1.5.2/COPYING",
+      "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+    },
+    {
+      "name": "orc",
+      "url": "https://raw.githubusercontent.com/GStreamer/orc/0.4.41/COPYING",
+      "sha256": "4f5dabb1b44bb6fc5cd53820b1f103147ad61b395a57903991325bd1b85d97bf"
+    },
+    {
+      "name": "pcre2",
+      "url": "https://raw.githubusercontent.com/PCRE2Project/pcre2/pcre2-10.42/LICENCE",
+      "sha256": "87d884eceb7fc54611470ce9f74280d28612b0c877adfc767e9676892a638987"
+    },
+    {
+      "name": "proxy-libintl",
+      "url": "https://raw.githubusercontent.com/frida/proxy-libintl/0.4/COPYING",
+      "sha256": "d245807f90032872d1438d741ed21e2490e1175dc8aa3afa5ddb6c8e529b58e5"
+    },
+    {
+      "name": "webrtc",
+      "url": "https://raw.githubusercontent.com/webrtc-sdk/webrtc-build/m150.7871.10/LICENSE",
+      "sha256": "97c31210567f082cbd2f1067a491c1d5498a019414948153e98c321810986bfd"
+    },
+    {
+      "name": "webrtc-patents",
+      "url": "https://raw.githubusercontent.com/webrtc-sdk/webrtc/m150_release/PATENTS",
+      "sha256": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145"
+    },
+    {
+      "name": "webrtc-source",
+      "url": "https://raw.githubusercontent.com/webrtc-sdk/webrtc/m150_release/LICENSE",
+      "sha256": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482"
+    },
+    {
+      "name": "zlib",
+      "url": "https://raw.githubusercontent.com/madler/zlib/v1.3.1/README",
+      "sha256": "d106dcdb2a0b3087cb3a2380b9f00a0bbadc7eb835cd80408f94a2d78d69727d"
+    }
+  ]
+}

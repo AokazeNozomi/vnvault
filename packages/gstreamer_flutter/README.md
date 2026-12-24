@@ -4,7 +4,7 @@ A Flutter plugin for live H.264 and Opus packets. Dart controls the player over 
 
 ## Native prerequisites
 
-Use GStreamer 1.22 or later with the app, video, H.264 parser, video conversion, Opus, audio conversion, resampling and audio output plugins. Install the libav plugin for explicit software playback. The workspace does not redistribute GStreamer.
+Use GStreamer 1.22 or later with the app, video, H.264 parser, video conversion, Opus, audio conversion, resampling and audio output plugins. Install the libav plugin for explicit software playback. The [Windows package](../../tool/package-desktop.md) bundles selected runtime components. Source builds need a development SDK. Linux uses system packages.
 
 - **Windows x64** — Install matching [MSVC runtime and development packages](https://gstreamer.freedesktop.org/download/). Set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the directory containing `include`, `lib` and `bin`. Add its `bin` directory to `PATH` before starting Flutter. Hardware playback needs `d3d11h264dec`.
 - **Linux and SteamOS** — Build with GTK 3 and the development packages that expose `gstreamer-1.0`, `gstreamer-app-1.0` and `gstreamer-video-1.0` to pkg-config. Hardware playback needs the GStreamer VA plugin, a working VA-API driver and access to the GPU render node. Verify `gst-inspect-1.0 vah264dec` in the same runtime as the application.

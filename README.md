@@ -4,6 +4,8 @@ Self-hosted Visual Novel library server and cross-platform gamepad-first launche
 
 ## Getting started
 
+For a packaged Windows build, extract the whole ZIP and run `bin/vnvault.exe`. Keep the runtime, plugin and license directories alongside the executable. Linux packages use the system GStreamer installation.
+
 Use the [deployment guide](deploy/README.md) for the server and browser console. For local development, run `flutter pub get` at the repository root, open [the launcher](apps/vnvault/) and run `flutter run -d windows` or `flutter run -d linux`. Desktop builds need [GStreamer](packages/gstreamer_flutter/README.md#native-prerequisites). The [packaging guide](tool/package-desktop.md) covers runtime dependencies.
 
 The launcher supports local installs and remote play. Use a [dedicated host](apps/vnvault_host/README.md) to resume a running process from another client. Review [save conflicts](docs/saves.md), [private storage limits](docs/privacy.md) and [qualification status](docs/PLAN.md) before using personal files. This project is in development.

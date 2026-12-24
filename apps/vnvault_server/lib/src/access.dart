@@ -88,6 +88,9 @@ final class LibraryAccess {
   final Set<String> _keyScopes, _allowed, _admins;
   final _Oidc? _oidc;
   final _limits = RequestLimits();
+  // Rate classification only. Every call still authenticates against the
+  // current policy and verifies the individual host secret in the broker.
+  final _agentTraffic = <Digest>{};
   final _original = ContextProperty<Request>();
   final _rpcPaths = <String>{};
 
@@ -215,7 +218,19 @@ final class LibraryAccess {
     final request = session.request;
     final original = request == null ? null : _original[request];
     if (original == null) return null;
-    return authorize(session, original);
+    final caller = await authorize(session, original);
+    final token = _machineToken(original);
+    if (token != null && token.length == 43) {
+      final digest = _digest(token);
+      _agentTraffic.remove(digest);
+      if (caller?.scopes.contains(const Scope('host.agent')) == true) {
+        if (_agentTraffic.length >= 256) {
+          _agentTraffic.remove(_agentTraffic.first);
+        }
+        _agentTraffic.add(digest);
+      }
+    }
+    return caller;
   }
 
   String? _machineToken(Request request) {
@@ -298,18 +313,29 @@ final class LibraryAccess {
         peer,
         request.headers['x-forwarded-for'] ?? const [],
       );
-      if (!_limits.take(
-        address,
-        files: files,
-        login:
-            auth &&
-            const {
-              '/auth/login',
-              '/auth/password',
-              '/auth/setup',
-              '/auth/oidc/login',
-            }.contains(path),
-      )) {
+      final machine = _machineToken(request);
+      final agentPath =
+          rpc && (path == '/hostAgent/poll' || path == '/hostAgent/sync');
+      final digest = agentPath && machine != null && machine.length <= 128
+          ? _digest(machine)
+          : null;
+      final reserved =
+          digest != null &&
+          (digest == _agent || _agentTraffic.contains(digest));
+      if (!reserved &&
+          !_limits.take(
+            address,
+            files: files,
+            saves: rpc && path == '/save/sync',
+            login:
+                auth &&
+                const {
+                  '/auth/login',
+                  '/auth/password',
+                  '/auth/setup',
+                  '/auth/oidc/login',
+                }.contains(path),
+          )) {
         final wait = 60 - DateTime.now().second;
         return Response(
           429,
@@ -318,7 +344,6 @@ final class LibraryAccess {
           }),
         );
       }
-      final machine = _machineToken(request);
       final source = _one(request, 'origin');
       final referer = _one(request, 'referer');
       final writes =
