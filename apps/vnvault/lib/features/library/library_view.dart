@@ -49,8 +49,9 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             .toList() ??
         <Novel>[];
     final t = context.t;
-    void changeLayout() =>
-        ref.read(settingsProvider.notifier).set(prefs.copyWith(grid: !grid));
+    void changeLayout() => ref
+        .read(settingsProvider.notifier)
+        .update((current) => current.copyWith(grid: !current.grid));
     void clear() {
       _search.clear();
       setState(() {});

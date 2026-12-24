@@ -43,7 +43,7 @@ Use `search` with `query`, `details` with `id`, or `sync` for an owned catalog. 
 | --- | --- | --- |
 | [VNDB Kana](https://api.vndb.org/kana) | Optional token | Search and details, plus `tags` and `traits` from the [daily gzip dumps](https://dl.vndb.org/dump/) |
 | [Bangumi](https://github.com/bangumi/server/blob/master/openapi/v0.yaml) | None | Search and details |
-| DLsite metadata | None | Experimental RJ or VJ product lookup with `CONTENT_POLICY=unrestricted` |
+| DLsite metadata | None | Experimental RJ or VJ product lookup with `CONTENT_POLICY=unrestricted`. Version 1.1.0 returns `available: true` for a matching product and `{"id":"VJ002737","available":false,"reason":"unavailable"}` for an absent ID. Six-digit IDs retain their original digits. A missing record does not establish whether the game was withdrawn or is unavailable in your region. |
 | [SteamGridDB](https://www.steamgriddb.com/api/v2) | API key | Search and artwork lookup |
 | [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog |
 | [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned` | Owned keys catalog |

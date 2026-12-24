@@ -2,6 +2,7 @@
 #include <flutter/method_channel.h>
 #include <flutter/plugin_registrar_windows.h>
 #include <flutter/standard_method_codec.h>
+#include <flutter_messenger.h>
 #include "player.h"
 
 namespace {
@@ -15,8 +16,10 @@ struct Pixels {
 
 class Plugin final : public flutter::Plugin {
  public:
-  explicit Plugin(flutter::PluginRegistrarWindows* registrar)
-      : textures_(registrar->texture_registrar()),
+  Plugin(flutter::PluginRegistrarWindows* registrar,
+         FlutterDesktopMessengerRef messenger)
+      : messenger_(FlutterDesktopMessengerAddRef(messenger)),
+        textures_(registrar->texture_registrar()),
         channel_(registrar->messenger(), "gstreamer_flutter/player",
                  &flutter::StandardMethodCodec::GetInstance()) {
     channel_.SetMethodCallHandler([this](const auto& call, auto result) {
@@ -45,7 +48,13 @@ class Plugin final : public flutter::Plugin {
         }
         auto error = player_->Start(std::get<bool>(args.at(Value("audio"))),
                                     std::get<bool>(args.at(Value("software"))),
-            [this]() { textures_->MarkTextureFrameAvailable(texture_id_); });
+            [this]() {
+              FlutterDesktopMessengerLock(messenger_);
+              if (FlutterDesktopMessengerIsAvailable(messenger_)) {
+                textures_->MarkTextureFrameAvailable(texture_id_);
+              }
+              FlutterDesktopMessengerUnlock(messenger_);
+            });
         if (!error.empty()) {
           Close();
           return result->Error("gstreamer", error);
@@ -77,22 +86,33 @@ class Plugin final : public flutter::Plugin {
   }
 
   ~Plugin() override {
-    channel_.SetMethodCallHandler(nullptr);
-    Close();
+    // Registrar teardown may happen after the engine has disconnected its
+    // messenger. Stop the worker before attempting any engine callbacks.
+    if (player_) player_->Stop();
+    if (FlutterDesktopMessengerIsAvailable(messenger_)) {
+      channel_.SetMethodCallHandler(nullptr);
+      UnregisterTexture();
+    }
+    FlutterDesktopMessengerRelease(messenger_);
   }
 
  private:
   void Close() {
     if (!player_) return;
     player_->Stop();
+    UnregisterTexture();
+    player_.reset();
+  }
+
+  void UnregisterTexture() {
     if (texture_id_ >= 0) {
       textures_->UnregisterTexture(texture_id_, [keep = texture_]() {});
     }
     texture_.reset();
-    player_.reset();
     texture_id_ = -1;
   }
 
+  FlutterDesktopMessengerRef messenger_;
   flutter::TextureRegistrar* textures_;
   flutter::MethodChannel<Value> channel_;
   std::shared_ptr<streaming::Player> player_;
@@ -104,5 +124,6 @@ class Plugin final : public flutter::Plugin {
 void GstreamerFlutterPluginRegisterWithRegistrar(FlutterDesktopPluginRegistrarRef registrar) {
   auto* windows = flutter::PluginRegistrarManager::GetInstance()
       ->GetRegistrar<flutter::PluginRegistrarWindows>(registrar);
-  windows->AddPlugin(std::make_unique<Plugin>(windows));
+  windows->AddPlugin(std::make_unique<Plugin>(
+      windows, FlutterDesktopPluginRegistrarGetMessenger(registrar)));
 }

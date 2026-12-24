@@ -421,6 +421,58 @@ void main() {
       skip: !linux || !bundled,
     );
     test(
+      'DLsite distinguishes unavailable legacy IDs from provider failures',
+      () async {
+        final manager = build(sources, standardOnly: false);
+        const provider = 'metadata-dlsite';
+        await manager.install('bundled', provider);
+        Future<Json> details(String id) =>
+            manager.invoke(provider, 'details', {'id': id});
+        http.route = (uri, body) async {
+          expect(uri.host, 'www.dlsite.com');
+          expect(uri.path, '/home/api/=/product.json');
+          expect(body, isNull);
+          final code = uri.queryParameters['workno'];
+          if (code == 'VJ002737') return '[]';
+          if (code == 'VJ002738') return '{}';
+          if (code == 'VJ002739') {
+            return '[{"workno":"VJ00002739","work_name":"Other"}]';
+          }
+          return jsonEncode([
+            {
+              'workno': code,
+              'work_name': 'Example',
+              'age_category_string': 'general',
+              'site_id': code == 'VJ003594' ? 'pro' : '../unexpected',
+            },
+          ]);
+        };
+        for (final code in ['VJ002737', 'VJ002739']) {
+          expect(await details(code), {
+            'id': code,
+            'available': false,
+            'reason': 'unavailable',
+          });
+        }
+        await expectLater(details('VJ002738'), throwsStateError);
+        for (final code in ['VJ003594', 'RJ01520493']) {
+          final record = await details(' ${code.toLowerCase()} ');
+          expect(record['available'], isTrue);
+          expect(record['id'], code);
+          final site = code.startsWith('VJ') ? 'pro' : 'home';
+          expect(record['links'], [
+            {
+              'label': 'DLsite',
+              'url':
+                  'https://www.dlsite.com/$site/work/=/product_id/$code.html',
+            },
+          ]);
+        }
+      },
+      skip: !linux || !bundled,
+    );
+
+    test(
       'VNDB filters each artwork, trait, role and release independently',
       () async {
         final manager = build(sources);

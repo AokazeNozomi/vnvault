@@ -26,7 +26,13 @@ into temporary storage. Run this from the repository root in PowerShell.
 
 ```powershell
 ./tool/package-windows.ps1
+./tool/test-windows-package.ps1
 ```
+
+The Windows smoke test checks the archive digest, launches the extracted
+application hidden, posts a normal close request to its own Flutter window
+and verifies a clean exit. It also checks startup logs for shader and runtime
+failures. Visual rendering and interactive input need separate checks.
 
 Check `apps/vnvault/build/packages/vnvault-windows-x64.zip` and its
 `.sha256` file. Extract the entire archive, install the x64 Visual C++

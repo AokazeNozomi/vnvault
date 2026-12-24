@@ -30,13 +30,13 @@
       "id": "metadata-dlsite",
       "kind": "metadata",
       "name": "DLsite",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "hosts": [
         "www.dlsite.com"
       ],
       "authHost": null,
       "isAdult": true,
-      "sha256": "99cea536e667a6f122c28321f2b7f30e4df5c37fa004daf6c9db5b922b4bd7e0"
+      "sha256": "e6fa4f0decec6938224fc4afeee1860b4060393c0eeaaabfccd7b0f25b597904"
     },
     {
       "id": "metadata-steamgriddb",

@@ -51,6 +51,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tool/package-windows.ps1 -NoPub
+      - name: Check Windows startup and shutdown
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tool/test-windows-package.ps1
       - name: Build Linux package
         if: runner.os == 'Linux'
         run: bash tool/package-linux.sh

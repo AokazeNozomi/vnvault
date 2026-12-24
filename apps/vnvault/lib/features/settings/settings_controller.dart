@@ -9,7 +9,10 @@ part 'settings_controller.g.dart';
 class Settings extends _$Settings {
   @override
   Preferences build() => ref.watch(connectionProvider).preferences;
-  void set(Preferences value) {
+  // Multiple controls can fire before Flutter rebuilds their callbacks.
+  void update(Preferences Function(Preferences current) change) {
+    final value = change(state);
+    if (state == value) return;
     state = value;
     final connection = ref.read(connectionProvider);
     connection.track(() => connection.database.save(value));

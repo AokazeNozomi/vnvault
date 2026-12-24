@@ -20,12 +20,13 @@ import 'i18n/strings.g.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LocaleSettings.useDeviceLocale();
-  // Linux release embedders expose shader filters without enabling Flutter
-  // GPU. Avoid warming up a geometry pipeline that cannot be created.
-  if (!Platform.isLinux) await LiquidGlass.precache();
+  // Desktop release embedders expose shader filters without Flutter GPU.
+  if (!_useFallbackGlass) await LiquidGlass.precache();
   final support = await getApplicationSupportDirectory();
   runApp(TranslationProvider(child: VNVault(support: support)));
 }
+
+bool get _useFallbackGlass => Platform.isLinux || Platform.isWindows;
 
 class VNVault extends StatefulWidget {
   const VNVault({required this.support, super.key});
@@ -289,7 +290,7 @@ class _VNVaultState extends State<VNVault> {
       ),
       builder: (context, child) => GlassTheme(
         data: const GlassThemeData(accentColor: accent),
-        child: Platform.isLinux
+        child: _useFallbackGlass
             ? GlassLayer(fake: true, child: child!)
             : child!,
       ),
