@@ -108,5 +108,11 @@
   "conflictingSave": "Conflict · ",
   "saveDescription": "$heading$date\n$files files · $bytes bytes",
   "durationMinutes": "$length min",
-  "numberedScreenshot": "Screenshot $number"
+  "numberedScreenshot": "Screenshot $number",
+  "sessionSuspended": "Suspended",
+  "sessionRunning": "Playing now",
+  "sessionWaiting": "Awaiting connection",
+  "takeOver": "Take over",
+  "takeOverPrompt": "Connecting to $host will replace the current connection. Continue?",
+  "sessionChanged": "The session has changed. Open Stream to check the host."
 }

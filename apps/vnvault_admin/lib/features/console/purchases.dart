@@ -17,14 +17,14 @@ class PurchaseDialog extends ConsumerStatefulWidget {
     required this.storeId,
     required this.storeName,
     required this.initialPage,
-    required this.syncedAt,
+    required this.snapshot,
     super.key,
   });
 
   final String storeId;
   final String storeName;
   final int initialPage;
-  final String syncedAt;
+  final String snapshot;
 
   @override
   ConsumerState<PurchaseDialog> createState() => _PurchaseDialogState();
@@ -58,6 +58,7 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
         await ref.read(backendProvider).execute(Operation.download, {
           'id': widget.storeId,
           'productId': product.id,
+          'snapshot': widget.snapshot,
         });
       } on Object {
         // A timed-out request may still complete on the server. Never retry
@@ -86,7 +87,9 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
     final catalog = choosing
         ? ref.watch(storeProvider(widget.storeId, page))
         : null;
-    final current = catalog?.asData?.value.field('syncedAt') == widget.syncedAt;
+    final current =
+        widget.snapshot.isNotEmpty &&
+        catalog?.asData?.value.field('snapshot') == widget.snapshot;
     return PopScope(
       canPop: !running,
       child: AlertDialog(

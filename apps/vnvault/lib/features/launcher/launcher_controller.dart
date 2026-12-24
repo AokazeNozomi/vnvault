@@ -9,6 +9,52 @@ import '../connections/connection_controller.dart';
 import '../library/library_model.dart';
 import 'runtime.dart';
 
+enum HostState { idle, suspended, running, waiting }
+
+/// Only authenticated, live records for the current connection can be used.
+class StreamHost {
+  const StreamHost._(this.id, this.name, this.entry, this.state);
+
+  final String id, name;
+  final int? entry;
+  final HostState state;
+
+  bool get needsTakeover =>
+      state == HostState.running || state == HostState.waiting;
+
+  static bool connected(LibraryConnection server) =>
+      server.online && !(GameRuntime.supported && server.runtime.locked);
+
+  static Future<List<StreamHost>> list(LibraryConnection server) async {
+    if (!connected(server)) return const [];
+    final records = objects(jsonDecode(await server.client.play.hosts()));
+    if (!connected(server)) return const [];
+    final hosts = <StreamHost>[];
+    for (final row in records) {
+      final id = label(row['id']);
+      final name = label(row['name']);
+      if (row['online'] != true || id.isEmpty) continue;
+      final state = HostState.values
+          .where((s) => s.name == row['state'])
+          .firstOrNull;
+      if (state == null ||
+          (row['status'] != null && row['status'] != state.name)) {
+        continue;
+      }
+      final entry = row['entryId'];
+      if (state == HostState.idle
+          ? entry != null
+          : entry is! int || entry <= 0) {
+        continue;
+      }
+      hosts.add(
+        StreamHost._(id, name.isEmpty ? id : name, entry as int?, state),
+      );
+    }
+    return hosts;
+  }
+}
+
 class Launcher {
   Launcher(this.server, this.novel, this.prefs);
   final LibraryConnection server;
@@ -88,10 +134,10 @@ class Launcher {
     if (!server.closed && !server.runtime.locked) await sync?.afterExit();
   });
 
-  Future<List<Fields>> hosts() async =>
-      objects(jsonDecode(await server.client.play.hosts()));
+  Future<List<StreamHost>> hosts() => StreamHost.list(server);
   Future<Fields> control(String host, String action) async {
-    final command = prefs.webRtc && (action == 'start' || action == 'resume')
+    final command =
+        prefs.webRtc && const {'start', 'resume', 'takeover'}.contains(action)
         ? '$action:webrtc'
         : action;
     final payload = jsonDecode(

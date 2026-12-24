@@ -46,7 +46,7 @@ void main() {
   Future<Map<String, dynamic>> attach(String action) async {
     final reply = broker.control('a', 'desk', 1, action);
     final cmd = report(action == 'start' ? 'idle' : 'running');
-    expect(cmd['action'], action.split(':').first);
+    expect(cmd['action'], action == 'start' ? 'start' : 'resume');
     expect(cmd['webRtc'], action.endsWith(':webrtc'));
     report('waiting', ack: cmd['command'] as String, token: 'ephemeral');
     return jsonDecode(await reply) as Map<String, dynamic>;
@@ -93,10 +93,10 @@ void main() {
       expect(() => broker.saveOwner('desk', secret, 2), throwsStateError);
       expect(broker.list('b'), isNot(contains('running')));
       expect(broker.list('a'), isNot(contains('ephemeral')));
-      for (final op in ['stop', 'resume', 'start', 'detach']) {
+      for (final op in ['stop', 'resume', 'takeover', 'start', 'detach']) {
         await expectLater(broker.control('b', 'desk', 1, op), throwsStateError);
       }
-      final next = await attach('resume:webrtc');
+      final next = await attach('takeover:webrtc');
       expect(next['lease'], isNot(first['lease']));
       expect(
         await broker.control('a', 'desk', 1, 'detach:${first['lease']}'),
@@ -112,6 +112,47 @@ void main() {
       await stop;
       expect(() => broker.saveOwner('desk', secret, 1), throwsStateError);
       expect(broker.list('a'), contains('"entryId":null'));
+    },
+  );
+
+  test(
+    'stale resume cannot take over, and only the latest lease can detach',
+    () async {
+      final initial = await attach('start');
+      for (final state in ['waiting', 'running']) {
+        report(state);
+        for (final op in ['resume', 'resume:webrtc', 'detach']) {
+          await expectLater(
+            broker.control('a', 'desk', 1, op),
+            throwsStateError,
+          );
+        }
+      }
+      final pause = broker.control(
+        'a',
+        'desk',
+        1,
+        'detach:${initial['lease']}',
+      );
+      report('suspended', ack: report('running')['command'] as String);
+      await pause;
+      await expectLater(
+        broker.control('a', 'desk', 1, 'takeover'),
+        throwsStateError,
+      );
+      final resume = broker.control('a', 'desk', 1, 'resume');
+      await expectLater(
+        broker.control('a', 'desk', 1, 'resume:webrtc'),
+        throwsStateError,
+      );
+      final cmd = report('suspended');
+      expect(cmd['action'], 'resume');
+      report('waiting', ack: cmd['command'] as String, token: 'fresh');
+      await resume;
+      await expectLater(
+        broker.control('a', 'desk', 1, 'resume'),
+        throwsStateError,
+      );
     },
   );
 

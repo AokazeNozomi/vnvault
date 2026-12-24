@@ -68,6 +68,8 @@ Only the redacted catalog reaches the purchase-export script. The host resolves 
 
 ### Store synchronization
 
+Both single and batch download requests include the `snapshot` identifier of the reviewed encrypted catalog. If the server refreshes the catalog or the operator replaces its credentials during a batch, the next request stops before staging a file. Reopen the store and review the remaining items against the new catalog.
+
 `STORE_SYNC_MINUTES` opts in to refreshing all enabled stores with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot.
 
 ### Mirror selected purchases

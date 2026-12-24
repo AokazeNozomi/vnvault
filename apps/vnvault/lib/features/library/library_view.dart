@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/art.dart';
 import '../../i18n/strings.g.dart';
 import '../connections/connection_controller.dart';
+import '../launcher/launcher_view.dart';
 import '../launcher/runtime.dart';
 import '../launcher/steam_view.dart';
 import '../settings/settings_controller.dart';
@@ -22,6 +23,7 @@ class LibraryView extends ConsumerStatefulWidget {
 class _LibraryViewState extends ConsumerState<LibraryView> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
+  int _hostRevision = 0;
   @override
   void dispose() {
     _search.dispose();
@@ -107,7 +109,10 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 tooltip: t.refresh,
                 onPressed: catalog?.refreshing == true
                     ? null
-                    : () => ref.read(libraryProvider.notifier).refresh(),
+                    : () {
+                        setState(() => _hostRevision++);
+                        ref.read(libraryProvider.notifier).refresh();
+                      },
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],
@@ -130,6 +135,12 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             ),
           ),
           const SizedBox(height: 12),
+          if (online && !widget.installed)
+            ResumeStrip(
+              key: ObjectKey(server),
+              novels: catalog?.novels ?? const [],
+              revision: _hostRevision,
+            ),
           if (catalog?.stale == true)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -182,11 +193,16 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                                   small: grid,
                                 )
                               : null,
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => DetailsView(novel: novel),
-                            ),
-                          ),
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => DetailsView(novel: novel),
+                              ),
+                            );
+                            if (mounted && online && !widget.installed) {
+                              setState(() => _hostRevision++);
+                            }
+                          },
                         );
                       }
 

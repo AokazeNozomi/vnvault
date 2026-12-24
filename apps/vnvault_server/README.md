@@ -21,6 +21,8 @@ For a development environment with these variables set, run `dart run bin/main.d
 
 ## API
 
+The generated `play.control(host, id, action)` RPC accepts `start` for an idle host, `resume` for a suspended session and `takeover` for a running or connecting session after player confirmation. Append `:webrtc` to select that transport. The broker checks the current state before issuing the command. A failed resume needs a fresh host list. Do not retry as takeover automatically. Keep the returned lease in memory, pass `detach:<lease>` to suspend and release control, or use `stop` to end the session.
+
 - **GET** `/healthz` on port 8082 returns plain text `ok` when the web process is listening. It does not signal scan completion.
 - **POST** `/library/list` on the internal RPC port 8080 returns up to 100 entries ordered by folder. The proxy publishes it as `/api/rpc/library/list`. Use `client.library.list(offset: 0)` with a `ClientAuthKeyProvider`. Browser sessions use same-origin cookies. Keep token requests separate from browser cookies and Origin headers.
 - Authentication and file downloads use port 8082. File requests identify a build digest and ordinal. See the [documentation site](../../docs/site/) for HTTP and generated RPC references.

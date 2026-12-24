@@ -45,6 +45,8 @@ See [Linux setup](../../docs/linux.md) for prefix checks. Verify the process tre
 
 ## Standalone verification setup
 
+To exercise Wine without a game or streaming service, run `xvfb-run -a dart run tool/check_wine.dart` from this directory on a disposable Linux desktop with Wine, Xvfb, Xauth and xwininfo. The check creates a temporary Wine prefix, opens Wine's editor, verifies its stopped process state, resumes and closes it. This tests the foreground process. Verify each game's child processes, audio and graphics separately.
+
 1. Use a disposable Linux environment with its own display, Selkies 2.3.1 in secure WebSocket mode, Dart 3.14, /proc, /bin/sh and /usr/bin/setsid. Run the game as an unprivileged user. Keep the server and supervisor control plane on loopback. Keep unrelated windows and private data off this display.
 2. In the workspace run `flutter pub get`. In this package on Linux run `dart compile exe bin/vnvault_host.dart -o build/vnvault_host` after creating `build/`.
 3. Supply the same private `SELKIES_MASTER_TOKEN` to Selkies and the supervisor through the process environment, plus `SELKIES_PORT` if the HTTP port differs from 8080. Set `DISPLAY` for the test app. Never put the master token in a client, shell history or build artifact.

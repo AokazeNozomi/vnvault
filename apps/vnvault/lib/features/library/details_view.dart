@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/art.dart';
+import '../../core/artwork_controls.dart';
 import '../../i18n/strings.g.dart';
 import '../connections/connection_controller.dart';
 import '../launcher/launcher_view.dart';
@@ -109,7 +110,11 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           ],
         ),
         const SizedBox(height: 18),
-        LauncherView(novel: novel),
+        ArtworkControls(
+          cover: poster == null ? null : NetworkImage(poster.toString()),
+          solid: prefs.solid,
+          child: LauncherView(novel: novel),
+        ),
         if (_failed)
           TextButton(
             onPressed: _load,

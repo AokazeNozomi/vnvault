@@ -105,7 +105,8 @@ class Harness {
               {'id': 'product-$n', 'title': 'Game $n'},
           ],
           'more': first,
-          'syncedAt': snapshot,
+          'syncedAt': '2026-01-01T00:00:00Z',
+          'snapshot': snapshot,
         });
       case '/api/rpc/extension/catalog':
         return rpc({
@@ -305,13 +306,13 @@ void main() {
     await tap(tester, find.text('Download selected'));
     expect(find.text('Downloading 1 of 2'), findsOneWidget);
     expect(server.downloads, [
-      {'id': 'store-test', 'productId': 'product-3'},
+      {'id': 'store-test', 'productId': 'product-3', 'snapshot': 'snapshot'},
     ]);
     pending.complete();
     await tester.pumpAndSettle();
     expect(server.downloads, [
-      {'id': 'store-test', 'productId': 'product-3'},
-      {'id': 'store-test', 'productId': 'product-4'},
+      {'id': 'store-test', 'productId': 'product-3', 'snapshot': 'snapshot'},
+      {'id': 'store-test', 'productId': 'product-4', 'snapshot': 'snapshot'},
     ]);
     expect(find.text('Staged in the server inbox · 2'), findsOneWidget);
     await tap(tester, find.text('Close'));

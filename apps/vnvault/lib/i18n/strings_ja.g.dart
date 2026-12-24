@@ -148,6 +148,12 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String saveDescription({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} ファイル · ${bytes} バイト';
 	@override String durationMinutes({required Object length}) => '${length}分';
 	@override String numberedScreenshot({required Object number}) => 'スクリーンショット ${number}';
+	@override String get sessionSuspended => '一時停止中';
+	@override String get sessionRunning => 'プレイ中';
+	@override String get sessionWaiting => '接続待ち';
+	@override String get takeOver => '引き継ぐ';
+	@override String takeOverPrompt({required Object host}) => '${host} に接続すると現在の接続が切断されます。引き継ぎますか？';
+	@override String get sessionChanged => 'セッションの状態が変わりました。「ストリーミング」でホストを確認してください。';
 }
 
 /// The flat map containing all translations for locale <ja>.
@@ -268,6 +274,12 @@ extension on TranslationsJa {
 			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} ファイル · ${bytes} バイト',
 			'durationMinutes' => ({required Object length}) => '${length}分',
 			'numberedScreenshot' => ({required Object number}) => 'スクリーンショット ${number}',
+			'sessionSuspended' => '一時停止中',
+			'sessionRunning' => 'プレイ中',
+			'sessionWaiting' => '接続待ち',
+			'takeOver' => '引き継ぐ',
+			'takeOverPrompt' => ({required Object host}) => '${host} に接続すると現在の接続が切断されます。引き継ぎますか？',
+			'sessionChanged' => 'セッションの状態が変わりました。「ストリーミング」でホストを確認してください。',
 			_ => null,
 		};
 	}

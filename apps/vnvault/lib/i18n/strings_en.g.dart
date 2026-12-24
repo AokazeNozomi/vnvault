@@ -371,6 +371,24 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 
 	/// en: 'Screenshot $number'
 	String numberedScreenshot({required Object number}) => 'Screenshot ${number}';
+
+	/// en: 'Suspended'
+	String get sessionSuspended => 'Suspended';
+
+	/// en: 'Playing now'
+	String get sessionRunning => 'Playing now';
+
+	/// en: 'Awaiting connection'
+	String get sessionWaiting => 'Awaiting connection';
+
+	/// en: 'Take over'
+	String get takeOver => 'Take over';
+
+	/// en: 'Connecting to $host will replace the current connection. Continue?'
+	String takeOverPrompt({required Object host}) => 'Connecting to ${host} will replace the current connection. Continue?';
+
+	/// en: 'The session has changed. Open Stream to check the host.'
+	String get sessionChanged => 'The session has changed. Open Stream to check the host.';
 }
 
 /// The flat map containing all translations for locale <en>.
@@ -491,6 +509,12 @@ extension on Translations {
 			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} files · ${bytes} bytes',
 			'durationMinutes' => ({required Object length}) => '${length} min',
 			'numberedScreenshot' => ({required Object number}) => 'Screenshot ${number}',
+			'sessionSuspended' => 'Suspended',
+			'sessionRunning' => 'Playing now',
+			'sessionWaiting' => 'Awaiting connection',
+			'takeOver' => 'Take over',
+			'takeOverPrompt' => ({required Object host}) => 'Connecting to ${host} will replace the current connection. Continue?',
+			'sessionChanged' => 'The session has changed. Open Stream to check the host.',
 			_ => null,
 		};
 	}

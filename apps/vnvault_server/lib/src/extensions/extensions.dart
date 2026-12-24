@@ -432,6 +432,7 @@ class Extensions {
       jsonEncode(['catalog', _context(data), data['sha256'], standardOnly]),
     );
     final Json catalog;
+    final List<int> sealed;
     if (refresh) {
       final products = <String, Json>{};
       var size = 0;
@@ -466,11 +467,13 @@ class Extensions {
         secretKey: secretKey!,
         aad: context,
       );
-      await _persist(cache, {'value': base64Encode(encrypted.concatenation())});
+      sealed = encrypted.concatenation();
+      await _persist(cache, {'value': base64Encode(sealed)});
     } else {
       final value = jsonDecode(await cache.readAsString()) as Json;
+      sealed = base64Decode(value['value'] as String);
       final box = SecretBox.fromConcatenation(
-        base64Decode(value['value'] as String),
+        sealed,
         nonceLength: 12,
         macLength: 16,
       );
@@ -486,6 +489,7 @@ class Extensions {
       'items': rows.skip((page - 1) * 100).take(100).toList(),
       'more': rows.length > page * 100,
       'syncedAt': catalog['syncedAt'],
+      'snapshot': sha256.convert(sealed).toString(),
     };
   }
 
@@ -542,26 +546,37 @@ class Extensions {
     return result;
   }
 
-  Future<File> download(String id, String productId, Directory stage) =>
-      _locked(id, () async {
-        final data = await _load(id);
-        if (data['kind'] != 'store') throw StateError('Store required');
-        final result = await _run(data, 'download', {'id': productId});
-        if (result['type'] != 'https' || result['id'] != productId) {
-          throw StateError('No supported download');
-        }
-        final uri = Uri.parse(result['url'] as String);
-        ProviderTransport.allow(
-          uri,
-          _isPurchaseExport(data)
-              ? allowedHosts
-              : (data['hosts'] as List<dynamic>).cast<String>().toSet(),
-        );
-        return _transport.download(
-          uri,
-          result['sha256'] as String,
-          stage,
-          authorization: await _authorization(data, uri),
-        );
-      });
+  Future<File> download(
+    String id,
+    String productId,
+    Directory stage, {
+    required String snapshot,
+  }) => _locked(id, () async {
+    final data = await _load(id);
+    if (data['kind'] != 'store') throw StateError('Store required');
+    // Check the exact reviewed catalog under the same lock as credential
+    // lookup and staging. A refresh can reuse a product ID for other bytes.
+    if (snapshot.isEmpty ||
+        !await _file(id, 'purchases').exists() ||
+        (await _storeCatalog(data, false, 1))['snapshot'] != snapshot) {
+      throw StateError('Catalog changed. Review purchases again.');
+    }
+    final result = await _run(data, 'download', {'id': productId});
+    if (result['type'] != 'https' || result['id'] != productId) {
+      throw StateError('No supported download');
+    }
+    final uri = Uri.parse(result['url'] as String);
+    ProviderTransport.allow(
+      uri,
+      _isPurchaseExport(data)
+          ? allowedHosts
+          : (data['hosts'] as List<dynamic>).cast<String>().toSet(),
+    );
+    return _transport.download(
+      uri,
+      result['sha256'] as String,
+      stage,
+      authorization: await _authorization(data, uri),
+    );
+  });
 }

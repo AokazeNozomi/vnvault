@@ -69,6 +69,8 @@ the volume.
 
 ## Lock and recovery
 
+On Linux, run `bash tool/test-linux-mount.sh` from the repository root after resolving dependencies. It requires a working FUSE device, gocryptfs, fusermount3 and mountpoint. The check creates a disposable encrypted directory, holds a file open during an unmount attempt, retries after closing it, rejects an incorrect password and verifies the original contents after remount. It leaves the test directory in place if the mount is still active.
+
 The passphrase is sent over standard input. The server address is in
 `connection.json` inside the mounted volume. The session token is held
 in memory. The controller removes its session and drops the token reference

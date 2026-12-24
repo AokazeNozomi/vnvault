@@ -89,7 +89,7 @@ void main() {
         for (var i = 0; i < 40; i++) {
           final cmd = await poll(state);
           if (cmd.isNotEmpty) {
-            expect(cmd['action'], op);
+            expect(cmd['action'], op.startsWith('detach:') ? 'detach' : op);
             state = next;
             await poll(
               state,
@@ -111,7 +111,7 @@ void main() {
         jsonDecode(await history()),
         jsonDecode(await user.save.sync(1, '{"op":"history"}')),
       );
-      await control('detach', 'suspended');
+      await control('detach:${initial['lease']}', 'suspended');
       final next = await control('resume', 'waiting');
       expect(initial['lease'], isNot(next['lease']));
       expect(next['token'], 'token-resume');

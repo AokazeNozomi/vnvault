@@ -20,7 +20,8 @@ See [Linux and Steam Deck setup](../../docs/linux.md) for per-game prefixes, Jap
 - Play runs the local game on desktop. Linux needs a working UMU and Proton or Wine environment. Adjust the runtime settings before launch. Closing a running local game by locking can lose unsaved progress.
 - Save locations lets you choose a local Ludusavi manifest and enter the exact name of the game in that manifest. Use a trusted file. The selected rules replace automatic discovery for this game and installation. Registry synchronization is disabled in the launcher.
 - In a standard profile, Installed offers a separate button for reading installed Steam games and opening them with Steam. VNVault does not edit the Steam library.
-- Stream starts a game on an available host. Close the player to detach or press Shift+Escape. Select Stream again to resume a hosted title or stop it explicitly. Choose WebRTC only if the host is configured for that transport. WebSocket playback uses native GStreamer. Use software decoding if the local hardware decoder is unavailable.
+- Stream starts a game on an available host. Close the player to detach or press Shift+Escape. The library shows Resume for the first suspended game it can match. Open a title and select Stream to see other sessions or stop a game. Taking over a running or connecting session requires confirmation. If the session changes, refresh the library and try again.
+- Choose WebRTC only if the host is configured for that transport. WebSocket playback uses native GStreamer. Use software decoding if the local hardware decoder is unavailable.
 
 ## Experimental iPhone and iPad build
 

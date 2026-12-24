@@ -14,6 +14,120 @@ import '../work/work_repository.dart';
 import 'launcher_controller.dart';
 import 'runtime.dart';
 
+/// A read-only snapshot refreshed on entry, user refresh and player return.
+/// Never persist session information in the library or a global provider.
+class ResumeStrip extends ConsumerStatefulWidget {
+  const ResumeStrip({super.key, required this.novels, required this.revision});
+  final List<Novel> novels;
+  final int revision;
+
+  @override
+  ConsumerState<ResumeStrip> createState() => _ResumeStripState();
+}
+
+class _ResumeStripState extends ConsumerState<ResumeStrip> {
+  late Future<List<StreamHost>> _hosts;
+  bool _busy = false;
+  String? _notice;
+
+  @override
+  void initState() {
+    super.initState();
+    _hosts = StreamHost.list(ref.read(connectionProvider));
+  }
+
+  @override
+  void didUpdateWidget(ResumeStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision) {
+      _notice = null;
+      _hosts = StreamHost.list(ref.read(connectionProvider));
+    }
+  }
+
+  Future<void> _resume(Novel novel, StreamHost host) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    final server = ref.read(connectionProvider);
+    final launcher = Launcher(server, novel, ref.read(settingsProvider));
+    try {
+      _notice = await _playRemote(context, launcher, host);
+    } on Object {
+      if (mounted) _notice = context.t.error;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _hosts = StreamHost.list(server);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final server = ref.watch(connectionProvider);
+    return FutureBuilder<List<StreamHost>>(
+      future: _hosts,
+      builder: (context, snapshot) {
+        if (!StreamHost.connected(server) ||
+            snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox.shrink();
+        }
+        for (final host in snapshot.data ?? const <StreamHost>[]) {
+          if (host.state != HostState.suspended) continue;
+          final novel = widget.novels
+              .where((n) => n.id == host.entry)
+              .firstOrNull;
+          if (novel == null) continue;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            novel.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            host.name,
+                            style: Theme.of(context).textTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : () => _resume(novel, host),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(context.t.resume),
+                    ),
+                  ],
+                ),
+                if (_notice != null) Text(_notice!),
+              ],
+            ),
+          );
+        }
+        return _notice == null ? const SizedBox.shrink() : Text(_notice!);
+      },
+    );
+  }
+}
+
 class LauncherView extends ConsumerStatefulWidget {
   const LauncherView({required this.novel, super.key});
   final Novel novel;
@@ -71,29 +185,6 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     );
   }
 
-  Future<bool> _confirm(String title, String body) async {
-    if (!mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text(title),
-            content: Text(body),
-            actions: [
-              TextButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(context.t.cancel),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(title),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
   Future<void> _install(Launcher l, [String patch = '']) async {
     await ref
         .read(transfersControllerProvider.notifier)
@@ -119,7 +210,11 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
   }
 
   Future<void> _rollback(Launcher l) async {
-    if (!await _confirm(context.t.rollback, context.t.rollbackPrompt)) {
+    if (!await _confirm(
+      context,
+      context.t.rollback,
+      context.t.rollbackPrompt,
+    )) {
       return;
     }
     await l.server.exclusive(l.id, () => l.server.installer.rollback(l.id));
@@ -219,6 +314,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     if (selected == null || !mounted) return;
     final upload = selected == 'local';
     if (!await _confirm(
+      context,
       upload ? context.t.keepLocal : context.t.restoreSaves,
       upload ? context.t.uploadPrompt : context.t.restorePrompt,
     )) {
@@ -239,15 +335,23 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     final hosts = await l.hosts();
     if (!mounted) return;
     final options = <String, String>{};
+
     for (final host in hosts) {
-      final id = label(host['id']);
-      final name = label(host['name']);
-      if (host['online'] != true || id.isEmpty) continue;
-      if (host['entryId'] == l.id) {
-        options['resume/$id'] = '${context.t.resume} · $name';
-        options['stop/$id'] = '${context.t.stop} · $name';
-      } else if (host['entryId'] == null) {
-        options['start/$id'] = '${context.t.stream} · $name';
+      final id = host.id;
+      if (host.entry == l.id) {
+        final status = switch (host.state) {
+          HostState.running => context.t.sessionRunning,
+          HostState.waiting => context.t.sessionWaiting,
+          HostState.suspended => context.t.sessionSuspended,
+          HostState.idle => throw StateError("Idle host has a game"),
+        };
+        final action = host.needsTakeover
+            ? context.t.takeOver
+            : context.t.resume;
+        options['resume/$id'] = '$action · ${host.name} · $status';
+        options['stop/$id'] = '${context.t.stop} · ${host.name}';
+      } else if (host.state == HostState.idle) {
+        options['start/$id'] = '${context.t.stream} · ${host.name}';
       }
     }
     if (options.isEmpty) {
@@ -260,45 +364,17 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     final action = command.substring(0, split);
     final host = command.substring(split + 1);
     if (action == 'stop') {
-      if (await _confirm(context.t.stop, context.t.stopPrompt)) {
+      if (await _confirm(context, context.t.stop, context.t.stopPrompt) &&
+          mounted &&
+          StreamHost.connected(l.server)) {
         await l.control(host, action);
       }
       return;
     }
-    final result = await l.control(host, action);
-    final lease = label(result['lease']);
-    if (lease.isEmpty) throw const FormatException();
-    l.server.rememberLease(lease, l.id, host);
-    try {
-      if (!mounted ||
-          l.server.closed ||
-          (GameRuntime.supported && l.server.runtime.locked)) {
-        return;
-      }
-      final endpoint = Uri.parse(label(result['endpoint']));
-      if (endpoint.host.isEmpty ||
-          endpoint.userInfo.isNotEmpty ||
-          !(endpoint.scheme == 'wss' ||
-              endpoint.scheme == 'ws' &&
-                  {'localhost', '127.0.0.1', '::1'}.contains(endpoint.host))) {
-        throw const FormatException();
-      }
-      final lost = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (context) => _Player(
-            endpoint: endpoint,
-            token: label(result['token']),
-            webRtc: l.prefs.webRtc,
-            software: l.prefs.software,
-          ),
-        ),
-      );
-      if (mounted && lost == true) {
-        _status = context.t.streamLost;
-      }
-    } finally {
-      await l.server.detach(lease);
-    }
+
+    final selected = hosts.firstWhere((item) => item.id == host);
+    final status = await _playRemote(context, l, selected);
+    if (mounted) _status = status;
   }
 
   @override
@@ -379,6 +455,91 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
           ),
       ],
     );
+  }
+}
+
+Future<bool> _confirm(BuildContext context, String title, String body) async {
+  if (!context.mounted) return false;
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(context.t.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(title),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
+/// Recheck before consuming a saved selection. The server can reassign a host
+/// while the user is browsing, or while another client is connecting.
+Future<String?> _playRemote(
+  BuildContext context,
+  Launcher l,
+  StreamHost selected,
+) async {
+  if (!StreamHost.connected(l.server)) return null;
+  final host = selected.id;
+  var action = selected.state == HostState.idle ? 'start' : 'resume';
+  if (action == 'resume') {
+    final refreshed = (await l.hosts())
+        .where((h) => h.id == host && h.entry == l.id)
+        .firstOrNull;
+    if (!context.mounted || !StreamHost.connected(l.server)) return null;
+    if (refreshed == null) return context.t.sessionChanged;
+    if (refreshed.needsTakeover) {
+      final confirmed = await _confirm(
+        context,
+        context.t.takeOver,
+        context.t.takeOverPrompt(host: refreshed.name),
+      );
+      if (!confirmed || !context.mounted || !StreamHost.connected(l.server)) {
+        return null;
+      }
+      action = 'takeover';
+    }
+  }
+  final result = await l.control(host, action);
+  final lease = label(result['lease']);
+  if (lease.isEmpty) throw const FormatException();
+  l.server.rememberLease(lease, l.id, host);
+  try {
+    if (!context.mounted ||
+        l.server.closed ||
+        (GameRuntime.supported && l.server.runtime.locked)) {
+      return null;
+    }
+    final endpoint = Uri.parse(label(result['endpoint']));
+    if (endpoint.host.isEmpty ||
+        endpoint.userInfo.isNotEmpty ||
+        !(endpoint.scheme == 'wss' ||
+            endpoint.scheme == 'ws' &&
+                {'localhost', '127.0.0.1', '::1'}.contains(endpoint.host))) {
+      throw const FormatException();
+    }
+    final lost = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => _Player(
+          endpoint: endpoint,
+          token: label(result['token']),
+          webRtc: l.prefs.webRtc,
+          software: l.prefs.software,
+        ),
+      ),
+    );
+    return lost == true && context.mounted ? context.t.streamLost : null;
+  } finally {
+    await l.server.detach(lease);
   }
 }
 

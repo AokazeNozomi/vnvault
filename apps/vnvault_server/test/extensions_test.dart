@@ -375,15 +375,42 @@ void main() {
           throwsStateError,
         );
         await manager.configure(store, 'enable');
-        await expectLater(manager.download(store, '1', temp), throwsStateError);
-        await expectLater(
-          manager.download(store, 'missing', temp),
-          throwsStateError,
+        Future<File> download(String key) => manager.download(
+          store,
+          key,
+          temp,
+          snapshot: snapshot['snapshot'] as String,
         );
-        final file = await manager.download(store, '0', temp);
+        await expectLater(download('1'), throwsStateError);
+        await expectLater(download('missing'), throwsStateError);
+        final file = await download('0');
         expect(p.basename(file.path), hash);
         expect(http.requested?.path, '/file');
         expect(http.auth, isNull);
+        await manager.setCredential(
+          store,
+          jsonEncode([
+            {
+              'id': '0',
+              'title': 'Replacement',
+              'url': 'https://$host/replacement',
+              'sha256': hash,
+              'isAdult': false,
+            },
+          ]),
+        );
+        await expectLater(download('0'), throwsStateError);
+        final replacement = await manager.invoke(store, 'refresh', {});
+        expect(replacement['snapshot'], isNot(snapshot['snapshot']));
+        await expectLater(download('0'), throwsStateError);
+        expect(http.requested?.path, '/file');
+        await manager.download(
+          store,
+          '0',
+          temp,
+          snapshot: replacement['snapshot'] as String,
+        );
+        expect(http.requested?.path, '/replacement');
         await manager.setCredential(store, '');
         expect(await cache.exists(), isFalse);
         await expectLater(

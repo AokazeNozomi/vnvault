@@ -250,7 +250,7 @@ class _StoreState extends ConsumerState<StoreView> {
     notify(context, 'Store synchronized.');
   }
 
-  Future<void> download(String id, Json product) async {
+  Future<void> download(String id, Json product, String snapshot) async {
     if (!await confirm(
           context,
           'Download game',
@@ -262,6 +262,7 @@ class _StoreState extends ConsumerState<StoreView> {
     final data = await ref.read(backendProvider).execute(Operation.download, {
       'id': id,
       'productId': product.field('id'),
+      'snapshot': snapshot,
     });
     if (!mounted) return;
     ref.invalidate(gamesProvider);
@@ -347,7 +348,7 @@ class _StoreState extends ConsumerState<StoreView> {
                                   storeId: id,
                                   storeName: selectedStore!.field('name', id),
                                   initialPage: page,
-                                  syncedAt: result.field('syncedAt'),
+                                  snapshot: result.field('snapshot'),
                                 ),
                               ),
                               icon: const Icon(
@@ -369,7 +370,11 @@ class _StoreState extends ConsumerState<StoreView> {
                                 ActionButton(
                                   'Download',
                                   Icons.download_outlined,
-                                  () => download(id, product),
+                                  () => download(
+                                    id,
+                                    product,
+                                    result.field('snapshot'),
+                                  ),
                                 ),
                             ],
                           ),

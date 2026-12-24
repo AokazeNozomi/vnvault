@@ -108,5 +108,11 @@
   "conflictingSave": "競合 · ",
   "saveDescription": "$heading$date\n$files ファイル · $bytes バイト",
   "durationMinutes": "${length}分",
-  "numberedScreenshot": "スクリーンショット $number"
+  "numberedScreenshot": "スクリーンショット $number",
+  "sessionSuspended": "一時停止中",
+  "sessionRunning": "プレイ中",
+  "sessionWaiting": "接続待ち",
+  "takeOver": "引き継ぐ",
+  "takeOverPrompt": "$host に接続すると現在の接続が切断されます。引き継ぎますか？",
+  "sessionChanged": "セッションの状態が変わりました。「ストリーミング」でホストを確認してください。"
 }

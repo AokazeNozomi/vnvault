@@ -60,7 +60,8 @@ sha256sum -c vnvault-linux-x64.tar.gz.sha256
 
 The startup check uses Xvfb, Xauth, D-Bus, xwininfo and software OpenGL.
 It checks the archive digest and waits for the first Flutter frame in an
-isolated home directory. It does not need a library or account.
+isolated home directory. It does not need a library or account. The workflow
+also runs the separate [encrypted storage check](../docs/privacy.md#lock-and-recovery).
 
 Extract the archive in an empty directory, preserving permissions, and run
 `./vnvault`. The target system needs compatible GTK and GStreamer shared

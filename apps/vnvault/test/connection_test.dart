@@ -145,6 +145,7 @@ void main() {
       );
       await launcher.control('1', 'start');
       await launcher.control('1', 'resume');
+      await launcher.control('1', 'takeover');
       await Launcher(
         connection,
         novel,
@@ -152,7 +153,13 @@ void main() {
       ).control('1', 'resume');
       connection.rememberLease('abc', 1, '1');
       await connection.close();
-      expect(calls, ['start:webrtc', 'resume:webrtc', 'resume', 'detach:abc']);
+      expect(calls, [
+        'start:webrtc',
+        'resume:webrtc',
+        'takeover:webrtc',
+        'resume',
+        'detach:abc',
+      ]);
       expect(await root.list().toList(), isEmpty);
     },
   );

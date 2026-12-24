@@ -136,12 +136,21 @@ Future<Map<String, dynamic>> _perform(
       if (destination == null || !Directory(destination).isAbsolute) {
         throw StateError('Configure STORE_INBOX');
       }
+      final snapshot = values['snapshot'] as String;
       final stage = await Directory(destination).createTemp('owned-');
-      final file = await Extensions.instance.download(
-        id as String,
-        values['productId'] as String,
-        stage,
-      );
+      final File file;
+      try {
+        file = await Extensions.instance.download(
+          id as String,
+          values['productId'] as String,
+          stage,
+          snapshot: snapshot,
+        );
+      } catch (_) {
+        if (await stage.exists() && await stage.list().isEmpty)
+          await stage.delete();
+        rethrow;
+      }
       return {
         'message': 'Staged ${await file.length()} bytes in the store inbox',
       };

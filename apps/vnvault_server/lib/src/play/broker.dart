@@ -101,24 +101,31 @@ class HostBroker {
     if (target == null || entry < 1 || target.account != owner) {
       throw StateError('Unavailable');
     }
-    if (action.startsWith('detach:') && action.substring(7) != target.lease) {
-      return '{"state":"superseded"}';
+    // Check the state and reserve the command together, before yielding.
+    // A stale Resume button must never evict a newly attached player.
+    if (action.startsWith('detach:')) {
+      if (action.substring(7) != target.lease) return '{"state":"superseded"}';
+      if (target.entry != entry) throw StateError('Unavailable');
+      return target.issue(entry, 'detach');
     }
-    final rtc = action == 'start:webrtc' || action == 'resume:webrtc';
-    final op = action.startsWith('detach:')
-        ? 'detach'
-        : rtc
-        ? action.split(':').first
-        : action;
-    if (op == 'start') {
+    if (action == 'start' || action == 'start:webrtc') {
       if (target.entry != null || target.state != 'idle') {
         throw StateError('Host busy');
       }
-    } else if (!{'stop', 'resume', 'detach'}.contains(op) ||
-        target.entry != entry) {
+      return target.issue(entry, 'start', webRtc: action.endsWith(':webrtc'));
+    }
+    if (target.entry != entry) throw StateError('Unavailable');
+    if (action == 'stop') return target.issue(entry, 'stop');
+    final allowed = switch (action) {
+      'resume' || 'resume:webrtc' => target.state == 'suspended',
+      'takeover' || 'takeover:webrtc' =>
+        target.state == 'running' || target.state == 'waiting',
+      _ => false,
+    };
+    if (!allowed) {
       throw StateError('Unavailable');
     }
-    return target.issue(entry, op, webRtc: rtc);
+    return target.issue(entry, 'resume', webRtc: action.endsWith(':webrtc'));
   }
 
   Future<void> interrupt(String id, String action) async {
