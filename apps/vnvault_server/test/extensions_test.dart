@@ -12,6 +12,9 @@ import 'package:vnvault_server/src/extensions/transport.dart';
 class _Fixture extends ProviderTransport {
   String? auth;
   Uri? requested;
+  Uri? resolved;
+  String? resolveAuthorization;
+  String signedUrl = 'https://api.example.com/package?opaque=signature';
   Future<String> Function(Uri, String?)? route;
 
   @override
@@ -27,11 +30,19 @@ class _Fixture extends ProviderTransport {
   }
 
   @override
+  Future<Uri> resolveDownload(Uri uri, {required String authorization}) async {
+    resolved = uri;
+    resolveAuthorization = authorization;
+    return Uri.parse(signedUrl);
+  }
+
+  @override
   Future<File> download(
     Uri uri,
     String hash,
     Directory stage, {
     String? authorization,
+    bool Function()? cancelled,
   }) async {
     auth = authorization;
     requested = uri;
@@ -226,6 +237,83 @@ void main() {
     await registry.configure(id, 'remove');
   });
 
+  test(
+    'review binds both script bytes and manifest permissions before fetching',
+    () async {
+      await fakePackage();
+      var scriptReads = 0;
+      http.route = (uri, _) async {
+        if (uri.path.endsWith('.js')) scriptReads++;
+        return File(p.join(temp.path, uri.path.substring(1))).readAsString();
+      };
+      Future<Json> review() async =>
+          ((await registry.repository(trusted))['extensions'] as List<Json>)
+              .single;
+      final reviewed = await review();
+      Future<void> approve(Json row) => registry.install(
+        trusted,
+        id,
+        expectedDigest: row['sha256'] as String,
+        expectedApproval: row['approval'] as String,
+      );
+      final index = File(p.join(temp.path, 'index.json'));
+      final original = jsonDecode(await index.readAsString()) as Json;
+      final manifest = (original['extensions'] as List<dynamic>).single as Json;
+      manifest['authHost'] = null;
+      manifest['approval'] = reviewed['approval'];
+      await index.writeAsString(jsonEncode(original));
+      await expectLater(approve(reviewed), throwsStateError);
+      expect(scriptReads, 0);
+      final current = await review();
+      expect(current['sha256'], reviewed['sha256']);
+      expect(current['approval'], isNot(reviewed['approval']));
+      await approve(current);
+      expect(scriptReads, 1);
+      await fakePackage(script: '()=>({different:true})');
+      await expectLater(approve(current), throwsStateError);
+      expect(scriptReads, 1);
+      final retained =
+          ((await registry.catalog())['extensions'] as List<Json>).single;
+      expect(retained['approval'], current['approval']);
+    },
+  );
+
+  test(
+    'stale reviews cannot save or clear a replacement extension credential',
+    () async {
+      await fakePackage();
+      await registry.install('bundled', id);
+      Future<String> approval() async =>
+          ((await registry.catalog())['extensions'] as List<Json>)
+                  .single['approval']
+              as String;
+      final old = await approval();
+      await registry.configure(id, 'remove');
+      http.route = (uri, _) =>
+          File(p.join(temp.path, uri.path.substring(1))).readAsString();
+      await registry.install(trusted, id);
+      final current = await approval();
+      expect(current, isNot(old));
+      final secret = File(p.join(root.path, '$id.secret'));
+      await expectLater(
+        registry.setCredential(id, 'old-value', expectedApproval: old),
+        throwsStateError,
+      );
+      expect(await secret.exists(), isFalse);
+      await registry.setCredential(id, 'new-value', expectedApproval: current);
+      final encrypted = await secret.readAsBytes();
+      for (final input in ['', 'stale-value']) {
+        await expectLater(
+          registry.setCredential(id, input, expectedApproval: old),
+          throwsStateError,
+        );
+        expect(await secret.readAsBytes(), encrypted);
+      }
+      await registry.setCredential(id, '', expectedApproval: current);
+      expect(await secret.exists(), isFalse);
+    },
+  );
+
   test('update respects disabled state, repository ownership and credential removal', () async {
     await fakePackage();
     await registry.install('bundled', id);
@@ -277,7 +365,437 @@ void main() {
     await expectLater(decode(15999).drain<void>(), throwsStateError);
   });
 
+  final digest = sha256.convert([1, 2, 3]).toString();
+  Json approved(String id, {bool adult = false, bool direct = false}) => {
+    'id': id,
+    'title': 'Approved $id',
+    'isAdult': adult,
+    'sha256': digest,
+    if (direct)
+      'uploadId': '234'
+    else
+      'url': 'https://$host/game?signed=hidden',
+  };
+
+  test(
+    'linked account credentials have a single reviewed file per ID',
+    () async {
+      final manager = build(sources);
+      for (final store in ['store-gog', 'store-itch']) {
+        await manager.install('bundled', store);
+        for (final bad in [
+          [approved('1'), approved('1')],
+          [
+            {...approved('1'), 'sha256': 'bad'},
+          ],
+          [
+            {...approved('1'), 'title': ''},
+          ],
+          [
+            {...approved('1'), 'url': 'https://unknown.example.org/game'},
+          ],
+          [approved('1', direct: true)],
+          {
+            'token': 'leaked secret',
+            'purchases': [approved('1')],
+          },
+          {
+            'token': 'hidden',
+            'purchases': [approved('not-numeric')],
+          },
+          {
+            'token': 'hidden',
+            'purchases': [
+              {...approved('1'), 'uploadId': '4'},
+            ],
+          },
+          if (store == 'store-gog')
+            {
+              'token': 'hidden',
+              'purchases': [approved('1', direct: true)],
+            },
+        ]) {
+          await expectLater(
+            manager.setCredential(store, jsonEncode(bad)),
+            throwsA(
+              isA<FormatException>()
+                  .having((e) => e.source, 'source', isNull)
+                  .having(
+                    (e) => e.toString(),
+                    'message',
+                    isNot(contains('hidden')),
+                  ),
+            ),
+          );
+        }
+        await manager.setCredential(store, 'hidden');
+        final catalog = jsonEncode(await manager.catalog());
+        expect(catalog, isNot(contains('hidden')));
+        expect(catalog, contains('"canMirror":false'));
+      }
+    },
+    skip: !bundled,
+  );
+
   group('native QuickJS', () {
+    test('ErogameScape validates offline records before replacing a private import', () async {
+      const provider = 'metadata-erogamescape';
+      final manager = build(sources, standardOnly: false);
+      final standard = build(sources);
+      expect(
+        jsonEncode(await standard.repository('bundled')),
+        isNot(contains(provider)),
+      );
+      await manager.install('bundled', provider);
+      final entries = [
+        for (var id = 1; id <= 26; id++)
+          {
+            'id': id,
+            'gamename': 'Example $id',
+            'furigana': 'カナ',
+            'brandname': 'Studio',
+            'sellday': '2020-02-29',
+            'median': 85,
+            'count2': 12,
+          },
+      ];
+      await manager.setCredential(provider, jsonEncode(entries));
+      final secret = File(p.join(root.path, '$provider.secret'));
+      expect(await secret.readAsString(), isNot(contains('Example')));
+      final search = await manager.invoke(provider, 'search', {
+        'query': 'カナ',
+        'page': 2,
+      });
+      expect(search['more'], isFalse);
+      expect(search['items'], hasLength(1));
+      for (final bad in [
+        {'id': 0},
+        {'id': '../etc'},
+        {'url': 'https://example.org'},
+        {'gamename': 'A\u0000B'},
+        {'median': 101},
+        {'count2': -1},
+        {'sellday': '2024-02-31'},
+        {
+          'brandname': ['unexpected'],
+        },
+      ]) {
+        await expectLater(
+          manager.setCredential(
+            provider,
+            jsonEncode([
+              {...entries.first, ...bad},
+            ]),
+          ),
+          throwsStateError,
+        );
+      }
+      await expectLater(
+        manager.setCredential(
+          provider,
+          jsonEncode([
+            entries.first,
+            {...entries.first, 'id': '1'},
+          ]),
+        ),
+        throwsStateError,
+      );
+      final details = await manager.invoke(provider, 'details', {
+        'id': '1',
+        'records': <Json>[],
+        'standardOnly': true,
+      });
+      expect(details['original'], 'Example 1');
+      expect(details['rating'], 85);
+      expect(details['votes'], 12);
+      expect(details['developers'], [
+        {'name': 'Studio'},
+      ]);
+      expect(details['available'], isTrue);
+      final missing = await manager.invoke(provider, 'details', {'id': '99'});
+      expect(missing['available'], isFalse);
+      await expectLater(
+        standard.invoke(provider, 'details', {'id': '1'}),
+        throwsStateError,
+      );
+      await manager.setCredential(provider, '');
+      expect(await secret.exists(), isFalse);
+      await expectLater(
+        manager.invoke(provider, 'details', {'id': '1', 'records': entries}),
+        throwsStateError,
+      );
+      expect(http.requested, isNull);
+    }, skip: !linux || !bundled);
+
+    test(
+      'SteamGridDB requires a token and keeps untagged art hidden',
+      () async {
+        final manager = build(sources);
+        const provider = 'metadata-steamgriddb';
+        await manager.install('bundled', provider);
+        await expectLater(
+          manager.invoke(provider, 'details', {'id': '9'}),
+          throwsStateError,
+        );
+        expect(http.requested, isNull);
+        await manager.setCredential(provider, 'art-token');
+        http.route = (uri, _) async {
+          expect(uri.host, 'www.steamgriddb.com');
+          expect(http.auth, 'Bearer art-token');
+          expect(uri.path, '/api/v2/grids/game/9');
+          expect(uri.queryParameters['nsfw'], 'false');
+          return jsonEncode({
+            'data': [
+              {'nsfw': true, 'url': 'blocked'},
+              {'nsfw': false, 'untagged': true, 'url': 'unknown'},
+              {'nsfw': false, 'url': 'allowed'},
+            ],
+          });
+        };
+        final details = await manager.invoke(provider, 'details', {'id': '9'});
+        expect(details['artwork'], hasLength(1));
+        expect((details['image'] as Json)['url'], 'allowed');
+      },
+      skip: !linux || !bundled,
+    );
+
+    test(
+      'Steam caches the full library once, then serves local pages',
+      () async {
+        const store = 'store-steam';
+        final manager = build(sources);
+        await manager.install('bundled', store);
+        await manager.setCredential(store, '76561198000000001:testkey');
+        var reads = 0;
+        http.route = (uri, _) async {
+          reads++;
+          expect(uri.host, 'api.steampowered.com');
+          expect(uri.queryParameters['steamid'], '76561198000000001');
+          expect(uri.toString(), isNot(contains('testkey')));
+          expect(http.auth, 'Steam testkey');
+          return jsonEncode({
+            'response': {
+              'game_count': 215,
+              'games': [
+                for (var i = 1; i <= 215; i++) {'appid': i, 'name': 'Game $i'},
+              ],
+            },
+          });
+        };
+        final first = await manager.invoke(store, 'refresh', {});
+        expect(first['more'], isTrue);
+        final last = await manager.invoke(store, 'cached', {'page': 3});
+        expect(last['items'], hasLength(15));
+        expect(last['more'], isFalse);
+        expect(last['snapshot'], first['snapshot']);
+        expect(reads, 1);
+        http.route = (_, _) async => '{"response":{"game_count":2,"games":[]}}';
+        await expectLater(
+          manager.invoke(store, 'refresh', {}),
+          throwsStateError,
+        );
+        expect(
+          (await manager.invoke(store, 'cached', {}))['snapshot'],
+          first['snapshot'],
+        );
+      },
+      skip: !linux || !bundled,
+    );
+
+    test('itch.io owns keys across short and duplicate pages and rechecks an upload', () async {
+      const store = 'store-itch';
+      final manager = build(sources);
+      await manager.install('bundled', store);
+      await manager.setCredential(
+        store,
+        jsonEncode({
+          'token': 'private-token',
+          'purchases': [
+            approved('1', direct: true),
+            approved('7', adult: true),
+            approved('9'),
+          ],
+        }),
+      );
+      final account =
+          ((await manager.catalog())['extensions'] as List<Json>).single;
+      expect(account['canMirror'], isTrue);
+      expect(account['canListUploads'], isTrue);
+      var owns = true;
+      var permitted = true;
+      Json key(int game) => {
+        'game': {'id': game, 'title': 'Title $game'},
+        'game_id': game,
+        'id': 445566 + game,
+      };
+      final calls = <String>[];
+      http.route = (uri, _) async {
+        expect(http.auth, 'Bearer private-token');
+        expect(uri.host, 'api.itch.io');
+        calls.add(uri.path);
+        if (uri.path == '/games/1/uploads') {
+          expect(uri.queryParameters['download_key_id'], '445567');
+          return jsonEncode({
+            'uploads': [
+              if (permitted) {'id': 234, 'filename': 'book.zip', 'size': 3},
+              {'id': 456, 'demo': true},
+              {'id': 789, 'game_id': 2},
+            ],
+          });
+        }
+        expect(uri.path, '/profile/owned-keys');
+        if (uri.queryParameters['game_ids'] != null) {
+          expect(uri.queryParameters['game_ids'], '1');
+          return jsonEncode({
+            'owned_keys': [if (owns) key(1)],
+          });
+        }
+        final page = int.parse(uri.queryParameters['page']!);
+        return jsonEncode({
+          'page': page,
+          'owned_keys': switch (page) {
+            1 || 2 => [key(1)],
+            3 => [key(2), key(7)],
+            _ => <Json>[],
+          },
+        });
+      };
+      final snapshot = await manager.invoke(store, 'refresh', {});
+      expect(calls, hasLength(4));
+      final products = (snapshot['items'] as List<dynamic>).cast<Json>();
+      expect(products.map((row) => row['id']), ['1', '2']);
+      expect(products.map((row) => row['canDownload']), [true, false]);
+      expect(jsonEncode(snapshot), isNot(contains('private-token')));
+      expect(jsonEncode(snapshot), isNot(contains('445567')));
+      expect(jsonEncode(snapshot), isNot(contains('hidden')));
+      final uploads = await manager.invoke(store, 'uploads', {'id': '1'});
+      expect(uploads['items'], [
+        {'id': '234', 'title': 'book.zip', 'size': 3},
+      ]);
+      Future<File> download(String id) => manager.download(
+        store,
+        id,
+        temp,
+        snapshot: snapshot['snapshot'] as String,
+      );
+      calls.clear();
+      for (final id in ['2', '7', '9']) {
+        await expectLater(download(id), throwsStateError);
+      }
+      expect(calls, isEmpty);
+      owns = false;
+      await expectLater(download('1'), throwsStateError);
+      owns = true;
+      permitted = false;
+      await expectLater(download('1'), throwsStateError);
+      expect(http.resolved, isNull);
+      permitted = true;
+      http.signedUrl = 'https://unapproved.example.org/file';
+      await expectLater(download('1'), throwsFormatException);
+      http.signedUrl = 'https://$host/approved?signature=ephemeral';
+      final file = await download('1');
+      expect(p.basename(file.path), digest);
+      expect(http.resolveAuthorization, 'Bearer private-token');
+      expect(
+        http.resolved.toString(),
+        'https://api.itch.io/uploads/234/download?download_key_id=445567',
+      );
+      expect(http.requested.toString(), http.signedUrl);
+      expect(http.auth, isNull);
+      await manager.setCredential(store, '');
+      await expectLater(download('1'), throwsStateError);
+    }, skip: !linux || !bundled);
+
+    test(
+      'GOG rechecks the reviewed page before a linked file transfer',
+      () async {
+        const store = 'store-gog';
+        final manager = build(sources);
+        await manager.install('bundled', store);
+        await manager.setCredential(
+          store,
+          jsonEncode({
+            'token': 'private',
+            'purchases': [approved('2')],
+          }),
+        );
+        var removed = false;
+        http.route = (uri, _) async {
+          expect(http.auth, 'Bearer private');
+          final page = int.parse(uri.queryParameters['page']!);
+          return jsonEncode({
+            'totalPages': 2,
+            'products': [
+              if (!removed) {'id': page, 'title': 'Owned $page'},
+            ],
+          });
+        };
+        final catalog = await manager.invoke(store, 'refresh', {});
+        Future<File> download() => manager.download(
+          store,
+          '2',
+          temp,
+          snapshot: catalog['snapshot'] as String,
+        );
+        removed = true;
+        await expectLater(download(), throwsStateError);
+        expect(http.requested?.queryParameters['page'], '2');
+        removed = false;
+        await download();
+        expect(http.requested?.host, host);
+        expect(http.auth, isNull);
+      },
+      skip: !linux || !bundled,
+    );
+
+    test(
+      'all supported purchase exports sync, redact and replace stale entries',
+      () async {
+        final manager = build(sources, standardOnly: false);
+        for (final store in [
+          'store-gog',
+          'store-itch',
+          'store-jast',
+          'store-denpasoft',
+          'store-mangagamer',
+          'store-dlsite',
+        ]) {
+          await manager.install('bundled', store);
+          final export = jsonEncode([approved('123')]);
+          await manager.setCredential(store, export);
+          final first = await manager.invoke(store, 'refresh', {});
+          final second = await manager.invoke(store, 'refresh', {});
+          expect(first['items'], second['items']);
+          expect(second['items'], hasLength(1));
+          expect(jsonEncode(second), isNot(contains('hidden')));
+          await expectLater(
+            manager.download(
+              store,
+              '123',
+              temp,
+              snapshot: first['snapshot'] as String,
+            ),
+            throwsStateError,
+          );
+          await manager.download(
+            store,
+            '123',
+            temp,
+            snapshot: second['snapshot'] as String,
+          );
+          expect(http.auth, isNull);
+          await manager.setCredential(store, '[]');
+          expect(
+            (await manager.invoke(store, 'refresh', {}))['items'],
+            isEmpty,
+          );
+          await manager.configure(store, 'remove');
+          expect((await manager.catalog())['extensions'], isEmpty);
+        }
+      },
+      skip: !linux || !bundled,
+    );
+
     Future<Json> eval(String script) => worker.invoke(
       script: script,
       operation: 'test',
@@ -499,7 +1017,14 @@ void main() {
               {
                 'id': 'v17',
                 'title': 'Sample',
-                'titles': <String>[],
+                'titles': [
+                  {
+                    'lang': 'ja',
+                    'title': 'サンプル',
+                    'latin': 'Sanpuru',
+                    'official': true,
+                  },
+                ],
                 'image': unknown,
                 'screenshots': [
                   safeArt,
@@ -535,8 +1060,28 @@ void main() {
                 },
             ],
             '/kana/release' => [
-              {'id': 'r1', 'has_ero': false, 'minage': 12},
-              {'id': 'r2', 'has_ero': true, 'minage': 18},
+              {
+                'id': 'r1',
+                'has_ero': false,
+                'minage': 12,
+                'languages': [
+                  {'lang': 'ja'},
+                ],
+                'producers': [
+                  {'id': 'p1', 'name': 'Publisher', 'publisher': true},
+                ],
+              },
+              {
+                'id': 'r2',
+                'has_ero': true,
+                'minage': 18,
+                'languages': [
+                  {'lang': 'en'},
+                ],
+                'producers': [
+                  {'id': 'p2', 'name': 'Hidden', 'publisher': true},
+                ],
+              },
             ],
             _ => throw StateError('Unexpected endpoint'),
           };
@@ -550,6 +1095,13 @@ void main() {
         expect(details['screenshots'], [safeArt]);
         expect(details['tags'], hasLength(1));
         expect(details['releases'], hasLength(1));
+        expect(details['languages'], ['ja']);
+        expect(details['original'], 'サンプル');
+        expect(details['romaji'], 'Sanpuru');
+        expect(details['aliases'], ['Sanpuru']);
+        expect(details['publishers'], [
+          {'id': 'p1', 'name': 'Publisher'},
+        ]);
         final character =
             (details['characters'] as List<dynamic>).single as Json;
         expect(character['image'], isNull);

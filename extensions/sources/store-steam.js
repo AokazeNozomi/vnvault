@@ -4,10 +4,15 @@
   }
   const url = 'https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?include_appinfo=1&steamid=' + input.steamId;
   const {response} = JSON.parse(api.http(url));
-  if (!Array.isArray(response.games) && response.game_count !== 0) throw Error('Library unavailable');
+  const games = response.games ?? [];
+  if (!Array.isArray(games) || games.length !== response.game_count) throw Error('Library unavailable');
   const page = Math.max(1, Math.trunc(Number(input.page) || 1));
-  api.emitBatch((response.games || []).slice((page - 1) * 100, page * 100).map(g => ({
-    id:String(g.appid), title:g.name, playtime:g.playtime_forever,
-  })));
-  return {more:response.game_count > page * 100};
+  // GetOwnedGames always returns the whole library. Fill the worker batch
+  // during refresh rather than fetching that library again every 100 games.
+  const size = input.bulk ? 5000 : 100;
+  api.emitBatch(games.slice((page - 1) * size, page * size).map(g => {
+    if (!Number.isSafeInteger(g.appid) || g.appid < 1 || !g.name) throw Error('Invalid game');
+    return {id:String(g.appid), title:g.name, playtime:g.playtime_forever};
+  }));
+  return {more:games.length > page * size};
 }

@@ -7,6 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as p;
 
 import 'runner.dart';
+import 'store_account.dart';
 import 'transport.dart';
 
 /// The administrator approves exact repository URLs independently of content
@@ -142,7 +143,7 @@ class Extensions {
     for (final host in hosts) {
       ProviderTransport.allow(Uri.https(host, ''), {host});
     }
-    return {
+    final metadata = <String, dynamic>{
       for (final key in [
         'id',
         'name',
@@ -156,6 +157,12 @@ class Extensions {
         key: row[key],
       'repository': url,
     };
+    // Bind the review to the normalized identity, permissions and source.
+    // Repositories cannot supply or override their own approval digest.
+    metadata['approval'] = sha256
+        .convert(utf8.encode(jsonEncode(metadata)))
+        .toString();
+    return metadata;
   }
 
   Future<Json> repository(String url) async {
@@ -185,7 +192,7 @@ class Extensions {
             metadata['sha256']) {
       throw StateError('Extension unavailable');
     }
-    return raw;
+    return {...metadata, 'source': raw['source'], 'enabled': raw['enabled']};
   }
 
   Future<Json> catalog() async {
@@ -203,6 +210,30 @@ class Extensions {
           data.remove('source');
           data['configured'] =
               await _file(name, 'secret').exists() && secretKey != null;
+          if (data['repository'] == 'bundled' && data['kind'] == 'store') {
+            data['canMirror'] = false;
+            data['canListUploads'] = false;
+            if (data['configured'] == true && StoreAccount.supported(data)) {
+              try {
+                final account = StoreAccount.parse(
+                  data,
+                  (await _credential(data))!,
+                  allowedHosts,
+                );
+                data['canMirror'] = account.purchases.values.any(
+                  (row) => !standardOnly || row['isAdult'] == false,
+                );
+                data['canListUploads'] =
+                    name == 'store-itch' &&
+                    account.token != null &&
+                    data['version'] != '1.0.0';
+              } on Object {
+                // Keep the installation visible so its credential can be
+                // replaced after a key or approved-host change.
+                data['credentialInvalid'] = true;
+              }
+            }
+          }
           rows.add(data);
         } on Object {
           // Fail closed on tampering, repository removal or a policy change.
@@ -217,12 +248,22 @@ class Extensions {
     };
   }
 
-  Future<void> install(String url, String id) => _locked(id, () async {
+  Future<void> install(
+    String url,
+    String id, {
+    String? expectedDigest,
+    String? expectedApproval,
+  }) => _locked(id, () async {
     final file = _file(id, 'json');
     final index = await repository(url);
     final metadata = (index['extensions'] as List<Json>).singleWhere(
       (entry) => entry['id'] == id,
     );
+    if ((expectedDigest != null && metadata['sha256'] != expectedDigest) ||
+        (expectedApproval != null &&
+            metadata['approval'] != expectedApproval)) {
+      throw StateError('Extension changed. Review the new manifest.');
+    }
     final source = await _fetch(url, 'sources/$id.js');
     if (sha256.convert(utf8.encode(source)).toString() != metadata['sha256']) {
       throw StateError('Extension digest mismatch');
@@ -261,59 +302,75 @@ class Extensions {
     jsonEncode([data['id'], data['repository'], data['authHost']]),
   );
 
-  Future<void> setCredential(String id, String credential) =>
-      _locked(id, () async {
-        final file = _file(id, 'secret');
-        if (credential.isEmpty) {
-          await _clearCache(id);
-          if (await file.exists()) await file.delete();
-          return;
-        }
-        final data = await _load(id);
-        if (secretKey == null) throw StateError('No extension secret key');
-        if (_isPurchaseExport(data)) {
-          _purchases(credential);
-        } else if (data['authHost'] == null ||
-            !RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(credential) ||
-            id == 'store-steam' &&
-                !RegExp(r'^\d{17}:[a-zA-Z0-9]+$').hasMatch(credential)) {
-          throw StateError('Credential unavailable');
-        }
-        final box = await _cipher.encrypt(
-          utf8.encode(credential),
-          secretKey: secretKey!,
-          aad: _context(data),
-        );
-        await _clearCache(id);
-        await _persist(file, {'value': base64Encode(box.concatenation())});
-      });
-
-  bool _isPurchaseExport(Json data) =>
-      data['repository'] == 'bundled' &&
-      data['kind'] == 'store' &&
-      data['authHost'] == null;
-
-  List<Json> _purchases(String credential) {
-    try {
-      if (credential.length > 262144) throw const FormatException();
-      final rows = (jsonDecode(credential) as List<dynamic>).cast<Json>();
-      final ids = <String>{};
-      for (final row in rows) {
-        final id = row['id'] as String;
-        if (id.isEmpty ||
-            !ids.add(id) ||
-            row['title'] is! String ||
-            row['isAdult'] is! bool ||
-            !_hash.hasMatch(row['sha256'] as String)) {
-          throw const FormatException();
-        }
-        ProviderTransport.allow(Uri.parse(row['url'] as String), allowedHosts);
+  Future<void> setCredential(
+    String id,
+    String credential, {
+    String? expectedApproval,
+  }) => _locked(id, () async {
+    final data = await _load(id);
+    if (expectedApproval != null && data['approval'] != expectedApproval) {
+      throw StateError('Extension changed. Review the current installation.');
+    }
+    final file = _file(id, 'secret');
+    if (credential.isEmpty) {
+      await _clearCache(id);
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    if (secretKey == null) throw StateError('No extension secret key');
+    if (_metadataExport(data)) {
+      final rows = _metadataRows(credential);
+      final result = await worker.invoke(
+        script: data['source'] as String,
+        operation: 'validate',
+        input: {'standardOnly': standardOnly, 'records': rows},
+        fetch: (_, _) => throw StateError('Offline metadata provider'),
+        configured: true,
+      );
+      if (result['valid'] != true) {
+        throw const FormatException('Invalid metadata export');
       }
-      return rows
-          .where((row) => !standardOnly || row['isAdult'] == false)
-          .toList();
+    } else if (StoreAccount.supported(data)) {
+      final account = StoreAccount.parse(data, credential, allowedHosts);
+      if (data['authHost'] != null &&
+          data['version'] == '1.0.0' &&
+          (account.token == null || account.purchases.isNotEmpty)) {
+        throw StateError('Update the store extension first');
+      }
+    } else if (data['authHost'] == null ||
+        !RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(credential) ||
+        data['repository'] == 'bundled' &&
+            id == 'store-steam' &&
+            !RegExp(r'^\d{17}:[a-zA-Z0-9]+$').hasMatch(credential)) {
+      throw StateError('Credential unavailable');
+    }
+    final box = await _cipher.encrypt(
+      utf8.encode(credential),
+      secretKey: secretKey!,
+      aad: _context(data),
+    );
+    await _clearCache(id);
+    await _persist(file, {'value': base64Encode(box.concatenation())});
+  });
+
+  bool _metadataExport(Json data) =>
+      data['repository'] == 'bundled' &&
+      data['kind'] == 'metadata' &&
+      data['authHost'] == null &&
+      (data['hosts'] as List<dynamic>).isEmpty;
+
+  List<dynamic> _metadataRows(String credential) {
+    try {
+      if (utf8.encode(credential).length > 262144) {
+        throw const FormatException();
+      }
+      final rows = jsonDecode(credential) as List<dynamic>;
+      if (rows.length > 5000 || !rows.every((row) => row is Json)) {
+        throw const FormatException();
+      }
+      return rows;
     } on Object {
-      throw const FormatException('Invalid purchase export or unapproved host');
+      throw const FormatException('Invalid metadata export');
     }
   }
 
@@ -333,15 +390,16 @@ class Extensions {
     );
   }
 
-  Future<String?> _authorization(Json data, Uri uri) async {
+  String? _authorization(Json data, Uri uri, String? value) {
     if (data['authHost'] != uri.host) return null;
-    final value = await _credential(data);
     if (value == null) return null;
     final id = data['id'];
     if (id == 'store-steam' && data['repository'] == 'bundled') {
       return 'Steam ${value.split(':').last}';
     }
-    return id == 'metadata-vndb' ? 'Token $value' : 'Bearer $value';
+    return id == 'metadata-vndb' && data['repository'] == 'bundled'
+        ? 'Token $value'
+        : 'Bearer $value';
   }
 
   Future<Json> invoke(String id, String operation, Json input) =>
@@ -417,7 +475,12 @@ class Extensions {
 
   // Bind each cache to a specific provider, its current package, and policy.
   // Never publish a partial sync or serve a snapshot for revoked credentials.
-  Future<Json> _storeCatalog(Json data, bool refresh, Object page) async {
+  Future<Json> _storeCatalog(
+    Json data,
+    bool refresh,
+    Object page, {
+    String? requireProduct,
+  }) async {
     final id = data['id'] as String;
     if (page is! int ||
         page < 1 ||
@@ -429,7 +492,7 @@ class Extensions {
     }
     final cache = _file(id, 'purchases');
     final context = utf8.encode(
-      jsonEncode(['catalog', _context(data), data['sha256'], standardOnly]),
+      jsonEncode(['catalog', _context(data), data['approval'], standardOnly]),
     );
     final Json catalog;
     final List<int> sealed;
@@ -437,24 +500,35 @@ class Extensions {
       final products = <String, Json>{};
       var size = 0;
       for (var cursor = 1; ; cursor++) {
-        final response = await _run(data, 'sync', {'page': cursor});
+        final response = await _run(data, 'sync', {
+          'page': cursor,
+          'bulk': true,
+        });
         final batch = (response['items'] as List<dynamic>).cast<Json>();
         final previous = products.length;
         for (final item in batch) {
           final key = item['id'] as String;
           size += utf8.encode(jsonEncode(item)).length;
           if (size > ExtensionWorker.maxBytes ||
-              key.isEmpty ||
-              item['title'] is! String ||
-              products.length >= 10000) {
+              key.trim().isEmpty ||
+              (item['title'] as String).trim().isEmpty ||
+              (products.length >= 10000 && !products.containsKey(key))) {
             throw StateError('Invalid or oversized catalog');
           }
           products[key] = item;
         }
         if (response['more'] == false) break;
+        // itch.io permits multiple keys per game and paginates until an
+        // empty page. A short or duplicate-only page can precede new keys.
+        final ownedKeys = data['repository'] == 'bundled' && id == 'store-itch';
+        final filteredPage =
+            data['repository'] == 'bundled' &&
+            id == 'store-gog' &&
+            standardOnly &&
+            batch.isEmpty;
         if (response['more'] != true ||
-            cursor >= 100 ||
-            previous == products.length) {
+            cursor >= (ownedKeys ? 101 : 100) ||
+            (!ownedKeys && !filteredPage && previous == products.length)) {
           throw StateError('Incomplete catalog');
         }
       }
@@ -485,7 +559,11 @@ class Extensions {
       catalog = jsonDecode(utf8.decode(bytes)) as Json;
     }
     final rows = catalog['items'] as List<dynamic>;
+    final selected = requireProduct == null
+        ? null
+        : rows.cast<Json>().singleWhere((row) => row['id'] == requireProduct);
     return {
+      'selected': ?selected,
       'items': rows.skip((page - 1) * 100).take(100).toList(),
       'more': rows.length > page * 100,
       'syncedAt': catalog['syncedAt'],
@@ -496,49 +574,74 @@ class Extensions {
   Future<Json> _run(Json data, String operation, Json input) async {
     if (data['enabled'] != true) throw StateError('Extension disabled');
     final hosts = (data['hosts'] as List<dynamic>).cast<String>().toSet();
-    final owned = _isPurchaseExport(data)
-        ? _purchases(await _credential(data) ?? '[]')
-        : <Json>[];
-    final steamId =
-        data['id'] == 'store-steam' && data['repository'] == 'bundled'
-        ? (await _credential(data))?.split(':').first
+    final credential = await _credential(data);
+    final account = StoreAccount.supported(data) && credential != null
+        ? StoreAccount.parse(data, credential, allowedHosts)
         : null;
+    final token = account == null ? credential : account.token;
+    final steam =
+        data['id'] == 'store-steam' && data['repository'] == 'bundled';
+    if (account != null &&
+        standardOnly &&
+        account.purchases[input['id']]?['isAdult'] == true) {
+      throw StateError('Content denied');
+    }
     final result = await worker.invoke(
       script: data['source'] as String,
       operation: operation,
       input: {
         ...input,
         'standardOnly': standardOnly,
-        'steamId': ?steamId,
-        if (_isPurchaseExport(data))
-          'owned': [
-            for (final row in owned)
-              {
-                'id': row['id'],
-                'title': row['title'],
-                'isAdult': row['isAdult'],
-              },
-          ],
+        if (steam) 'steamId': token?.split(':').first,
+        if (_metadataExport(data)) 'records': _metadataRows(credential ?? '[]'),
+        if (account != null) ...{
+          'owned': account.redacted(standardOnly: standardOnly),
+          'exportOnly': token == null,
+        },
       },
-      configured:
-          secretKey != null &&
-          await _file(data['id'] as String, 'secret').exists(),
+      configured: credential != null,
       fetch: (uri, body) async {
         ProviderTransport.allow(uri, hosts);
         return _transport.read(
           uri,
           body: body,
-          authorization: await _authorization(data, uri),
+          authorization: _authorization(data, uri, token),
         );
       },
     );
     if (standardOnly && result['isAdult'] == true) {
       throw StateError('Content denied');
     }
-    if (operation == 'download' && _isPurchaseExport(data)) {
+    if (operation == 'download' && account != null) {
       if (result['id'] != input['id']) throw StateError('Invalid product');
-      final product = owned.singleWhere((row) => row['id'] == input['id']);
+      final product = account.purchases[input['id']];
+      if (product == null) throw StateError('No approved product');
+      if (product['uploadId'] case final String uploadId) {
+        final key = result['downloadKeyId'] as String?;
+        if (result['uploadId'] != uploadId ||
+            key == null ||
+            !RegExp(r'^[1-9]\d{0,15}$').hasMatch(key)) {
+          throw StateError('No authorized upload');
+        }
+        final uri = Uri.https('api.itch.io', '/uploads/$uploadId/download', {
+          'download_key_id': key,
+        });
+        final url = await _transport.resolveDownload(
+          uri,
+          authorization: _authorization(data, uri, token)!,
+        );
+        return {...product, 'url': url.toString(), 'type': 'https'};
+      }
       return {...product, 'type': 'https'};
+    }
+    if (account != null &&
+        account.token != null &&
+        (operation == 'sync' || operation == 'catalog')) {
+      for (final row in (result['items'] as List<dynamic>).cast<Json>()) {
+        final product = account.purchases[row['id']];
+        if (product?['isAdult'] == true) row['isAdult'] = true;
+        row['canDownload'] = product != null;
+      }
     }
     if (result['items'] case final List<dynamic> rows when standardOnly) {
       rows.removeWhere((row) => row is! Json || row['isAdult'] == true);
@@ -551,32 +654,50 @@ class Extensions {
     String productId,
     Directory stage, {
     required String snapshot,
+    bool Function()? cancelled,
   }) => _locked(id, () async {
+    if (cancelled?.call() == true) throw StateError('Download cancelled');
     final data = await _load(id);
     if (data['kind'] != 'store') throw StateError('Store required');
     // Check the exact reviewed catalog under the same lock as credential
     // lookup and staging. A refresh can reuse a product ID for other bytes.
-    if (snapshot.isEmpty ||
-        !await _file(id, 'purchases').exists() ||
-        (await _storeCatalog(data, false, 1))['snapshot'] != snapshot) {
+    if (snapshot.isEmpty || !await _file(id, 'purchases').exists()) {
       throw StateError('Catalog changed. Review purchases again.');
     }
-    final result = await _run(data, 'download', {'id': productId});
+    final catalog = await _storeCatalog(
+      data,
+      false,
+      1,
+      requireProduct: productId,
+    );
+    final product = catalog['selected'] as Json;
+    if (catalog['snapshot'] != snapshot || product['canDownload'] == false) {
+      throw StateError('Catalog changed. Review purchases again.');
+    }
+    final result = await _run(data, 'download', {
+      'id': productId,
+      if (product.containsKey('catalogPage')) 'page': product['catalogPage'],
+    });
     if (result['type'] != 'https' || result['id'] != productId) {
       throw StateError('No supported download');
     }
     final uri = Uri.parse(result['url'] as String);
+    final approved = StoreAccount.supported(data);
     ProviderTransport.allow(
       uri,
-      _isPurchaseExport(data)
+      approved
           ? allowedHosts
           : (data['hosts'] as List<dynamic>).cast<String>().toSet(),
     );
+    if (cancelled?.call() == true) throw StateError('Download cancelled');
     return _transport.download(
       uri,
       result['sha256'] as String,
       stage,
-      authorization: await _authorization(data, uri),
+      authorization: approved
+          ? null
+          : _authorization(data, uri, await _credential(data)),
+      cancelled: cancelled,
     );
   });
 }

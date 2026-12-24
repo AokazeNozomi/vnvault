@@ -10,6 +10,8 @@ Each extension is a UTF-8 JavaScript function expression. The server executes it
 4. To permit additional repositories, list their exact HTTPS URLs ending in `/index.json` in `EXTENSION_REPOSITORIES`. List approved provider or purchase download hostnames separately in `EXTENSION_HOSTS`. Both settings accept comma-separated values. Approve a repository only after reviewing its code and hosting account. An index hash detects mismatched files. It cannot establish publisher trust.
 5. In the admin interface, select the repository, inspect the provider and install it. Reinstall from the same repository to update and keep the prior enabled state. To change the repository or credential host, remove the old installation first. Removing a provider deletes its credential. Disabling it preserves the credential.
 
+The console submits the reviewed source digest and a separate server-computed manifest digest. If the source, permissions or identity change before installation, refresh the repository and review again. Existing installations remain active on a failed update. Refresh store catalogs after upgrading to the new manifest-bound snapshot format.
+
 An installation with `CONTENT_POLICY=standard_only` (the default) omits adult providers and rejects flagged content. Only `unrestricted` opts out. Store APIs may omit content ratings. Review purchases before exposing them in a shared library.
 
 ## Repository format
@@ -30,7 +32,7 @@ Validate the index against [index.schema.json](index.schema.json). Store each sc
 }
 ```
 
-- `api.http(url)` returns text from a GET. Pass a JSON value as the second argument for POST. Requests must use HTTPS on port 443 and exactly match a manifest host. The server checks resolved addresses, connects to the checked address and rejects redirects. It sets the credential header only for the provider's designated host. Choose the least privileged read-only credential. An approved script can exercise that account's permissions through that host.
+- `api.http(url)` returns text from a GET. Pass a JSON value as the second argument for POST. Requests must use HTTPS on port 443 and exactly match a manifest host. The server checks resolved addresses, connects to the checked address and rejects redirects from scripts. It sets the credential header only for the provider's designated host. Choose the least privileged read-only credential. An approved script can exercise that account's permissions through that host.
 - `api.html(text, selector)` returns up to 200 objects containing `text` and `href`. Simple element, class and ID selectors are supported.
 - `api.secrets()` indicates whether the administrator configured a credential. The bridge never returns the credential.
 - `api.emitBatch(rows)` stages JSON objects. On success the host appends all batches to `items`. Use one-based `input.page` and return `more` for pagination.
@@ -43,14 +45,31 @@ Use `search` with `query`, `details` with `id`, or `sync` for an owned catalog. 
 | --- | --- | --- |
 | [VNDB Kana](https://api.vndb.org/kana) | Optional token | Search and details, plus `tags` and `traits` from the [daily gzip dumps](https://dl.vndb.org/dump/) |
 | [Bangumi](https://github.com/bangumi/server/blob/master/openapi/v0.yaml) | None | Search and details |
+| [ErogameScape](https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_tablelist.php) | Authorized metadata export | Offline search and exact ID lookup on unrestricted instances |
 | DLsite metadata | None | Experimental RJ or VJ product lookup with `CONTENT_POLICY=unrestricted`. Version 1.1.0 returns `available: true` for a matching product and `{"id":"VJ002737","available":false,"reason":"unavailable"}` for an absent ID. Six-digit IDs retain their original digits. A missing record does not establish whether the game was withdrawn or is unavailable in your region. |
 | [SteamGridDB](https://www.steamgriddb.com/api/v2) | API key | Search and artwork lookup |
-| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog |
-| [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned` | Owned keys catalog |
-| GOG | Bearer token | Experimental owned library query |
-| DLsite, JAST USA, MangaGamer and Denpasoft | Approved purchase export | Local catalog and verified HTTPS download |
+| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog only. The key goes in the [Web API header](https://partner.steamgames.com/doc/webapi_overview/auth). |
+| [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned`, linked purchases or purchase export | Owned keys catalog. Add [`game:view:uploads`](https://itch.io/docs/api/oauth) to inspect files and acquire a reviewed upload. |
+| [GOG](https://support.gog.com/hc/en-us/articles/360003934757-How-to-download-the-backup-installers-or-bonus-content-for-my-GOG-games) | Bearer token, linked purchases or purchase export | Experimental owned library query. Verified transfers need operator-supplied HTTPS links to authorized files. |
+| DLsite, JAST USA, MangaGamer and Denpasoft / Sekai Project | Approved purchase export | Local catalog and verified HTTPS download |
 
-Account-backed catalogs need validation against a permitted test account. Steam, itch.io and GOG do not provide downloads in these scripts. Import only purchases you are authorized to download. For purchase exports, place a JSON array in the provider's credential field. Each entry needs a unique product ID, title, rating flag, a direct HTTPS URL on an approved host and a trustworthy artifact SHA-256 digest. Replace expired URLs by updating the credential.
+Reinstall older bundled stores to use these features. Account-backed operations have fixture coverage and still need validation with authorized accounts. Steam remains catalog-only. Do not supply Steam passwords, browser cookies or publisher credentials.
+
+### ErogameScape records
+
+On an unrestricted instance, configure `metadata-erogamescape` with a JSON array of records you have permission to use. Import the relevant [game table fields](https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_tablelist.php) using the names below. Only `id` and `gamename` are required. Use a numeric brand ID or a joined brand name. An unknown release date of `2050-01-01` maps to an empty date.
+
+```json
+[
+  {"id": 42, "gamename": "Example", "furigana": "カナ", "brandname": "Studio", "median": 85, "count2": 30, "sellday": "2024-01-01"}
+]
+```
+
+The import is limited to 256 KiB and 5,000 records. Extra fields, duplicate IDs and invalid values reject the replacement. Search by name, reading or numeric ID, then use `details` for an exact ID. These records are encrypted with the provider credential key. The script has no network hosts and cannot fetch live ratings. Clearing its credential removes the records.
+
+### Purchase exports
+
+Import only purchases you are authorized to download. A purchase export replaces the provider's current credential. Place a JSON array in the credential field. Each entry needs a unique product ID, title, rating flag, a direct HTTPS URL on an approved host and a trustworthy artifact SHA-256 digest. Replace expired URLs by updating the credential. This is an operator-supplied format. It does not sign into the store or claim that the store publishes this format.
 
 ```json
 [
@@ -64,24 +83,49 @@ Account-backed catalogs need validation against a permitted test account. Steam,
 ]
 ```
 
-Only the redacted catalog reaches the purchase-export script. The host resolves the selected ID back to the encrypted purchase record. For other store extensions, a `download` operation returns `{type:"https", id, url, sha256}`. The server validates the requested ID, host and digest format and stages the verified file under a generated directory. An invalid response or digest cancels the download. No extension chooses an installation path or launches an executable.
+Only the redacted catalog reaches the purchase-export script. The host resolves the selected ID back to the encrypted purchase record. For other store extensions, a `download` operation returns `{type:"https", id, url, sha256}`. The server validates snapshot membership, requested ID, host and digest format and stages the verified file under a generated directory. No extension chooses an installation path or launches an executable.
+
+### Link approved files to an account
+
+For itch.io and GOG, a plain token loads the owned catalog. To enable transfers while keeping account sync, replace that credential with a JSON object containing `token` and a `purchases` array using numeric product IDs as strings. Use the same HTTPS export entries as above or use an itch.io upload ID in place of a URL.
+
+```json
+{
+  "token": "replace-in-the-console",
+  "purchases": [
+    {
+      "id": "123",
+      "title": "Example",
+      "isAdult": false,
+      "uploadId": "456",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  ]
+}
+```
+
+1. Sync the account and select an owned game. For itch.io use the `uploads` operation with its game ID to list eligible files. Pin one file per product with its upload ID and an independently trusted digest. The download server must be on the operator's exact `EXTENSION_HOSTS` allowlist.
+2. Save the combined credential and sync again. The server reports `canMirror` for approved files and `canDownload` on matching account entries. A file entry cannot add an unowned game to an account. Removing the credential invalidates its cached catalog.
+3. Each linked transfer rechecks the game in the store. For GOG, if the game moved to a different page, refresh the catalog and review it again. For itch.io the provider verifies the current [game key](https://github.com/itchio/itch/issues/3406) and [upload list](https://github.com/itchio/go-itchio/blob/master/endpoints_uploads.go). The server requests the [signed location](https://github.com/itchio/go-itchio/blob/master/downloads.go) once, validates its host and retrieves the file without forwarding the API token. A second redirect is rejected.
+
+Transfers allow up to 32 GiB per artifact. An interrupted body with a known length can resume twice within the same operation. The server checks HTTP 206 and the exact range, then verifies the entire file against the expected SHA-256. Cancellation, a digest mismatch or a failed retry removes the partial transfer. After a restart or expired URL, start a new transfer.
 
 ### Store synchronization
 
 Both single and batch download requests include the `snapshot` identifier of the reviewed encrypted catalog. If the server refreshes the catalog or the operator replaces its credentials during a batch, the next request stops before staging a file. Reopen the store and review the remaining items against the new catalog.
 
-`STORE_SYNC_MINUTES` opts in to refreshing all enabled stores with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot.
+`STORE_SYNC_MINUTES` opts in to refreshing all enabled stores with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot. The [itch.io owned keys API](https://itch.io/docs/api/serverside) can repeat a game across pages and requires one final empty page. Duplicate keys are combined by game ID.
 
 ### Mirror selected purchases
 
-Set `STORE_INBOX` to an absolute, private, writable server directory. In **Stores**, import a purchase export and choose **Sync**, then **Mirror purchases**. This action appears for configured purchase-export stores with a populated catalog.
+Set `STORE_INBOX` to an absolute, private, writable server directory. In **Stores**, import a purchase export or link reviewed files and choose **Sync**, then **Mirror purchases**.
 
 1. Select individual products or use **Select this page**. Your selections carry across pages in the same catalog. If the catalog changes while paging, close the dialog and refresh.
 2. Choose **Review selection**, check the store and titles, then confirm with **Download selected**. No file transfer starts before confirmation.
 3. Keep the console open. The server stages and verifies one file at a time. **Stop after this file** skips the remaining purchases and lets the current request finish.
 4. If a download is unconfirmed, check **Jobs** and the inbox first. A timed-out request can still finish on the server. **Review remaining files** excludes confirmed downloads. Use **Change selection** to remove any others you already have before confirming again.
 
-The selection lasts only for the open dialog. Closing the browser stops new requests. Staged files stay in the inbox for review and installation.
+The foreground selection lasts only for the open dialog. Closing the browser stops new foreground requests. For up to 100 selected files, **Queue on server** runs one transfer at a time and survives browser reloads. Use **Jobs** to cancel or retry queued transfers. Retry requires the same reviewed snapshot. The queue lives in the server process. After a restart, **Storage** lists verified files in the private inbox and supports confirmed removal. Review staged files before installing them.
 
 ## Test locally on Linux
 
@@ -91,7 +135,7 @@ From the repository root after resolving the Dart workspace, run the following c
 sh extensions/runtime/build.sh /tmp/vnvault-worker
 export EXTENSION_WORKER=/tmp/vnvault-worker EXTENSION_BUNDLED="$PWD/extensions"
 cd apps/vnvault_server
-dart test test/extensions_test.dart
+dart test test/extensions_test.dart test/extension_transfer_test.dart
 ```
 
 The native tests use a fake transport and synthetic purchases. They skip when the worker is unavailable. Index integrity checks also require the bundled directory. Set `VNVAULT_TEST_VNDB=1` to separately exercise public metadata and dictionary queries without credentials.

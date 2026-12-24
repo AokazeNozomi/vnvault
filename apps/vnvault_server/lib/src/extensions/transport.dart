@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+final class _Interrupted implements Exception {}
+
 /// DNS must resolve to public addresses. Connect to the checked address
 /// directly, then negotiate TLS against the original hostname.
 class ProviderTransport {
@@ -39,16 +41,16 @@ class ProviderTransport {
     }
   }
 
-  Future<void> _read(
+  Future<T> _request<T>(
     Uri uri,
     String? body,
     String? authorization,
-    int limit,
     Duration timeout,
-    Future<void> Function(Stream<List<int>>) consume,
-  ) async {
+    Future<T> Function(HttpClientResponse) consume, {
+    int? fileOffset,
+  }) async {
     final client = HttpClient()
-      ..autoUncompress = !uri.path.endsWith('.json.gz')
+      ..autoUncompress = fileOffset == null && !uri.path.endsWith('.json.gz')
       ..connectionTimeout = const Duration(seconds: 16)
       ..findProxy = (_) => 'DIRECT';
     client.connectionFactory = (uri, _, _) async {
@@ -98,65 +100,86 @@ class ProviderTransport {
         }
       });
     };
+    // A forced socket close also waits for the consumer to finish closing
+    // its file handle before the staging directory can be removed.
+    final expiry = Timer(timeout, () => client.close(force: true));
     try {
-      await (() async {
-        final request = await client.openUrl(
-          body == null ? 'GET' : 'POST',
-          uri,
-        );
-        request.followRedirects = false;
-        request.headers.set(
-          HttpHeaders.userAgentHeader,
-          'AokazeNozomi/VNVault/0.1 (https://github.com/AokazeNozomi/vnvault)',
-        );
-        if (authorization != null && authorization.startsWith('Steam ')) {
-          request.headers.set('x-webapi-key', authorization.substring(6));
-        } else if (authorization != null) {
-          request.headers.set(HttpHeaders.authorizationHeader, authorization);
+      final request = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+      request.followRedirects = false;
+      if (fileOffset != null) {
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (fileOffset > 0) {
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$fileOffset-');
         }
-        if (body != null) {
-          request.headers.contentType = ContentType.json;
-          final bytes = utf8.encode(body);
-          request.contentLength = bytes.length;
-          request.add(bytes);
-        }
-        final response = await request.close();
-        if (response.statusCode != 200 || response.contentLength > limit) {
-          throw StateError('Invalid response');
-        }
-        var received = 0;
-        await consume(
-          response.timeout(const Duration(seconds: 12)).map((bytes) {
-            received += bytes.length;
-            if (received > limit) throw StateError('Body too large');
-            return bytes;
-          }),
-        );
-      })().timeout(timeout);
+      }
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'AokazeNozomi/VNVault/0.1 (https://github.com/AokazeNozomi/vnvault)',
+      );
+      if (authorization != null && authorization.startsWith('Steam ')) {
+        request.headers.set('x-webapi-key', authorization.substring(6));
+      } else if (authorization != null) {
+        request.headers.set(HttpHeaders.authorizationHeader, authorization);
+      }
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        final bytes = utf8.encode(body);
+        request.contentLength = bytes.length;
+        request.add(bytes);
+      }
+      return await consume(
+        await request.close().timeout(const Duration(seconds: 25)),
+      );
+    } on _Interrupted {
+      rethrow;
     } on Object {
       throw StateError('Upstream request denied or unsuccessful');
     } finally {
+      expiry.cancel();
       client.close(force: true);
     }
   }
+
+  static Stream<List<int>> _bounded(HttpClientResponse response, int limit) {
+    if (response.contentLength > limit) throw StateError('Body too large');
+    var received = 0;
+    return response.timeout(const Duration(seconds: 12)).map((bytes) {
+      received += bytes.length;
+      if (received > limit) throw StateError('Body too large');
+      return bytes;
+    });
+  }
+
+  /// Only the account API receives the bearer credential. The caller checks
+  /// the returned HTTPS destination against its separate CDN allowlist.
+  Future<Uri> resolveDownload(Uri uri, {required String authorization}) =>
+      _request(uri, null, authorization, const Duration(seconds: 25), (
+        response,
+      ) async {
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        if (!{301, 302, 303, 307, 308}.contains(response.statusCode) ||
+            location == null ||
+            location.length > 8192) {
+          throw StateError('Missing signed destination');
+        }
+        return Uri.parse(location);
+      });
 
   Future<String> read(
     Uri uri, {
     String? body,
     String? authorization,
     int limit = 3 << 20,
-  }) async {
-    late String result;
-    await _read(uri, body, authorization, limit, const Duration(seconds: 25), (
-      stream,
-    ) async {
-      final bytes = uri.path.endsWith('.json.gz')
-          ? inflateDump(stream, limit)
-          : stream;
-      result = await bytes.transform(utf8.decoder).join();
-    });
-    return result;
-  }
+  }) => _request(uri, body, authorization, const Duration(seconds: 25), (
+    response,
+  ) async {
+    if (response.statusCode != 200) throw StateError('Invalid response');
+    final stream = _bounded(response, limit);
+    final bytes = uri.path.endsWith('.json.gz')
+        ? inflateDump(stream, limit)
+        : stream;
+    return bytes.transform(utf8.decoder).join();
+  });
 
   // Feed the decoder small chunks so even extreme compression cannot allocate
   // an unbounded amount of memory before the decoded-size check.
@@ -190,31 +213,103 @@ class ProviderTransport {
     String hash,
     Directory stage, {
     String? authorization,
+    bool Function()? cancelled,
   }) async {
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
       throw const FormatException('Invalid hash');
     }
+    void checkCancelled() {
+      if (cancelled?.call() == true) throw StateError('Download cancelled');
+    }
+
+    checkCancelled();
     final folder = await stage.createTemp('store-');
     final file = File('${folder.path}/$hash');
     try {
-      await _read(
-        uri,
-        null,
-        authorization,
-        32 << 30,
-        const Duration(hours: 4),
-        (stream) async {
-          final out = file.openWrite();
-          try {
-            await out.addStream(stream);
-          } finally {
-            await out.close();
+      // Keep partial bytes only for this authorized operation. A retry must
+      // start at the exact byte offset and serve the rest of the same size.
+      const limit = 32 << 30;
+      final elapsed = Stopwatch()..start();
+      var offset = 0;
+      var total = -1;
+      for (var attempt = 1; ; attempt++) {
+        checkCancelled();
+        final remaining = const Duration(hours: 4) - elapsed.elapsed;
+        if (remaining <= Duration.zero) throw StateError('Download timed out');
+        try {
+          await _request<void>(uri, null, authorization, remaining, (
+            response,
+          ) async {
+            final encoding = response.headers.value(
+              HttpHeaders.contentEncodingHeader,
+            );
+            if (encoding != null && encoding != 'identity') {
+              throw StateError('Unexpected content encoding');
+            }
+            if (offset == 0) {
+              if (response.statusCode != 200) {
+                throw StateError('Unexpected status');
+              }
+              total = response.contentLength;
+              if (total > limit) throw StateError('Product too large');
+            } else {
+              final range = response.headers.value(
+                HttpHeaders.contentRangeHeader,
+              );
+              if (response.statusCode != 206 ||
+                  total <= offset ||
+                  (response.contentLength >= 0 &&
+                      response.contentLength != total - offset) ||
+                  range != 'bytes $offset-${total - 1}/$total') {
+                throw StateError('Unexpected resume response');
+              }
+            }
+            // Write with backpressure and keep socket errors separate from
+            // file errors. A failed IOSink.addStream also fails close(),
+            // which would hide the original retryable transport exception.
+            final out = await file.open(mode: FileMode.append);
+            try {
+              final bytes = _bounded(
+                response,
+                (total < 0 ? limit : total) - offset,
+              );
+              await for (final chunk in bytes) {
+                checkCancelled();
+                await out.writeFrom(chunk);
+              }
+            } on HttpException {
+              throw _Interrupted();
+            } on SocketException {
+              throw _Interrupted();
+            } on TimeoutException {
+              throw _Interrupted();
+            } finally {
+              await out.close();
+            }
+            if (total > 0 && await file.length() < total) throw _Interrupted();
+          }, fileOffset: offset);
+          break;
+        } on _Interrupted {
+          final next = await file.length();
+          if (attempt >= 3 || next <= offset || next >= total) {
+            throw StateError('Incomplete transfer');
           }
-        },
-      );
-      if ((await sha256.bind(file.openRead()).single).toString() != hash) {
+          offset = next;
+        }
+      }
+      checkCancelled();
+      final digest = await sha256
+          .bind(
+            file.openRead().map((chunk) {
+              checkCancelled();
+              return chunk;
+            }),
+          )
+          .single;
+      if (digest.toString() != hash) {
         throw StateError('Product digest mismatch');
       }
+      checkCancelled();
       return file;
     } catch (_) {
       if (await file.exists()) await file.delete();

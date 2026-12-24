@@ -15,6 +15,8 @@ extension Fields on Json {
 
 enum Operation {
   overview,
+  installApproved,
+  credentialApproved,
   rescan,
   match,
   override,
@@ -24,6 +26,12 @@ enum Operation {
   detach,
   stop,
   download,
+  queueDownloads,
+  cancelDownload,
+  retryDownload,
+  inbox,
+  verifyStaged,
+  removeStaged,
 }
 
 enum Permission {
@@ -130,12 +138,19 @@ class Admin {
   Future<Json> details(int id) => _json(_rpc.library.details(id));
   Future<Json> extensions() => _json(_rpc.extension.catalog());
   Future<Json> repository(String url) => _json(_rpc.extension.repository(url));
-  Future<Json> install(String url, String id) =>
-      _json(_rpc.extension.install(url, id));
   Future<Json> configure(String id, String action) =>
       _json(_rpc.extension.configure(id, action));
-  Future<Json> credential(String id, String credential) =>
-      _json(_rpc.extension.credential(id, credential));
+  Future<Json> uploads(String id, String product) =>
+      _json(_rpc.extension.invoke(id, 'uploads', jsonEncode({'id': product})));
+  Future<Json> searchMetadata(String provider, String query, int page) => _json(
+    _rpc.extension.invoke(
+      provider,
+      'search',
+      jsonEncode({'query': query, 'page': page}),
+    ),
+  );
+  Future<Json> lookupMetadata(String provider, String id) =>
+      _json(_rpc.extension.invoke(provider, 'details', jsonEncode({'id': id})));
   Future<Json> catalog(String id, int page, {bool sync = false}) => _json(
     _rpc.extension.invoke(
       id,

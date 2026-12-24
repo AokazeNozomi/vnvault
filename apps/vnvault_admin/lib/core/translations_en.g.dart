@@ -61,6 +61,93 @@ class Translations$console$en {
 	/// en: 'Jobs'
 	String get jobs => 'Jobs';
 
+	/// en: 'Storage'
+	String get storage => 'Storage';
+
+	/// en: 'Store inbox'
+	String get inbox => 'Store inbox';
+
+	/// en: 'Configure STORE_INBOX on the server to stage purchases.'
+	String get inboxUnavailable => 'Configure STORE_INBOX on the server to stage purchases.';
+
+	/// en: 'There are no staged downloads on this page.'
+	String get inboxEmpty => 'There are no staged downloads on this page.';
+
+	/// en: 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.'
+	String get inboxHelp => 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.';
+
+	/// en: '$count files · $size staged · $free free'
+	String inboxSummary({required Object count, required Object size, required Object free}) => '${count} files · ${size} staged · ${free} free';
+
+	/// en: 'Verify checksum'
+	String get verify => 'Verify checksum';
+
+	/// en: 'The file matches its original SHA-256 checksum.'
+	String get verified => 'The file matches its original SHA-256 checksum.';
+
+	/// en: 'The checksum changed. Keep this file out of the library.'
+	String get damaged => 'The checksum changed. Keep this file out of the library.';
+
+	/// en: 'Delete staged file'
+	String get removeStaged => 'Delete staged file';
+
+	/// en: 'Permanently delete this $size download from the server inbox? The library will stay unchanged.'
+	String removeWarning({required Object size}) => 'Permanently delete this ${size} download from the server inbox? The library will stay unchanged.';
+
+	/// en: 'Staged file deleted.'
+	String get removed => 'Staged file deleted.';
+
+	/// en: 'Job history'
+	String get jobHistory => 'Job history';
+
+	/// en: 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.'
+	String get jobHelp => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.';
+
+	/// en: 'No jobs recorded.'
+	String get jobEmpty => 'No jobs recorded.';
+
+	/// en: 'Cancel download'
+	String get jobCancel => 'Cancel download';
+
+	/// en: 'Retry download'
+	String get jobRetry => 'Retry download';
+
+	/// en: 'Stop this transfer? A file that finished verification may already be in the inbox.'
+	String get cancelWarning => 'Stop this transfer? A file that finished verification may already be in the inbox.';
+
+	/// en: 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.'
+	String get retryWarning => 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.';
+
+	/// en: 'Queue on server'
+	String get queue => 'Queue on server';
+
+	/// en: 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.'
+	String get queueHelp => 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.';
+
+	/// en: 'Select up to 100 files to queue on the server.'
+	String get queueLimit => 'Select up to 100 files to queue on the server.';
+
+	/// en: 'Queued $count downloads. Monitor progress in Jobs.'
+	String queued({required Object count}) => 'Queued ${count} downloads. Monitor progress in Jobs.';
+
+	/// en: 'The server could not confirm the queue. Check Jobs before trying again.'
+	String get unknownQueue => 'The server could not confirm the queue. Check Jobs before trying again.';
+
+	/// en: 'Catalog only'
+	String get catalogOnly => 'Catalog only';
+
+	/// en: 'View uploads'
+	String get uploads => 'View uploads';
+
+	/// en: 'Upload ID'
+	String get uploadId => 'Upload ID';
+
+	/// en: 'No uploads are available for this purchase.'
+	String get noUploads => 'No uploads are available for this purchase.';
+
+	/// en: 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.'
+	String get uploadHelp => 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.';
+
 	/// en: 'Hosts & sessions'
 	String get sessions => 'Hosts & sessions';
 
@@ -115,6 +202,42 @@ class Translations$console$en {
 	/// en: 'Match VNDB'
 	String get vndb => 'Match VNDB';
 
+	/// en: 'Look up'
+	String get lookup => 'Look up';
+
+	/// en: 'Search VNDB'
+	String get findVndb => 'Search VNDB';
+
+	/// en: 'Use this match'
+	String get chooseMatch => 'Use this match';
+
+	/// en: 'Search'
+	String get search => 'Search';
+
+	/// en: 'Search by title'
+	String get searchTitle => 'Search by title';
+
+	/// en: 'DLsite product ID'
+	String get dlsiteId => 'DLsite product ID';
+
+	/// en: 'This provider has no matching record.'
+	String get missingRecord => 'This provider has no matching record.';
+
+	/// en: 'Details'
+	String get details => 'Details';
+
+	/// en: 'Import metadata'
+	String get importMetadata => 'Import metadata';
+
+	/// en: 'Replace metadata'
+	String get replaceMetadata => 'Replace metadata';
+
+	/// en: 'Metadata export (JSON)'
+	String get metadataExport => 'Metadata export (JSON)';
+
+	/// en: 'Artwork results · $count'
+	String artworkCount({required Object count}) => 'Artwork results · ${count}';
+
 	/// en: 'Edit title'
 	String get edit => 'Edit title';
 
@@ -139,8 +262,8 @@ class Translations$console$en {
 	/// en: 'Change selection'
 	String get changeSelection => 'Change selection';
 
-	/// en: 'Download these files from $store to the server inbox, one at a time? Keep this window open. A failed download stops the batch.'
-	String stagingNotice({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time? Keep this window open. A failed download stops the batch.';
+	/// en: 'Download these files from $store to the server inbox, one at a time?'
+	String stagingNotice({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time?';
 
 	/// en: 'Download selected'
 	String get startMirror => 'Download selected';
@@ -201,6 +324,35 @@ extension on Translations {
 			'console.extensions' => 'Extensions',
 			'console.stores' => 'Stores',
 			'console.jobs' => 'Jobs',
+			'console.storage' => 'Storage',
+			'console.inbox' => 'Store inbox',
+			'console.inboxUnavailable' => 'Configure STORE_INBOX on the server to stage purchases.',
+			'console.inboxEmpty' => 'There are no staged downloads on this page.',
+			'console.inboxHelp' => 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.',
+			'console.inboxSummary' => ({required Object count, required Object size, required Object free}) => '${count} files · ${size} staged · ${free} free',
+			'console.verify' => 'Verify checksum',
+			'console.verified' => 'The file matches its original SHA-256 checksum.',
+			'console.damaged' => 'The checksum changed. Keep this file out of the library.',
+			'console.removeStaged' => 'Delete staged file',
+			'console.removeWarning' => ({required Object size}) => 'Permanently delete this ${size} download from the server inbox? The library will stay unchanged.',
+			'console.removed' => 'Staged file deleted.',
+			'console.jobHistory' => 'Job history',
+			'console.jobHelp' => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.',
+			'console.jobEmpty' => 'No jobs recorded.',
+			'console.jobCancel' => 'Cancel download',
+			'console.jobRetry' => 'Retry download',
+			'console.cancelWarning' => 'Stop this transfer? A file that finished verification may already be in the inbox.',
+			'console.retryWarning' => 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.',
+			'console.queue' => 'Queue on server',
+			'console.queueHelp' => 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.',
+			'console.queueLimit' => 'Select up to 100 files to queue on the server.',
+			'console.queued' => ({required Object count}) => 'Queued ${count} downloads. Monitor progress in Jobs.',
+			'console.unknownQueue' => 'The server could not confirm the queue. Check Jobs before trying again.',
+			'console.catalogOnly' => 'Catalog only',
+			'console.uploads' => 'View uploads',
+			'console.uploadId' => 'Upload ID',
+			'console.noUploads' => 'No uploads are available for this purchase.',
+			'console.uploadHelp' => 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.',
 			'console.sessions' => 'Hosts & sessions',
 			'console.keys' => 'API keys',
 			'console.scan' => 'Scan library',
@@ -219,6 +371,18 @@ extension on Translations {
 			'console.empty' => 'No results',
 			'console.confirm' => 'Confirm',
 			'console.vndb' => 'Match VNDB',
+			'console.lookup' => 'Look up',
+			'console.findVndb' => 'Search VNDB',
+			'console.chooseMatch' => 'Use this match',
+			'console.search' => 'Search',
+			'console.searchTitle' => 'Search by title',
+			'console.dlsiteId' => 'DLsite product ID',
+			'console.missingRecord' => 'This provider has no matching record.',
+			'console.details' => 'Details',
+			'console.importMetadata' => 'Import metadata',
+			'console.replaceMetadata' => 'Replace metadata',
+			'console.metadataExport' => 'Metadata export (JSON)',
+			'console.artworkCount' => ({required Object count}) => 'Artwork results · ${count}',
 			'console.edit' => 'Edit title',
 			'console.patch' => 'Patches',
 			'console.importMatches' => 'Import matches',
@@ -227,7 +391,7 @@ extension on Translations {
 			'console.selected' => ({required Object count}) => 'Selected · ${count}',
 			'console.review' => 'Review selection',
 			'console.changeSelection' => 'Change selection',
-			'console.stagingNotice' => ({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time? Keep this window open. A failed download stops the batch.',
+			'console.stagingNotice' => ({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time?',
 			'console.startMirror' => 'Download selected',
 			'console.stopAfter' => 'Stop after this file',
 			'console.stopping' => 'Stopping after this file',

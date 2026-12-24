@@ -64,14 +64,32 @@
       traits:c.traits.filter(t => !t.lie && (!input.standardOnly || !t.spoiler)),
       voices:vn.va.filter(voice => voice.character?.id === c.id).map(voice => voice.staff)}];
   });
+  const japanese = vn.titles.find(t => t.lang === 'ja' && t.official);
+  const original = japanese?.title || vn.alttitle;
+  const romaji = japanese?.latin || null;
+  const aliases = new Set(vn.aliases || []);
+  if (romaji && romaji !== vn.title && romaji !== original) aliases.add(romaji);
+  // Derive search facets from the same visible editions as the release list.
+  const editions = releases.filter(r => !input.standardOnly ||
+    (r.has_ero === false && (r.minage == null || r.minage < 18)));
+  const publishers = new Map();
+  const languages = new Set();
+  for (const release of editions) {
+    for (const producer of release.producers || []) {
+      if (producer.publisher) publishers.set(producer.id, {id:producer.id,name:producer.name});
+    }
+    for (const language of release.languages || []) {
+      if (language.lang) languages.add(language.lang);
+    }
+  }
   return {
-    id:vn.id, title:vn.title, original:vn.titles.find(t => t.lang === 'ja' && t.official)?.title || vn.alttitle,
-    titles:vn.titles, aliases:vn.aliases, description:vn.description,
+    id:vn.id, title:vn.title, original, romaji,
+    titles:vn.titles, aliases:[...aliases], description:vn.description,
     length:vn.length_minutes, lengthCategory:vn.length, released:vn.released,
     rating:vn.rating, votes:vn.votecount, developers:vn.developers, links:vn.extlinks,
     image:clean(vn.image), screenshots:vn.screenshots.map(clean).filter(Boolean),
     tags:vn.tags.filter(t => !t.lie && (!input.standardOnly || (t.category !== 'ero' && t.spoiler === 0))),
     characters, relations:vn.relations,
-    releases:releases.filter(r => !input.standardOnly || (!r.has_ero && r.minage !== 18)),
+    releases:editions, publishers:[...publishers.values()], languages:[...languages],
   };
 }

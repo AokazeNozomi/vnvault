@@ -4,12 +4,13 @@ $providers = @(
     @('metadata-vndb', 'VNDB', 'api.vndb.org', $false),
     @('metadata-bangumi', 'Bangumi', 'api.bgm.tv', $false),
     @('metadata-dlsite', 'DLsite', 'www.dlsite.com', $true),
+    @('metadata-erogamescape', 'ErogameScape', '', $true),
     @('metadata-steamgriddb', 'SteamGridDB', 'www.steamgriddb.com', $false),
     @('store-itch', 'itch.io', 'api.itch.io', $false),
     @('store-steam', 'Steam', 'api.steampowered.com', $false),
     @('store-gog', 'GOG', 'www.gog.com', $false),
     @('store-dlsite', 'DLsite', '', $false),
-    @('store-denpasoft', 'Denpasoft', '', $true),
+    @('store-denpasoft', 'Denpasoft / Sekai Project', '', $true),
     @('store-jast', 'JAST USA', '', $false),
     @('store-mangagamer', 'MangaGamer', '', $false)
 )
@@ -23,7 +24,7 @@ $rows = foreach ($provider in $providers) {
         id = $id
         kind = $id.Split('-')[0]
         name = $name
-        version = if ($id -eq 'metadata-dlsite') { '1.1.0' } else { '1.0.0' }
+        version = if ($id -in 'metadata-dlsite','metadata-vndb','store-itch','store-gog','store-steam') { '1.1.0' } else { '1.0.0' }
         hosts = @()
         authHost = $null
         isAdult = $adult

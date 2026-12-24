@@ -30,7 +30,22 @@ class Harness {
   bool enabled = true;
   bool expired = false;
   bool includeStore = false;
+  bool externalStore = false;
   bool catalogOnly = false;
+  bool linkedPurchases = false;
+  bool available = true;
+  bool includeSessions = false;
+  String generation = 'generation-1';
+  bool includeTitle = false;
+  bool includeSource = false;
+  String approval = 'a' * 64;
+  bool includeMetadataExport = false;
+  bool matchingRecord = true;
+  bool damaged = false;
+  bool rejectQueue = false;
+  final jobs = <Json>[];
+  final operations = <(String, Json)>[];
+  final staged = <Json>[];
   String snapshot = 'snapshot';
   final downloads = <Json>[];
   String? reject;
@@ -80,6 +95,69 @@ class Harness {
         issued = null;
         return response({'ok': true});
       case '/api/rpc/admin/execute':
+        final action = params['action'] as String;
+        final payload = jsonDecode(params['payload'] as String) as Json;
+        operations.add((action, payload));
+        if (action == 'credentialApproved') {
+          if (payload['expectedApproval'] != approval) {
+            return http.Response('', 409);
+          }
+          available = payload['credential'] != '';
+          return rpc({});
+        }
+        if (action == 'installApproved') {
+          includeSource = true;
+          return rpc({});
+        }
+        if (action == 'queueDownloads') {
+          if (rejectQueue) return http.Response('', 503);
+          final ids = (payload['productIds'] as List).cast<String>();
+          for (final id in ids) {
+            jobs.add({
+              'id': 'job-$id',
+              'label': 'Purchase $id',
+              'state': 'queued',
+              'canCancel': true,
+            });
+          }
+          return rpc({'count': ids.length});
+        }
+        if (action == 'cancelDownload' || action == 'retryDownload') {
+          final job = jobs.singleWhere((row) => row['id'] == payload['id']);
+          final cancel = action == 'cancelDownload';
+          job['canCancel'] = !cancel;
+          job['canRetry'] = cancel;
+          job['state'] = cancel ? 'cancelled' : 'queued';
+          return rpc({});
+        }
+        if (action == 'inbox') {
+          return rpc({
+            'configured': true,
+            'items': staged,
+            'stagedBytes': 512,
+            'freeBytes': 1048576,
+            'count': staged.length,
+          });
+        }
+        if (action == 'verifyStaged' || action == 'removeStaged') {
+          if (action == 'removeStaged') staged.clear();
+          return rpc({'ok': !damaged});
+        }
+        if (action == 'stop' || action == 'detach') {
+          if (payload['generation'] != generation) {
+            return http.Response('', 409);
+          }
+          if (action == 'stop') includeSessions = false;
+        }
+        if (action == 'patches') {
+          return rpc({
+            'patches': ['Example overlay'],
+          });
+        }
+        if (action == 'compose') return rpc({'message': 'Verified 5 files'});
+        if (action == 'rescan') includeTitle = true;
+        if (action == 'override') title = payload['title'] as String;
+        if (action == 'match') matchedId = payload['vndbId'] as String;
         if (params['action'] == 'download') {
           final product = jsonDecode(params['payload'] as String) as Json;
           downloads.add(product);
@@ -91,18 +169,59 @@ class Harness {
           'storage': {'bytes': 1048576, 'freeBytes': 524288},
           'jobs': [
             {'label': 'Scan folders', 'state': 'complete'},
+            ...jobs,
           ],
+          if (includeSessions)
+            'sessions': [
+              {
+                'id': 'host-1',
+                'title': 'Session 1',
+                'state': 'attached',
+                'generation': generation,
+              },
+            ],
         });
       case '/api/rpc/extension/configure':
         enabled = params['action'] == 'enable';
         return rpc({});
       case '/api/rpc/extension/invoke':
         final input = jsonDecode(params['input'] as String) as Json;
+        if (params['operation'] == 'search') {
+          return rpc({
+            'items': [
+              {
+                'id': includeMetadataExport ? '123' : 'v17',
+                'title': 'Example record',
+              },
+            ],
+            'more': false,
+          });
+        }
+        if (params['operation'] == 'details') {
+          return rpc({
+            'id': matchingRecord ? input['id'] : 'v99',
+            'title': 'Example record',
+            'developers': [
+              {'name': 'Example studio'},
+            ],
+          });
+        }
+        if (params['operation'] == 'uploads') {
+          return rpc({
+            'items': [
+              {'id': '42', 'title': 'Demo.zip', 'size': 512},
+            ],
+          });
+        }
         final first = input['page'] == 1;
         return rpc({
           'items': [
             for (final n in first ? [1, 2, 3] : [4])
-              {'id': 'product-$n', 'title': 'Game $n'},
+              {
+                'id': 'product-$n',
+                'title': 'Game $n',
+                if (linkedPurchases) 'canDownload': n == 2,
+              },
           ],
           'more': first,
           'syncedAt': '2026-01-01T00:00:00Z',
@@ -112,14 +231,41 @@ class Harness {
         return rpc({
           'repositories': ['bundled'],
           'extensions': [
+            if (includeMetadataExport)
+              {
+                'name': 'ErogameScape',
+                'id': 'metadata-erogamescape',
+                'repository': 'bundled',
+                'approval': approval,
+                'version': '1.0.0',
+                'kind': 'metadata',
+                'configured': available,
+                'enabled': true,
+              },
+            if (includeSource)
+              {
+                'name': 'New source',
+                'id': 'metadata-new',
+                'version': '1.0.0',
+                'sha256': 'b' * 64,
+                'approval': 'a' * 64,
+                'repository': 'bundled',
+                'kind': 'metadata',
+                'enabled': true,
+              },
             if (includeStore)
               {
-                'id': 'store-test',
+                'id': externalStore ? 'store-steam' : 'store-test',
                 'name': 'Example store',
                 'version': '1.0.0',
-                'repository': 'bundled',
-                if (catalogOnly) 'authHost': 'example.org',
-                'configured': true,
+                'repository': externalStore
+                    ? 'https://third.example/index.json'
+                    : 'bundled',
+                'approval': approval,
+                if (catalogOnly || linkedPurchases) 'authHost': 'example.org',
+                if (linkedPurchases) 'canMirror': true,
+                if (linkedPurchases) 'canListUploads': true,
+                'configured': available,
                 'enabled': true,
                 'kind': 'store',
               },
@@ -132,12 +278,42 @@ class Harness {
             },
           ],
         });
+      case '/api/rpc/extension/repository':
+        return rpc({
+          'extensions': [
+            {
+              'name': 'New source',
+              'id': 'metadata-new',
+              'version': '1.0.0',
+              'sha256': 'b' * 64,
+              'approval': approval,
+              'authHost': 'example.org',
+              'hosts': ['example.org'],
+            },
+          ],
+        });
       case '/api/rpc/library/list':
-        return response([]);
+        return response([
+          if (includeTitle)
+            {
+              'id': 5,
+              'title': title,
+              'executable': 'game.exe',
+              'folder': 'English/Example',
+              'vndbId': matchedId,
+            },
+        ]);
+      case '/api/rpc/library/details':
+        return rpc({
+          'metadata': {'title': title, 'id': matchedId},
+        });
       default:
         return http.Response('', 404);
     }
   }
+
+  String title = 'Original game';
+  String? matchedId;
 
   Future<void> open(WidgetTester tester, {double width = 1280}) async {
     tester.view.physicalSize = Size(width, 840);
@@ -160,6 +336,14 @@ Future<void> tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);
   await tester.tap(target);
   await tester.pumpAndSettle();
+}
+
+Future<void> openDialog(WidgetTester tester, Finder target) async {
+  // The initiating button's busy indicator stays active under the modal.
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 450));
 }
 
 Future<Harness> purchases(
@@ -380,6 +564,327 @@ void main() {
     expect(find.text('Mirror purchases'), findsNothing);
     expect(find.text('Download'), findsNothing);
     expect(server.downloads, isEmpty);
+  });
+
+  testWidgets('reviewed batch can move to Jobs, cancel, retry and refresh', (
+    tester,
+  ) async {
+    final server = await purchases(tester);
+    await tap(tester, inDialog(find.text('Game 2')));
+    await tap(tester, find.text('Review selection'));
+    await tap(tester, find.text('Queue on server'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(server.downloads, isEmpty);
+    expect(server.operations.last.$1, 'queueDownloads');
+    expect(server.operations.last.$2, {
+      'id': 'store-test',
+      'snapshot': 'snapshot',
+      'productIds': ['product-2'],
+    });
+    await tap(tester, find.widgetWithText(ListTile, 'Jobs'));
+    expect(find.text('Purchase product-2'), findsOneWidget);
+    await openDialog(tester, find.text('Cancel download'));
+    await tap(tester, inDialog(find.text('Cancel')));
+    expect(server.jobs.single['state'], 'queued');
+    await openDialog(tester, find.text('Cancel download'));
+    await tap(tester, inDialog(find.text('Cancel download')).last);
+    expect(server.jobs.single['state'], 'cancelled');
+    expect(find.text('Retry download'), findsOneWidget);
+    await openDialog(tester, find.text('Retry download'));
+    await tap(tester, inDialog(find.text('Retry download')).last);
+    await tap(tester, find.byTooltip('Refresh'));
+    expect(find.text('Cancel download'), findsOneWidget);
+    expect(
+      server.operations.where((op) => op.$1 == 'retryDownload').single.$2,
+      {'id': 'job-product-2'},
+    );
+    expect(
+      server.operations.where((op) => op.$1 == 'cancelDownload').single.$2,
+      {'id': 'job-product-2'},
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('unknown queue result never automatically resubmits a batch', (
+    tester,
+  ) async {
+    final server = await purchases(tester, width: 390);
+    server.rejectQueue = true;
+    await tap(tester, inDialog(find.text('Game 2')));
+    await tap(tester, find.text('Review selection'));
+    await tap(tester, find.text('Queue on server'));
+    expect(
+      find.textContaining('Check Jobs before trying again.'),
+      findsOneWidget,
+    );
+    expect(
+      server.operations.where((op) => op.$1 == 'queueDownloads'),
+      hasLength(1),
+    );
+    expect(server.downloads, isEmpty);
+  });
+
+  testWidgets(
+    'credentials bind to the reviewed destination even after a store replacement',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..externalStore = true
+        ..catalogOnly = true
+        ..available = false;
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+      await openDialog(tester, find.text('Connect'));
+      expect(
+        find.textContaining('Repository · https://third.example/index.json'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Credential destination · example.org'),
+        findsOneWidget,
+      );
+      expect(find.text('SteamID64:Web API key'), findsNothing);
+      expect(find.text('Bearer token'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'synthetic');
+      server.approval = 'b' * 64;
+      await tap(tester, find.text('Confirm'));
+      final submitted = server.operations
+          .where((op) => op.$1 == 'credentialApproved')
+          .single;
+      expect(submitted.$2, {
+        'id': 'store-steam',
+        'credential': 'synthetic',
+        'expectedApproval': 'a' * 64,
+      });
+      expect(server.available, isFalse);
+      await openDialog(tester, find.text('Connect'));
+      await tester.enterText(find.byType(TextField), 'synthetic');
+      await tap(tester, find.text('Confirm'));
+      expect(server.available, isTrue);
+      await openDialog(tester, find.text('Disconnect'));
+      expect(
+        find.textContaining('Repository · https://third.example/index.json'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Credential destination · example.org'),
+        findsOneWidget,
+      );
+      server.approval = 'c' * 64;
+      await tap(tester, inDialog(find.text('Clear credential')).last);
+      expect(server.available, isTrue);
+      expect(
+        server.operations.where((op) => op.$1 == 'credentialApproved').last.$2,
+        {'id': 'store-steam', 'credential': '', 'expectedApproval': 'b' * 64},
+      );
+    },
+  );
+
+  testWidgets(
+    'linked accounts mirror only explicitly approved items and show upload IDs',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..linkedPurchases = true;
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+      await tap(tester, find.text('Sync'));
+      expect(find.text('Download'), findsOneWidget);
+      await openDialog(tester, find.text('View uploads').first);
+      expect(find.text('Upload ID · 42'), findsOneWidget);
+      expect(find.text('Demo.zip'), findsOneWidget);
+      await tap(tester, find.text('Close'));
+      await tap(tester, find.text('Mirror purchases'));
+      expect(inDialog(find.text('Game 1')), findsNothing);
+      await tap(tester, find.text('Select this page'));
+      await tap(tester, find.text('Review selection'));
+      await tap(tester, find.text('Queue on server'));
+      expect(server.operations.last.$2['productIds'], ['product-2']);
+      await openDialog(tester, find.text('Disconnect'));
+      await tap(tester, inDialog(find.text('Clear credential')).last);
+      expect(server.available, isFalse);
+      expect(find.text('Owned games'), findsNothing);
+      expect(find.text('Browse'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'storage verification and explicit removal refer to the reviewed stamp',
+    (tester) async {
+      final server = Harness();
+      final item = {'id': 'abc', 'sha256': 'f' * 64, 'stamp': 'stamp'};
+      server.staged.add({
+        ...item,
+        'bytes': 512,
+        'modified': '2026-01-01T00:00:00Z',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Storage'));
+      await tap(tester, find.text('Verify checksum'));
+      expect(server.operations.last.$2, item);
+      expect(
+        find.textContaining('matches its original SHA-256'),
+        findsOneWidget,
+      );
+      server.damaged = true;
+      await tap(tester, find.text('Verify checksum'));
+      expect(find.textContaining('The checksum changed.'), findsOneWidget);
+      server.damaged = false;
+      await openDialog(tester, find.text('Delete staged file'));
+      await tap(tester, inDialog(find.text('Cancel')));
+      expect(server.staged, hasLength(1));
+      await openDialog(tester, find.text('Delete staged file'));
+      await tap(tester, inDialog(find.text('Delete staged file')).last);
+      expect(
+        server.operations.where((op) => op.$1 == 'removeStaged').single.$2,
+        item,
+      );
+      expect(server.staged, isEmpty);
+      expect(find.textContaining('no staged downloads'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'VNDB search requires review and rejects a mismatched result ID',
+    (tester) async {
+      final server = Harness()
+        ..includeTitle = true
+        ..matchingRecord = false;
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Library'));
+      await tap(tester, find.text('Manage'));
+      await openDialog(tester, find.text('Search VNDB'));
+      await openDialog(tester, find.byTooltip('Search'));
+      await openDialog(tester, find.byTooltip('Details'));
+      expect(find.textContaining('no matching record'), findsOneWidget);
+      expect(find.text('Use this match'), findsNothing);
+      server.matchingRecord = true;
+      await openDialog(tester, find.byTooltip('Details'));
+      expect(server.matchedId, isNull);
+      expect(find.text('Example studio'), findsOneWidget);
+      await tap(tester, find.text('Use this match'));
+      expect(server.matchedId, 'v17');
+      expect(find.text('VNDB ID · v17'), findsOneWidget);
+      await tap(tester, find.text('Close'));
+    },
+  );
+
+  testWidgets(
+    'metadata export stays obscured and lookup never changes a match',
+    (tester) async {
+      final server = Harness()
+        ..includeMetadataExport = true
+        ..available = false;
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Extensions'));
+      await openDialog(tester, find.text('Import metadata'));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).obscureText,
+        isTrue,
+      );
+      await tester.enterText(
+        find.byType(TextField),
+        '[{"id":123,"gamename":"Example"}]',
+      );
+      await tap(tester, find.text('Confirm'));
+      expect(find.text('Replace metadata'), findsOneWidget);
+      await tap(tester, find.text('Look up'));
+      await tester.enterText(find.byType(TextField), 'Example');
+      await tester.pump();
+      await tap(tester, find.byTooltip('Search'));
+      await tap(tester, find.byTooltip('Details'));
+      expect(find.text('Example studio'), findsOneWidget);
+      expect(find.text('Use this match'), findsNothing);
+      await tap(tester, find.text('Close'));
+      expect(server.matchedId, isNull);
+    },
+  );
+
+  testWidgets('library mutations reload matches, titles and patch results', (
+    tester,
+  ) async {
+    final server = Harness();
+    await server.open(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Library'));
+    await tap(tester, find.text('Scan library'));
+    await tap(tester, find.text('Manage'));
+    await openDialog(tester, find.text('Match VNDB'));
+    await tester.enterText(inDialog(find.byType(TextField)), 'v17');
+    await tap(tester, find.text('Confirm'));
+    expect(find.text('VNDB ID · v17'), findsOneWidget);
+    await openDialog(tester, find.text('Edit title'));
+    await tester.enterText(inDialog(find.byType(TextField)), 'Revised game');
+    await tap(tester, find.text('Confirm'));
+    await tap(tester, find.text('Patches'));
+    await openDialog(tester, find.text('Compose'));
+    await tap(tester, inDialog(find.text('Compose build')).last);
+    expect(find.text('Verified 5 files'), findsOneWidget);
+    await tap(tester, find.text('Close'));
+    expect(find.text('Revised game'), findsOneWidget);
+    expect(server.operations.where((op) => op.$1 == 'compose').single.$2, {
+      'id': 5,
+      'patch': 'Example overlay',
+    });
+  });
+
+  testWidgets(
+    'installation asks for approval of an operator-configured source',
+    (tester) async {
+      final server = Harness();
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Extensions'));
+      await tap(tester, find.text('bundled'));
+      await openDialog(tester, find.text('Install'));
+      expect(
+        find.textContaining('Credential destination · example.org'),
+        findsOneWidget,
+      );
+      expect(server.includeSource, isFalse);
+      await tap(tester, inDialog(find.text('Install extension')).last);
+      expect(
+        server.operations.where((op) => op.$1 == 'installApproved').single.$2,
+        {
+          'id': 'metadata-new',
+          'url': 'bundled',
+          'expectedDigest': 'b' * 64,
+          'expectedApproval': 'a' * 64,
+        },
+      );
+      expect(server.includeSource, isTrue);
+      expect(find.text('Installed'), findsOneWidget);
+      await tap(tester, find.byTooltip('Refresh'));
+      expect(find.text('Installed'), findsOneWidget);
+      // A new permission set requires approval even at the same version.
+      server.approval = 'c' * 64;
+      await tap(tester, find.byTooltip('Refresh'));
+      expect(find.text('Update'), findsOneWidget);
+    },
+  );
+
+  testWidgets('hosts and sessions require confirmation before stopping', (
+    tester,
+  ) async {
+    final server = Harness()..includeSessions = true;
+    await server.open(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Hosts & sessions'));
+    await openDialog(tester, find.text('Stop'));
+    await tap(tester, inDialog(find.text('Cancel')));
+    expect(server.includeSessions, isTrue);
+    await openDialog(tester, find.text('Detach'));
+    server.generation = 'generation-2';
+    await tap(tester, inDialog(find.text('Detach controller')).last);
+    expect(server.operations.where((op) => op.$1 == 'detach').single.$2, {
+      'id': 'host-1',
+      'generation': 'generation-1',
+    });
+    await openDialog(tester, find.text('Stop'));
+    await tap(tester, inDialog(find.text('Stop session')).last);
+    expect(server.operations.where((op) => op.$1 == 'stop').single.$2, {
+      'id': 'host-1',
+      'generation': 'generation-2',
+    });
+    expect(find.text('No open sessions.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(

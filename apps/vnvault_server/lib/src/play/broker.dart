@@ -114,9 +114,17 @@ class HostBroker {
       }
       return target.issue(entry, 'start', webRtc: action.endsWith(':webrtc'));
     }
-    if (target.entry != entry) throw StateError('Unavailable');
-    if (action == 'stop') return target.issue(entry, 'stop');
-    final allowed = switch (action) {
+    // A confirmation made before a handoff, detach or restart must never
+    // affect the replacement session, even if it runs the same game.
+    final split = action.lastIndexOf(':');
+    if (target.entry != entry ||
+        split <= 0 ||
+        action.substring(split + 1) != target.generation) {
+      throw StateError('Session changed');
+    }
+    final operation = action.substring(0, split);
+    if (operation == 'stop') return target.issue(entry, 'stop');
+    final allowed = switch (operation) {
       'resume' || 'resume:webrtc' => target.state == 'suspended',
       'takeover' || 'takeover:webrtc' =>
         target.state == 'running' || target.state == 'waiting',
@@ -125,13 +133,14 @@ class HostBroker {
     if (!allowed) {
       throw StateError('Unavailable');
     }
-    return target.issue(entry, 'resume', webRtc: action.endsWith(':webrtc'));
+    return target.issue(entry, 'resume', webRtc: operation.endsWith(':webrtc'));
   }
 
-  Future<void> interrupt(String id, String action) async {
+  Future<void> interrupt(String id, String action, String generation) async {
     final target = _hosts[id];
     if (target == null ||
         target.entry == null ||
+        generation != target.generation ||
         !{'detach', 'stop'}.contains(action)) {
       throw StateError('Unavailable');
     }
@@ -168,6 +177,8 @@ class _Host {
   int? _lastSeen;
   void heartbeat() => _lastSeen = milliseconds();
   String state = 'idle';
+  // Public concurrency marker. Never expose a display token or detach lease.
+  String generation = _nonce();
   String? lease;
   int? entry;
   _Command? pending;
@@ -185,6 +196,7 @@ class _Host {
     'status': online ? state : 'offline',
     'state': state,
     'entryId': entry,
+    'generation': generation,
   };
 
   Future<String> issue(
@@ -196,11 +208,22 @@ class _Host {
       throw StateError('Host unavailable');
     }
     final cmd = _Command(action, requested, webRtc);
+    generation = _nonce();
     entry = requested;
     pending = cmd;
     lease = null;
+    // Launch and stop can transfer many save blocks. Keep the short
+    // disconnect deadline even while allowing a responsive host to finish.
+    final deadline = action == 'start' || action == 'stop'
+        ? const Duration(minutes: 2)
+        : const Duration(seconds: 30);
+    final watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (pending == cmd && !online && !cmd.answer.isCompleted) {
+        cmd.answer.completeError(TimeoutException('Host disconnected'));
+      }
+    });
     try {
-      return await cmd.answer.future.timeout(const Duration(seconds: 15));
+      return await cmd.answer.future.timeout(deadline);
     } on TimeoutException {
       if (pending == cmd) {
         pending = null;
@@ -208,6 +231,8 @@ class _Host {
         _lastSeen = null;
       }
       rethrow;
+    } finally {
+      watchdog.cancel();
     }
   }
 
@@ -230,6 +255,9 @@ class _Host {
     if (cmd != null) {
       if (data['ack'] != cmd.id) return cmd.toJson();
       pending = null;
+      // A dialog opened while the host was working still showed the old
+      // session. Require a fresh read after the result is known.
+      generation = _nonce();
       final attaching = cmd.action == 'start' || cmd.action == 'resume';
       final token = data['token'];
       if (data['failed'] == true ||
@@ -260,9 +288,17 @@ class _Host {
       entry = null;
     } else if (entry == null ||
         data['entryId'] != entry ||
+        (current != 'suspended' && lease == null) ||
         state == 'unknown') {
+      // Failed handoffs cannot leave a live display with no owner. Only an
+      // acknowledged attach may transition from suspended to waiting/running.
+      lease = null;
       state = 'unknown';
       return {'action': 'stop', 'command': 'orphan', 'entryId': 0};
+    }
+    if (current == 'suspended') {
+      if (state != 'suspended') generation = _nonce();
+      lease = null;
     }
     state = current;
     return {};

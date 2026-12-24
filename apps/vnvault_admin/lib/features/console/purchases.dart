@@ -6,12 +6,12 @@ import '../../core/translations.g.dart';
 import 'console_controller.dart';
 import 'widgets.dart';
 
-enum _Stage { choose, review, downloading, finished }
+enum _Stage { choose, review, submitting, downloading, finished }
 
 typedef _Purchase = ({String id, String title});
 
-/// The dialog owns the selection. Dismissing it never leaves a background
-/// queue, and a session change prevents subsequent requests.
+/// Local batches stop on session changes. A server queue starts only when
+/// the operator explicitly hands the reviewed selection to the server.
 class PurchaseDialog extends ConsumerStatefulWidget {
   const PurchaseDialog({
     required this.storeId,
@@ -38,6 +38,32 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
   int staged = 0;
   bool failed = false;
   bool stopping = false;
+
+  Future<void> queue() async {
+    if (stage != _Stage.review || batch.isEmpty || batch.length > 100) return;
+    setState(() => stage = _Stage.submitting);
+    final text = t.console;
+    try {
+      final result = await ref.read(backendProvider).execute(
+        Operation.queueDownloads,
+        {
+          'id': widget.storeId,
+          'snapshot': widget.snapshot,
+          'productIds': [for (final purchase in batch) purchase.id],
+        },
+      );
+      if (result['count'] != batch.length) throw StateError('Unconfirmed');
+      if (mounted) notify(context, text.queued(count: batch.length));
+    } on Object {
+      // A network failure need not mean the server rejected the request.
+      if (mounted) notify(context, text.unknownQueue, error: true);
+    } finally {
+      if (mounted) {
+        ref.invalidate(overviewProvider);
+        Navigator.pop(context);
+      }
+    }
+  }
 
   void review() {
     setState(() {
@@ -82,6 +108,7 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
   Widget build(BuildContext context) {
     final text = t.console;
     final running = stage == _Stage.downloading;
+    final submitting = stage == _Stage.submitting;
     final choosing = stage == _Stage.choose;
     final finished = stage == _Stage.finished;
     final catalog = choosing
@@ -91,7 +118,7 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
         widget.snapshot.isNotEmpty &&
         catalog?.asData?.value.field('snapshot') == widget.snapshot;
     return PopScope(
-      canPop: !running,
+      canPop: !running && !submitting,
       child: AlertDialog(
         title: Text(text.mirror),
         content: SizedBox(
@@ -111,7 +138,7 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
               : summary(),
         ),
         actions: [
-          if (!running)
+          if (!running && !submitting)
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: Text(finished ? text.close : text.cancel),
@@ -125,6 +152,10 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
             TextButton(
               onPressed: () => setState(() => stage = _Stage.choose),
               child: Text(text.changeSelection),
+            ),
+            OutlinedButton(
+              onPressed: batch.length <= 100 ? queue : null,
+              child: Text(text.queue),
             ),
             FilledButton(onPressed: download, child: Text(text.startMirror)),
           ],
@@ -146,7 +177,7 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
     final text = t.console;
     final products = [
       for (final item in data.rows('items'))
-        if (item.field('id').isNotEmpty)
+        if (item.field('id').isNotEmpty && item['canDownload'] != false)
           (id: item.field('id'), title: item.field('title')),
     ];
     final all =
@@ -226,8 +257,12 @@ class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (stage == _Stage.review)
+                if (stage == _Stage.review) ...[
                   Text(text.stagingNotice(store: widget.storeName)),
+                  const SizedBox(height: 8),
+                  Text(batch.length > 100 ? text.queueLimit : text.queueHelp),
+                ],
+                if (stage == _Stage.submitting) const LinearProgressIndicator(),
                 if (running) ...[
                   LinearProgressIndicator(value: staged / batch.length),
                   const SizedBox(height: 10),

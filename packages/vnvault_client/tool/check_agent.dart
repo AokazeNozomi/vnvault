@@ -76,7 +76,11 @@ Future<void> main() async {
     }),
   );
   const base = 'http://127.0.0.1:8080/';
-  final player = Client(base)..authKeyProvider = _Key();
+  Client controller() =>
+      Client(base, connectionTimeout: const Duration(seconds: 130))
+        ..authKeyProvider = _Key();
+  final player = controller();
+  final other = controller();
   final agent = await Process.start(
     '/tmp/vnvault-agent',
     [],
@@ -90,10 +94,33 @@ Future<void> main() async {
     },
   );
   unawaited(agent.stdout.drain<void>());
-  unawaited(agent.stderr.drain<void>());
-  Future<Map<String, dynamic>> command(String op) async =>
-      jsonDecode(await player.play.control('test', 1, op))
-          as Map<String, dynamic>;
+  // Keep the first source frame for CI diagnostics.
+  // Raw errors can contain host credentials and temporary paths.
+  final diagnostics = agent.stderr
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .where((line) => line.startsWith('#0 '))
+      .map(
+        (line) =>
+            RegExp(r'package:vnvault_host/[a-z_./]+\.dart:\d+')
+                .firstMatch(line)
+                ?.group(0),
+      )
+      .where((line) => line != null)
+      .toList();
+  Future<Map<String, dynamic>> command(String op, {Client? from}) async {
+    final play = (from ?? player).play;
+    if (op != 'start' && !op.startsWith('detach:')) {
+      final listed = jsonDecode(await play.hosts()) as List<dynamic>;
+      final host = listed.cast<Map<String, dynamic>>().singleWhere(
+        (row) => row['id'] == 'test',
+      );
+      op = '$op:${host['generation'] as String}';
+    }
+    return jsonDecode(await play.control('test', 1, op))
+        as Map<String, dynamic>;
+  }
+
   try {
     await waitUntil(
       () async => (await player.play.hosts()).contains('"online":true'),
@@ -113,11 +140,31 @@ Future<void> main() async {
         !(await status.readAsString()).contains('T (stopped)')) {
       throw StateError('Detached game was not stopped');
     }
-    final second = await command('resume:webrtc');
+    final second = await command('resume:webrtc', from: other);
     if (mode != 'webrtc' ||
         grant != second['token'] ||
         grant == first['token']) {
       throw StateError('Resume failed');
+    }
+    viewer = true;
+    await waitUntil(
+      () async => !(await status.readAsString()).contains('T (stopped)'),
+    );
+    final stale = await command('detach:${first['lease']}');
+    if (stale['state'] != 'superseded' || grant != second['token']) {
+      throw StateError('A stale client interrupted the new controller');
+    }
+    await command('detach:${second['lease']}', from: other);
+    if (grant != null ||
+        !(await status.readAsString()).contains('T (stopped)')) {
+      throw StateError('Second client failed to pause');
+    }
+    final third = await command('resume');
+    if (mode != 'websockets' ||
+        grant != third['token'] ||
+        grant == second['token'] ||
+        int.parse((await pid.readAsString()).trim()) != process) {
+      throw StateError('Reverse handoff failed');
     }
     viewer = true;
     await waitUntil(
@@ -131,8 +178,14 @@ Future<void> main() async {
       throw StateError('Hosted save missing');
     }
     stdout.writeln(
-      'Managed Linux process suspended, resumed on a new transport, saved and exited.',
+      'Two clients handed off the same process both ways, rejected a stale '
+      'disconnect, saved and exited.',
     );
+  } catch (_) {
+    stderr.writeln(
+      'Agent check failed in $mode with viewer=$viewer and grant=${grant != null}.',
+    );
+    rethrow;
   } finally {
     agent.kill();
     await agent.exitCode.timeout(
@@ -142,7 +195,11 @@ Future<void> main() async {
         return -1;
       },
     );
+    for (final frame in await diagnostics) {
+      stderr.writeln('Agent error in $frame');
+    }
     player.close();
+    other.close();
     await display.close(force: true);
     await root.delete(recursive: true);
   }

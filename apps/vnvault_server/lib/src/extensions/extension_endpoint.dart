@@ -17,10 +17,10 @@ class ExtensionEndpoint extends Endpoint {
   Future<String> repository(Session session, String url) async =>
       jsonEncode(await Extensions.instance.repository(url));
 
-  Future<String> install(Session session, String url, String id) async {
-    await Extensions.instance.install(url, id);
-    return catalog(session);
-  }
+  /// This older contract cannot carry the reviewed manifest and source hashes.
+  /// Keep the route for older clients, but never act on an unpinned request.
+  Future<String> install(Session session, String url, String id) async =>
+      throw StateError('Review the package and use admin.installApproved');
 
   Future<String> configure(Session session, String id, String action) async {
     await Extensions.instance.configure(id, action);
@@ -31,10 +31,8 @@ class ExtensionEndpoint extends Endpoint {
     Session session,
     String id,
     String credential,
-  ) async {
-    await Extensions.instance.setCredential(id, credential);
-    return catalog(session);
-  }
+  ) async =>
+      throw StateError('Review the provider and use admin.credentialApproved');
 
   Future<String> invoke(
     Session session,

@@ -4,8 +4,19 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/admin.dart';
 import '../../core/translations.g.dart';
 import 'console_controller.dart';
+import 'metadata.dart';
 import 'purchases.dart';
 import 'widgets.dart';
+
+bool _supportsLookup(Json item) {
+  if (item['repository'] != 'bundled' || item['enabled'] != true) return false;
+  return switch (item['id']) {
+    'metadata-vndb' || 'metadata-bangumi' || 'metadata-dlsite' => true,
+    'metadata-steamgriddb' ||
+    'metadata-erogamescape' => item['configured'] == true,
+    _ => false,
+  };
+}
 
 class ExtensionView extends ConsumerStatefulWidget {
   const ExtensionView({super.key});
@@ -32,15 +43,36 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
 
   Future<void> install(String url, Json item, String label) async {
     final id = item.field('id');
+    final hosts = (item['hosts'] as List<dynamic>).join(', ');
+    final digest = item.field('sha256');
+    final approval = item.field('approval');
+    if (digest.isEmpty || approval.isEmpty) {
+      throw StateError('Missing review information');
+    }
     if (!await confirm(
           context,
           '$label extension',
-          'Trust $id ${item.field("version")} from $url? The server will run this extension.',
+          [
+            'Trust $id ${item.field("version")} from $url? The server will run this extension.',
+            if (hosts.isNotEmpty) 'Network access · $hosts',
+            if (item['authHost'] != null)
+              'Credential destination · ${item.field("authHost")}',
+            'SHA-256\n$digest',
+          ].join('\n\n'),
         ) ||
         !mounted) {
       return;
     }
-    await ref.read(backendProvider).install(url, id);
+    try {
+      await ref.read(backendProvider).execute(Operation.installApproved, {
+        'url': url,
+        'id': id,
+        'expectedDigest': digest,
+        'expectedApproval': approval,
+      });
+    } finally {
+      if (mounted) ref.invalidate(repositoryProvider(url));
+    }
     if (!mounted) return;
     ref.invalidate(extensionsProvider);
     notify(context, '$id installed.');
@@ -52,9 +84,7 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
     () => ref.invalidate(extensionsProvider),
     (data) {
       final installed = data.rows('extensions');
-      final versions = {
-        for (final e in installed) e.field('id'): e.field('version'),
-      };
+      final packages = {for (final e in installed) e.field('id'): e};
       final urls = (data['repositories'] as List<dynamic>? ?? ['bundled'])
           .cast<String>();
       final current = repository;
@@ -76,6 +106,17 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
                       '${item.field("kind")} · ${item.field("version")} · ${item["enabled"] == true ? "Enabled" : "Disabled"}',
                   actions: [
                     if (item['kind'] == 'metadata') _Credential(item),
+                    if (_supportsLookup(item))
+                      OutlinedButton(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => MetadataLookup(
+                            provider: item.field('id'),
+                            name: item.field('name'),
+                          ),
+                        ),
+                        child: Text(t.console.lookup),
+                      ),
                     if (item['enabled'] == true)
                       ActionButton(
                         'Disable',
@@ -129,10 +170,12 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
                         for (final item in items)
                           Builder(
                             builder: (context) {
-                              final version = versions[item.field('id')];
-                              final label = version == null
+                              final package = packages[item.field('id')];
+                              final label = package == null
                                   ? 'Install'
-                                  : version == item.field('version')
+                                  : package['repository'] != current
+                                  ? 'Different source'
+                                  : package['approval'] == item['approval']
                                   ? 'Installed'
                                   : 'Update';
                               return RecordRow(
@@ -144,7 +187,8 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
                                   ActionButton(
                                     label,
                                     Icons.download_outlined,
-                                    label == 'Installed'
+                                    label == 'Installed' ||
+                                            label == 'Different source'
                                         ? null
                                         : () => install(current, item, label),
                                   ),
@@ -170,37 +214,65 @@ class _Credential extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final configured = extension['configured'] == true;
+    final repository = extension.field('repository');
+    final approval = extension.field('approval');
+    final bundled = repository == 'bundled';
+    final host = extension.field('authHost');
+    final metadata =
+        bundled &&
+        extension['authHost'] == null &&
+        extension['id'] == 'metadata-erogamescape';
     final purchases =
-        extension['repository'] == 'bundled' &&
+        bundled &&
         extension['kind'] == 'store' &&
         extension['authHost'] == null;
-    if (!purchases && extension['authHost'] == null) {
+    if (repository.isEmpty ||
+        approval.isEmpty ||
+        (!purchases && !metadata && host.isEmpty)) {
       return const SizedBox.shrink();
     }
+    final description = [
+      'Repository · $repository',
+      'Credential destination · ${host.isEmpty ? 'Local import only' : host}',
+    ].join('\n');
     Future<void> edit(bool clear) async {
       final id = extension.field('id');
       final value = clear
-          ? (await confirm(context, 'Clear credential', 'Disconnect $id?')
+          ? (await confirm(
+                  context,
+                  'Clear credential',
+                  'Disconnect $id?\n\n$description',
+                )
                 ? ''
                 : null)
           : await prompt(
               context,
               'Connect $id',
-              purchases
+              metadata
+                  ? t.console.metadataExport
+                  : purchases
                   ? 'Purchase export (JSON)'
-                  : switch (id) {
+                  : switch (bundled ? id : null) {
                       'store-steam' => 'SteamID64:Web API key',
                       'metadata-vndb' => 'VNDB API token',
-                      'store-itch' => 'Profile ownership token',
+                      'store-itch' || 'store-gog' => 'Token or purchase JSON',
                       _ => 'Bearer token',
                     },
+              description: description,
               secret: true,
             );
       if (value == null || !context.mounted) return;
-      await ref.read(backendProvider).credential(id, value);
-      if (context.mounted) {
-        ref.invalidate(extensionsProvider);
-        ref.invalidate(storeProvider);
+      try {
+        await ref.read(backendProvider).execute(Operation.credentialApproved, {
+          'id': id,
+          'credential': value,
+          'expectedApproval': approval,
+        });
+      } finally {
+        if (context.mounted) {
+          ref.invalidate(extensionsProvider);
+          ref.invalidate(storeProvider);
+        }
       }
     }
 
@@ -209,7 +281,11 @@ class _Credential extends ConsumerWidget {
       runSpacing: 8,
       children: [
         ActionButton(
-          purchases
+          metadata
+              ? (configured
+                    ? t.console.replaceMetadata
+                    : t.console.importMetadata)
+              : purchases
               ? (configured ? 'Replace purchases' : 'Import purchases')
               : configured
               ? 'Replace credential'
@@ -250,6 +326,43 @@ class _StoreState extends ConsumerState<StoreView> {
     notify(context, 'Store synchronized.');
   }
 
+  Future<void> uploads(String id, Json product) async {
+    final result = await ref
+        .read(backendProvider)
+        .uploads(id, product.field('id'));
+    if (!mounted) return;
+    final files = result.rows('items');
+    final text = t.console;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(product.field('title')),
+        scrollable: true,
+        content: SizedBox(
+          width: 520,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(files.isEmpty ? text.noUploads : text.uploadHelp),
+              for (final file in files) ...[
+                const Divider(),
+                Text(file.field('title')),
+                if (file['size'] is num) Text(sizeLabel(file['size'])),
+                SelectableText('${text.uploadId} · ${file.field('id')}'),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(text.close),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> download(String id, Json product, String snapshot) async {
     if (!await confirm(
           context,
@@ -277,9 +390,11 @@ class _StoreState extends ConsumerState<StoreView> {
       final stores = data.rows('extensions').where((e) => e['kind'] == 'store');
       final id = selected;
       final selectedStore = stores.where((s) => s['id'] == id).firstOrNull;
+      final bundled = selectedStore?['repository'] == 'bundled';
       final catalogOnly =
-          selectedStore?['repository'] == 'bundled' &&
-          selectedStore?['authHost'] != null;
+          bundled &&
+          !(selectedStore?['canMirror'] as bool? ??
+              selectedStore?['authHost'] == null);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -294,12 +409,16 @@ class _StoreState extends ConsumerState<StoreView> {
                   icon: Icons.storefront_outlined,
                   subtitle: store['enabled'] != true
                       ? 'Disabled'
+                      : store['credentialInvalid'] == true
+                      ? 'Check the credential and approved download hosts.'
                       : store['configured'] == true
                       ? 'Connected'
                       : 'No credential saved',
                   actions: [
                     _Credential(store),
-                    if (store['enabled'] == true) ...[
+                    if (store['enabled'] == true &&
+                        store['configured'] == true &&
+                        store['credentialInvalid'] != true) ...[
                       ActionButton(
                         'Sync',
                         Icons.sync,
@@ -317,7 +436,10 @@ class _StoreState extends ConsumerState<StoreView> {
                 ),
             ],
           ),
-          if (id != null && selectedStore?['enabled'] == true)
+          if (id != null &&
+              selectedStore?['enabled'] == true &&
+              selectedStore?['configured'] == true &&
+              selectedStore?['credentialInvalid'] != true)
             Pane(
               'Owned games',
               subtitle: catalogOnly ? '$id · Catalog only' : id,
@@ -328,10 +450,7 @@ class _StoreState extends ConsumerState<StoreView> {
                   (result) {
                     final items = result.rows('items');
                     final canMirror =
-                        selectedStore?['repository'] == 'bundled' &&
-                        selectedStore?['authHost'] == null &&
-                        selectedStore?['configured'] == true &&
-                        items.isNotEmpty;
+                        bundled && !catalogOnly && items.isNotEmpty;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -364,9 +483,18 @@ class _StoreState extends ConsumerState<StoreView> {
                         for (final product in items)
                           RecordRow(
                             product.field('title'),
-                            subtitle: product.field('id'),
+                            subtitle: product['canDownload'] == false
+                                ? '${product.field('id')} · ${t.console.catalogOnly}'
+                                : product.field('id'),
                             actions: [
-                              if (!catalogOnly)
+                              if (selectedStore?['canListUploads'] == true)
+                                ActionButton(
+                                  t.console.uploads,
+                                  Icons.folder_open,
+                                  () => uploads(id, product),
+                                ),
+                              if (!catalogOnly &&
+                                  product['canDownload'] != false)
                                 ActionButton(
                                   'Download',
                                   Icons.download_outlined,

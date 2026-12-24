@@ -463,3 +463,71 @@ final class KeysProvider
 }
 
 String _$keysHash() => r'c2b12cc8087bd3e04e15d1458ab8c5810ef37306';
+
+@ProviderFor(inbox)
+final inboxProvider = InboxFamily._();
+
+final class InboxProvider
+    extends $FunctionalProvider<AsyncValue<Json>, Json, FutureOr<Json>>
+    with $FutureModifier<Json>, $FutureProvider<Json> {
+  InboxProvider._({
+    required InboxFamily super.from,
+    required int super.argument,
+  }) : super(
+         retry: null,
+         name: r'inboxProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$inboxHash();
+
+  @override
+  String toString() {
+    return r'inboxProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<Json> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<Json> create(Ref ref) {
+    final argument = this.argument as int;
+    return inbox(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is InboxProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$inboxHash() => r'8ae5d52ed077396472972fc7f574f597369032ed';
+
+final class InboxFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<Json>, int> {
+  InboxFamily._()
+    : super(
+        retry: null,
+        name: r'inboxProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  InboxProvider call(int page) => InboxProvider._(argument: page, from: this);
+
+  @override
+  String toString() => r'inboxProvider';
+}

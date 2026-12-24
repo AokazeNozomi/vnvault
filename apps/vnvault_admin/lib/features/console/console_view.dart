@@ -5,8 +5,10 @@ import '../../core/admin.dart';
 import '../../core/translations.g.dart';
 import 'console_controller.dart';
 import 'extensions.dart';
+import 'jobs.dart';
 import 'library.dart';
 import 'keys.dart';
+import 'storage.dart';
 import 'widgets.dart';
 
 enum Section {
@@ -16,6 +18,7 @@ enum Section {
   stores(Icons.storefront_outlined),
   sessions(Icons.desktop_windows_outlined),
   jobs(Icons.pending_actions_outlined),
+  storage(Icons.storage_outlined),
   keys(Icons.vpn_key_outlined);
 
   const Section(this.icon);
@@ -27,6 +30,7 @@ enum Section {
     stores => t.console.stores,
     sessions => t.console.sessions,
     jobs => t.console.jobs,
+    storage => t.console.storage,
     keys => t.console.keys,
   };
 }
@@ -50,6 +54,7 @@ class _ConsoleState extends ConsumerState<ConsoleView> {
     ref.invalidate(repositoryProvider);
     ref.invalidate(storeProvider);
     ref.invalidate(keysProvider);
+    ref.invalidate(inboxProvider);
   }
 
   Widget menu(bool compact) => Material(
@@ -183,6 +188,7 @@ class _ConsoleState extends ConsumerState<ConsoleView> {
                             Section.keys => const KeyView(),
                             Section.extensions => const ExtensionView(),
                             Section.stores => const StoreView(),
+                            Section.storage => const StorageView(),
                             _ => Fetch(
                               ref.watch(overviewProvider),
                               () => ref.invalidate(overviewProvider),
@@ -293,18 +299,23 @@ class _Overview extends ConsumerWidget {
             },
           ),
           Pane(
-            'Storage',
+            t.console.storage,
             children: [
               RecordRow(
                 'Library',
                 icon: Icons.storage_outlined,
                 subtitle:
-                    '${_size(storage['bytes'])} capacity · ${_size(storage['freeBytes'])} free',
+                    '${sizeLabel(storage['bytes'])} capacity · ${sizeLabel(storage['freeBytes'])} free',
                 actions: [
                   ActionButton(
                     t.console.library,
                     Icons.arrow_forward,
                     () async => select(Section.library),
+                  ),
+                  ActionButton(
+                    t.console.inbox,
+                    Icons.inventory_2_outlined,
+                    () async => select(Section.storage),
                   ),
                 ],
               ),
@@ -347,18 +358,28 @@ class _Overview extends ConsumerWidget {
                             op == Operation.stop
                                 ? 'Stop session'
                                 : 'Detach controller',
-                            op == Operation.stop
-                                ? 'The game will close. Unsaved progress may be lost.'
-                                : 'The controller will lose access.',
+                            [
+                              row.field('title', row.field('id')),
+                              op == Operation.stop
+                                  ? 'The game will close. Unsaved progress may be lost.'
+                                  : 'The controller will lose access.',
+                            ].join('\n\n'),
                           )) {
                             return;
                           }
                           if (!context.mounted) return;
                           final result = await ref
                               .read(backendProvider)
-                              .execute(op, {'id': row['id']});
+                              .execute(op, {
+                                'id': row['id'],
+                                'generation': row['generation'],
+                              })
+                              .whenComplete(() {
+                                if (context.mounted) {
+                                  ref.invalidate(overviewProvider);
+                                }
+                              });
                           if (!context.mounted) return;
-                          ref.invalidate(overviewProvider);
                           notify(
                             context,
                             result.field('message', 'Session updated.'),
@@ -373,34 +394,15 @@ class _Overview extends ConsumerWidget {
         ],
         if (home || section == Section.jobs)
           Pane(
-            home ? 'Recent jobs' : 'Job history',
-            subtitle: 'Refreshes every 15 seconds.',
+            home ? 'Recent jobs' : t.console.jobHistory,
+            subtitle: home ? 'Refreshes every 15 seconds.' : t.console.jobHelp,
             children: [
-              if (jobs.isEmpty) const Text('No jobs recorded.'),
+              if (jobs.isEmpty) Text(t.console.jobEmpty),
               for (final job in jobs.take(home ? 5 : jobs.length))
-                RecordRow(
-                  job.field('label', job.field('id')),
-                  icon: Icons.pending_actions_outlined,
-                  subtitle: job.field('state'),
-                ),
+                JobRow(job, key: ValueKey(job['id'] ?? job)),
             ],
           ),
       ],
     );
-  }
-
-  String _size(Object? value) {
-    if (value is! num || value < 0) return 'Unknown';
-    final unit = value >= 1073741824
-        ? 'GiB'
-        : value >= 1048576
-        ? 'MiB'
-        : 'KiB';
-    final divisor = switch (unit) {
-      'GiB' => 1073741824,
-      'MiB' => 1048576,
-      _ => 1024,
-    };
-    return '${(value / divisor).toStringAsFixed(1)} $unit';
   }
 }

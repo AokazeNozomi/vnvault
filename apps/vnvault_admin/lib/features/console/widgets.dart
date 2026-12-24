@@ -11,6 +11,23 @@ const border = Color(0xffd6e1df);
 const soft = Color(0xffedf5f2);
 const fault = Color(0xffa52d21);
 
+String sizeLabel(Object? value) {
+  if (value is! num || value < 0) return 'Unknown';
+  if (value < 1024) return '$value B';
+  final (divisor, unit) = switch (value) {
+    >= 1099511627776 => (1099511627776, 'TiB'),
+    >= 1073741824 => (1073741824, 'GiB'),
+    >= 1048576 => (1048576, 'MiB'),
+    _ => (1024, 'KiB'),
+  };
+  return '${(value / divisor).toStringAsFixed(1)} $unit';
+}
+
+String localTime(String instant) {
+  final time = DateTime.tryParse(instant)?.toLocal();
+  return time == null ? '' : time.toString().split('.').first;
+}
+
 class Brand extends StatelessWidget {
   const Brand({super.key, this.inverse = false});
   final bool inverse;
@@ -302,6 +319,7 @@ Future<bool> confirm(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(label),
+        scrollable: true,
         content: Text(message),
         actions: [
           TextButton(
@@ -325,6 +343,7 @@ Future<String?> prompt(
   bool secret = false,
   int lines = 1,
   String? hint,
+  String? description,
   String? Function(String text)? validate,
 }) async {
   var value = initial ?? '';
@@ -338,23 +357,34 @@ Future<String?> prompt(
 
       return AlertDialog(
         title: Text(title),
+        scrollable: true,
         content: SizedBox(
           width: 480,
           child: Form(
             key: key,
-            child: TextFormField(
-              initialValue: value,
-              autofocus: true,
-              decoration: InputDecoration(labelText: label, hintText: hint),
-              obscureText: secret,
-              enableSuggestions: false,
-              autocorrect: false,
-              maxLines: lines,
-              onChanged: (text) => value = text,
-              onFieldSubmitted: lines == 1 ? (_) => accept() : null,
-              validator: (text) => text == null || text.trim().isEmpty
-                  ? 'A value is required.'
-                  : validate?.call(text.trim()),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (description != null) ...[
+                  Text(description),
+                  const SizedBox(height: 20),
+                ],
+                TextFormField(
+                  initialValue: value,
+                  autofocus: true,
+                  decoration: InputDecoration(labelText: label, hintText: hint),
+                  obscureText: secret,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  maxLines: lines,
+                  onChanged: (text) => value = text,
+                  onFieldSubmitted: lines == 1 ? (_) => accept() : null,
+                  validator: (text) => text == null || text.trim().isEmpty
+                      ? 'A value is required.'
+                      : validate?.call(text.trim()),
+                ),
+              ],
             ),
           ),
         ),

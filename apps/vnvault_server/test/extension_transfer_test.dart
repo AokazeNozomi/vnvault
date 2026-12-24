@@ -1,0 +1,279 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:test/test.dart';
+import 'package:vnvault_server/src/extensions/transport.dart';
+
+/// Exercise the production request, response, staging and digest paths without
+/// an external account, DNS or a publicly bound HTTP origin.
+class _Headers implements HttpHeaders {
+  final values = <String, String>{};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {
+    values[name] = value.toString();
+  }
+
+  @override
+  String? value(String name) => values[name];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Response extends Stream<List<int>> implements HttpClientResponse {
+  _Response(
+    this.statusCode,
+    this.contentLength,
+    this.chunks, {
+    String? range,
+    String? location,
+    this.interrupted = false,
+  }) {
+    if (range != null) headers.set(HttpHeaders.contentRangeHeader, range);
+    if (location != null) headers.set(HttpHeaders.locationHeader, location);
+  }
+
+  @override
+  final int statusCode;
+  @override
+  final int contentLength;
+  @override
+  final headers = _Headers();
+  final List<List<int>> chunks;
+  final bool interrupted;
+
+  Stream<List<int>> _body() async* {
+    for (final chunk in chunks) {
+      yield chunk;
+    }
+    if (interrupted) {
+      throw const HttpException('Closed before the end of the body');
+    }
+  }
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _body().listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Request implements HttpClientRequest {
+  _Request(this.response);
+  final _Response response;
+
+  @override
+  bool followRedirects = true;
+  @override
+  final headers = _Headers();
+
+  @override
+  Future<HttpClientResponse> close() async => response;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Client implements HttpClient {
+  _Client(this.request);
+  final _Request request;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async => request;
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.isSetter) return;
+    return super.noSuchMethod(invocation);
+  }
+}
+
+void main() {
+  final server = ProviderTransport();
+  final url = Uri.parse('https://files.example.com/file');
+  final hash = sha256.convert([1, 2, 3, 4]).toString();
+  late Directory temp;
+  late List<_Request> calls;
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('store-transfer-');
+    calls = [];
+  });
+  tearDown(() async => temp.delete(recursive: true));
+
+  Future<T> fixture<T>(
+    List<_Response> responses,
+    Future<T> Function() action,
+  ) => HttpOverrides.runZoned(
+    action,
+    createHttpClient: (_) {
+      final next = _Request(responses[calls.length]);
+      calls.add(next);
+      return _Client(next);
+    },
+  );
+
+  test(
+    'redirect resolution is explicit and does not follow the destination',
+    () async {
+      final signed = await fixture([
+        _Response(
+          302,
+          0,
+          [],
+          location: 'https://files.example.com/archive?signature=hidden',
+        ),
+      ], () => server.resolveDownload(url, authorization: 'Bearer token'));
+      expect(signed.path, '/archive');
+      expect(calls, hasLength(1));
+      expect(calls.single.followRedirects, isFalse);
+      expect(
+        calls.single.headers.value(HttpHeaders.authorizationHeader),
+        'Bearer token',
+      );
+    },
+  );
+
+  test('truncated response resumes at the verified byte offset', () async {
+    final result = await fixture([
+      _Response(200, 4, [
+        [1, 2],
+      ]),
+      _Response(206, 2, [
+        [3, 4],
+      ], range: 'bytes 2-3/4'),
+    ], () => server.download(url, hash, temp));
+    expect(await result.readAsBytes(), [1, 2, 3, 4]);
+    expect(calls, hasLength(2));
+    expect(calls[0].headers.value(HttpHeaders.rangeHeader), isNull);
+    expect(calls[1].headers.value(HttpHeaders.rangeHeader), 'bytes=2-');
+    for (final request in calls) {
+      expect(request.followRedirects, isFalse);
+      expect(
+        request.headers.value(HttpHeaders.acceptEncodingHeader),
+        'identity',
+      );
+      expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
+    }
+  });
+
+  test('an actual HTTP interruption also resumes by range', () async {
+    final result = await fixture([
+      _Response(200, 4, [
+        [1, 2],
+      ], interrupted: true),
+      _Response(206, 2, [
+        [3, 4],
+      ], range: 'bytes 2-3/4'),
+    ], () => server.download(url, hash, temp));
+    expect(await result.readAsBytes(), [1, 2, 3, 4]);
+    expect(calls.last.headers.value(HttpHeaders.rangeHeader), 'bytes=2-');
+  });
+
+  test(
+    'only complete matching bytes survive retries, redirects and limits',
+    () async {
+      for (final responses in [
+        [
+          _Response(200, 4, [
+            [1, 2, 3, 5],
+          ]),
+        ],
+        [_Response(302, 0, [], location: 'https://untrusted.example.net/file')],
+        [_Response(200, (32 << 30) + 1, [])],
+        [
+          _Response(200, 2, [
+            [1, 2, 3, 4],
+          ]),
+        ],
+        [
+          _Response(200, 4, [
+            [1, 2],
+          ]),
+          _Response(200, 2, [
+            [3, 4],
+          ]),
+        ],
+        [
+          _Response(200, 4, [
+            [1, 2],
+          ]),
+          _Response(206, 2, [
+            [3, 4],
+          ], range: 'bytes 2-3/5'),
+        ],
+        [
+          _Response(200, 4, [
+            [1, 2],
+          ]),
+          _Response(206, 2, [
+            [3, 4],
+          ], range: 'bytes 1-3/4'),
+        ],
+        [
+          _Response(200, 4, [
+            [1],
+          ]),
+          _Response(206, 3, [
+            [2],
+          ], range: 'bytes 1-3/4'),
+          _Response(206, 2, [
+            [3],
+          ], range: 'bytes 2-3/4'),
+        ],
+      ]) {
+        calls.clear();
+        await expectLater(
+          fixture(responses, () => server.download(url, hash, temp)),
+          throwsStateError,
+        );
+        expect(calls, hasLength(responses.length));
+        expect(await temp.list().toList(), isEmpty);
+      }
+    },
+  );
+
+  test(
+    'cancellation before transfer, during writes and verification cleans up',
+    () async {
+      for (final threshold in [1, 3, 4, 5, 6, 7]) {
+        calls.clear();
+        var checks = 0;
+        await expectLater(
+          fixture(
+            [
+              _Response(200, 4, [
+                [1, 2],
+                [3, 4],
+              ]),
+            ],
+            () => server.download(
+              url,
+              hash,
+              temp,
+              cancelled: () => ++checks >= threshold,
+            ),
+          ),
+          throwsStateError,
+        );
+        expect(await temp.list().toList(), isEmpty);
+        expect(calls.length, threshold == 1 ? 0 : 1);
+      }
+    },
+  );
+}

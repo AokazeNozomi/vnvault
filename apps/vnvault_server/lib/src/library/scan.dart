@@ -5,6 +5,27 @@ import 'package:path/path.dart' as path;
 import '../generated/protocol.dart';
 import '../generated/serverpod.dart';
 
+// Engines include their own executables, sometimes several directories below
+// a title. Ignore only recognizable support paths and programs. Stopping at
+// the first executable would hide episodes below a series launcher.
+const _ignoredFolders = {
+  'patches',
+  '_redist',
+  '_commonredist',
+  'redist',
+  'savedata',
+  'saves',
+  'node_modules',
+  'plugins',
+  'monobleedingedge',
+};
+final _helper = RegExp(
+  r'^(?:unins|install|setup|update|patch|vc_?redist|dxsetup|dxwebsetup|crashreport)'
+  r'|^(?:unitycrashhandler(?:32|64)?|crashpad_handler|notification_helper|'
+  r'python(?:[0-9.]+)?w?|7z[ag]?|unrar|xdelta3|nwjc|ffmpeg)\.exe$',
+);
+final _invalidName = RegExp(r'[\x00-\x1f\\:]');
+
 /// Discover candidates without executing games, reading file contents or
 /// following links. Folder names are relative to an operator-selected root.
 Future<List<LibraryEntry>> scan(Directory directory) async {
@@ -21,32 +42,33 @@ Future<List<LibraryEntry>> scan(Directory directory) async {
     await for (final item in current.list(followLinks: false)) {
       final name = path.basename(item.path);
       final lower = name.toLowerCase();
-      if (name.startsWith('.') || name.contains(RegExp(r'[\x00-\x1f\\:]'))) {
+      if (name.startsWith('.') || name.contains(_invalidName)) {
         continue;
       }
-      if (item is Directory &&
-          !{
-            'patches',
-            '_redist',
-            'redist',
-            'savedata',
-            'saves',
-          }.contains(lower)) {
+      if (item is Directory && !_ignoredFolders.contains(lower)) {
         pending.add(item);
       } else if (item is File &&
           lower.endsWith('.exe') &&
-          !RegExp(
-            r'^(unins|install|setup|update|patch|vc_redist|dxsetup|crashreport)',
-          ).hasMatch(lower)) {
+          !_helper.hasMatch(lower)) {
         candidates.add(name);
       }
     }
     if (candidates.isEmpty || canonical == root) continue;
     final title = path.basename(canonical);
-    int rank(String exe) =>
-        path.basenameWithoutExtension(exe).toLowerCase() == title.toLowerCase()
-        ? 0
-        : 1;
+    int rank(String exe) {
+      final stem = path.basenameWithoutExtension(exe).toLowerCase();
+      if (stem == title.toLowerCase()) return 0;
+      // Some editions offer configuration through their only launcher.
+      return const {
+            'config',
+            'configuration',
+            'settings',
+            'setting',
+          }.contains(stem)
+          ? 2
+          : 1;
+    }
+
     candidates.sort((a, b) {
       final score = rank(a) - rank(b);
       return score == 0 ? a.compareTo(b) : score;

@@ -52,3 +52,7 @@ Future<Json> store(Ref ref, String id, int page) =>
 
 @riverpod
 Future<Json> keys(Ref ref) => ref.watch(backendProvider).keys();
+
+@riverpod
+Future<Json> inbox(Ref ref, int page) =>
+    ref.watch(backendProvider).execute(Operation.inbox, {'page': page});

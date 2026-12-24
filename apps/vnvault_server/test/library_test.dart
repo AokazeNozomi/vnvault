@@ -66,6 +66,42 @@ void main() {
       expect(entries.last.title, 'タイトル');
     },
   );
+  test(
+    'keeps games and episodes while ignoring bundled helper programs',
+    () async {
+      for (final name in [
+        'English/Series/Config.exe',
+        'English/Series/UnityCrashHandler64.exe',
+        'English/Series/play.exe',
+        'English/Series/Episode 2/Start.exe',
+        'English/Series/lib/windows-i686/python.exe',
+        'English/Series/node_modules/tool/test.exe',
+        'English/Series/plugins/Sidecar.exe',
+        'English/Series/Series_Data/Plugins/worker.exe',
+        'English/Series/notification_helper.exe',
+        'JP/Game/config.exe',
+        'JP/Game/story.exe',
+        'JP/Game/bin/7z.exe',
+        'JP/Game/installers/vcredist2005_x64.exe',
+        'JP/Game/assist/dxwebsetup.exe',
+        'JP/Game/x64/7za.exe',
+        'JP/Standalone/Game.exe',
+      ]) {
+        await addFile(name);
+      }
+      final entries = await scan(root);
+      expect(
+        [for (final e in entries) '${e.folder}/${e.executable}'],
+        [
+          'English/Series/play.exe',
+          'English/Series/Episode 2/Start.exe',
+          'JP/Game/story.exe',
+          'JP/Standalone/Game.exe',
+        ],
+      );
+    },
+  );
+
   test('skips file and directory symlinks', () async {
     await addFile('Patches/other/game.exe');
     await Directory('${root.path}/game').create();

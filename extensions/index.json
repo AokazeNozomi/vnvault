@@ -5,14 +5,14 @@
       "id": "metadata-vndb",
       "kind": "metadata",
       "name": "VNDB",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "hosts": [
         "api.vndb.org",
         "dl.vndb.org"
       ],
       "authHost": "api.vndb.org",
       "isAdult": false,
-      "sha256": "6300ed97ce2bd25376f6b6ae1242687235fd59e7fc06292f59a26c085121648c"
+      "sha256": "605f9d0d83d8b1c31b66b60ecb6944eee9d3669620f97a3c73fef8da2d360c4b"
     },
     {
       "id": "metadata-bangumi",
@@ -39,6 +39,16 @@
       "sha256": "e6fa4f0decec6938224fc4afeee1860b4060393c0eeaaabfccd7b0f25b597904"
     },
     {
+      "id": "metadata-erogamescape",
+      "kind": "metadata",
+      "name": "ErogameScape",
+      "version": "1.0.0",
+      "hosts": [],
+      "authHost": null,
+      "isAdult": true,
+      "sha256": "fb4fbb3c483ebed5c04ed77f3db00c4ec2699dcdbcfa798a88958263a7dbff05"
+    },
+    {
       "id": "metadata-steamgriddb",
       "kind": "metadata",
       "name": "SteamGridDB",
@@ -54,37 +64,37 @@
       "id": "store-itch",
       "kind": "store",
       "name": "itch.io",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "hosts": [
         "api.itch.io"
       ],
       "authHost": "api.itch.io",
       "isAdult": false,
-      "sha256": "2370cd18634aac2cc16cf0ce32ed706b3f1f6495550f1d328e330e723f9b4f10"
+      "sha256": "f1b2e3f692bfcea409129b33b5d81ac8561b99c6e100c8e6ff30cab863bde719"
     },
     {
       "id": "store-steam",
       "kind": "store",
       "name": "Steam",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "hosts": [
         "api.steampowered.com"
       ],
       "authHost": "api.steampowered.com",
       "isAdult": false,
-      "sha256": "eb2a6344b1c3b93e1553381b0fc4a9dd9a7f017bf645a3afc711b61b26dea2f6"
+      "sha256": "99c713a65e32f540701f4b905ff2fc0718e9a3ad49093c28617cd779f9586eb9"
     },
     {
       "id": "store-gog",
       "kind": "store",
       "name": "GOG",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "hosts": [
         "www.gog.com"
       ],
       "authHost": "www.gog.com",
       "isAdult": false,
-      "sha256": "0718aa7983251cd8e50725b79a0abe82732008302006b4bc2221deeaa7ace971"
+      "sha256": "e3f75e9f57d0887c7a78ab8403f5d3eefb826f7730d255cd5717eee0a525767c"
     },
     {
       "id": "store-dlsite",
@@ -99,7 +109,7 @@
     {
       "id": "store-denpasoft",
       "kind": "store",
-      "name": "Denpasoft",
+      "name": "Denpasoft / Sekai Project",
       "version": "1.0.0",
       "hosts": [],
       "authHost": null,

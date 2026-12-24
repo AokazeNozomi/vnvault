@@ -7,6 +7,7 @@ import 'package:vnvault_client/vnvault_client.dart';
 import '../../core/admin.dart';
 import '../../core/translations.g.dart';
 import 'console_controller.dart';
+import 'metadata.dart';
 import 'widgets.dart';
 
 final _vndb = RegExp(r'^v[1-9][0-9]{0,9}$');
@@ -192,6 +193,23 @@ class _DetailsState extends ConsumerState<_Details> {
           match && !_vndb.hasMatch(s) ? 'Use v followed by digits.' : null,
     );
     if (!mounted || text == null) return;
+    await _save(match, text);
+  }
+
+  Future<void> _searchVndb() async {
+    final match = await showDialog<String>(
+      context: context,
+      builder: (_) => MetadataLookup(
+        provider: 'metadata-vndb',
+        name: t.console.findVndb,
+        matchTitle: title,
+      ),
+    );
+    if (match == null || !mounted || !_vndb.hasMatch(match)) return;
+    await _save(true, match);
+  }
+
+  Future<void> _save(bool match, String text) async {
     await ref.read(backendProvider).execute(
       match ? Operation.match : Operation.override,
       {'id': id, (match ? 'vndbId' : 'title'): text},
@@ -255,6 +273,7 @@ class _DetailsState extends ConsumerState<_Details> {
                 () => _edit(false),
               ),
               ActionButton(t.console.vndb, Icons.link, () => _edit(true)),
+              ActionButton(t.console.findVndb, Icons.search, _searchVndb),
               ActionButton(t.console.patch, Icons.layers_outlined, _patches),
             ],
           ),
@@ -267,15 +286,22 @@ class _DetailsState extends ConsumerState<_Details> {
             const Divider(height: 28),
             if (patches!.isEmpty) const Text('No patches available.'),
             for (final patch in patches!)
-              RecordRow(
-                patch,
-                actions: [
-                  ActionButton(
-                    'Compose',
-                    Icons.layers_outlined,
-                    () => _compose(patch),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Text(patch),
+                    ActionButton(
+                      'Compose',
+                      Icons.layers_outlined,
+                      () => _compose(patch),
+                    ),
+                  ],
+                ),
               ),
           ],
           const Divider(height: 28),

@@ -43,8 +43,11 @@ void main() {
     report('idle');
   });
 
+  String generation() => (broker.overview().single['generation'] as String);
+
   Future<Map<String, dynamic>> attach(String action) async {
-    final reply = broker.control('a', 'desk', 1, action);
+    final op = action == 'start' ? action : '$action:${generation()}';
+    final reply = broker.control('a', 'desk', 1, op);
     final cmd = report(action == 'start' ? 'idle' : 'running');
     expect(cmd['action'], action == 'start' ? 'start' : 'resume');
     expect(cmd['webRtc'], action.endsWith(':webrtc'));
@@ -62,6 +65,58 @@ void main() {
       ),
     );
   });
+
+  test('a failed detach cannot leave an uncontrolled game running', () async {
+    final first = await attach('start');
+    report('running');
+    final detach = broker.control('a', 'desk', 1, 'detach:${first['lease']}');
+    final command = report('running');
+    final rejected = expectLater(detach, throwsStateError);
+    final cleanup = report('running', ack: command['command'] as String);
+    await rejected;
+    expect(cleanup['action'], 'stop');
+    expect(() => broker.saveOwner('desk', secret, 1), throwsStateError);
+    expect(report('running')['action'], 'stop');
+    report('idle');
+    await attach('start');
+  });
+
+  test('a paused game cannot become active without a fresh grant', () async {
+    final first = await attach('start');
+    report('running');
+    report('suspended');
+    expect(
+      await broker.control('a', 'desk', 1, 'detach:${first['lease']}'),
+      contains('superseded'),
+    );
+    expect(report('running')['action'], 'stop');
+    expect(() => broker.saveOwner('desk', secret, 1), throwsStateError);
+    report('idle');
+    await attach('start');
+  });
+
+  test(
+    'a long launch keeps its command only while heartbeats arrive',
+    () async {
+      final reply = broker.control('a', 'desk', 1, 'start');
+      final command = report('idle');
+      for (elapsed = 6000; elapsed <= 60000; elapsed += 6000) {
+        expect(report('idle')['command'], command['command']);
+      }
+      report('waiting', ack: command['command'] as String, token: 'fresh');
+      expect(await reply, contains('fresh'));
+      final stop = broker.control('a', 'desk', 1, 'stop:${generation()}');
+      final rejected = expectLater(stop, throwsStateError);
+      final end = report('running');
+      elapsed += 8000;
+      expect(
+        report('running', ack: end['command'] as String)['action'],
+        'stop',
+      );
+      await rejected;
+      report('idle');
+    },
+  );
 
   test(
     'save grants require a live session and expire after a transfer stalls',
@@ -107,7 +162,7 @@ void main() {
       expect(cmd['action'], 'detach');
       report('suspended', ack: cmd['command'] as String);
       expect(await detach, contains('suspended'));
-      final stop = broker.interrupt('desk', 'stop');
+      final stop = broker.interrupt('desk', 'stop', generation());
       report('idle', ack: report('suspended')['command'] as String);
       await stop;
       expect(() => broker.saveOwner('desk', secret, 1), throwsStateError);
@@ -140,7 +195,7 @@ void main() {
         broker.control('a', 'desk', 1, 'takeover'),
         throwsStateError,
       );
-      final resume = broker.control('a', 'desk', 1, 'resume');
+      final resume = broker.control('a', 'desk', 1, 'resume:${generation()}');
       await expectLater(
         broker.control('a', 'desk', 1, 'resume:webrtc'),
         throwsStateError,
@@ -153,6 +208,46 @@ void main() {
         broker.control('a', 'desk', 1, 'resume'),
         throwsStateError,
       );
+    },
+  );
+
+  test(
+    'stale stop and takeover prompts cannot affect a new viewer or game',
+    () async {
+      final initial = await attach('start');
+      report('running');
+      final stale = generation();
+      expect(stale, isNot(initial['lease']));
+      expect(broker.list('a'), isNot(contains(initial['lease'] as String)));
+      await attach('takeover');
+      report('running');
+      final next = generation();
+      expect(next, isNot(stale));
+      for (final captured in [stale, next]) {
+        if (captured == next) {
+          report('idle');
+          await attach('start');
+          report('running');
+        }
+        for (final op in ['stop', 'takeover', 'takeover:webrtc']) {
+          await expectLater(
+            broker.control('a', 'desk', 1, op),
+            throwsStateError,
+          );
+          await expectLater(
+            broker.control('a', 'desk', 1, '$op:$captured'),
+            throwsStateError,
+          );
+        }
+        await expectLater(
+          broker.interrupt('desk', 'stop', captured),
+          throwsStateError,
+        );
+        expect(report('running'), isEmpty);
+      }
+      final stop = broker.control('a', 'desk', 1, 'stop:${generation()}');
+      report('idle', ack: report('running')['command'] as String);
+      expect(await stop, contains('idle'));
     },
   );
 
@@ -174,6 +269,28 @@ void main() {
       await expectLater(reply, throwsStateError);
       report('idle');
       expect(report('running')['action'], 'stop');
+    },
+  );
+
+  test(
+    'prompts opened during a pending handoff expire at acknowledgment',
+    () async {
+      await attach('start');
+      report('running');
+      final reply = broker.control('a', 'desk', 1, 'takeover:${generation()}');
+      final cmd = report('running');
+      final pending = generation();
+      report('waiting', ack: cmd['command'] as String, token: 'replacement');
+      await reply;
+      await expectLater(
+        broker.control('a', 'desk', 1, 'stop:$pending'),
+        throwsStateError,
+      );
+      await expectLater(
+        broker.interrupt('desk', 'detach', pending),
+        throwsStateError,
+      );
+      expect(report('running'), isEmpty);
     },
   );
 }

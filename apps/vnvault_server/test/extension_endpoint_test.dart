@@ -1,0 +1,41 @@
+import 'package:serverpod/serverpod.dart';
+import 'package:test/test.dart';
+import 'package:vnvault_server/src/extensions/extension_endpoint.dart';
+
+class _Session implements Session {
+  @override
+  Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
+}
+
+void main() {
+  test('legacy RPC cannot install a changed manifest without review', () async {
+    final endpoint = ExtensionEndpoint();
+    for (final url in ['bundled', 'https://repo.test/index.json']) {
+      await expectLater(
+        endpoint.install(_Session(), url, 'metadata-vndb'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'migration',
+            contains('installApproved'),
+          ),
+        ),
+      );
+    }
+  });
+
+  test('legacy RPC cannot set or clear a credential by provider ID', () async {
+    for (final secret in ['credential-marker', '']) {
+      await expectLater(
+        ExtensionEndpoint().credential(_Session(), 'metadata-vndb', secret),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'migration',
+            contains('credentialApproved'),
+          ),
+        ),
+      );
+    }
+  });
+}

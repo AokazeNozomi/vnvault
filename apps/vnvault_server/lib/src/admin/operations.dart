@@ -9,10 +9,86 @@ import '../generated/protocol.dart';
 import '../library/metadata.dart';
 import '../library/scan.dart';
 import '../play/broker.dart';
+import 'downloads.dart';
+import 'inbox.dart';
 
 final _jobs = <Map<String, Object>>[];
 final _active = <String>{};
 int _number = 0;
+
+StoreInbox? _configuredInbox() {
+  final path = Platform.environment['STORE_INBOX'];
+  if (path == null || path.isEmpty) return null;
+  return StoreInbox(
+    Directory(path),
+    Directory(Platform.environment['LIBRARY_ROOT']!),
+  );
+}
+
+final _inbox = _configuredInbox();
+final _downloads = DownloadQueue((purchase, id, cancelled) {
+  return _inbox!.stage(
+    id,
+    cancelled,
+    (stage) => Extensions.instance.download(
+      purchase.store,
+      purchase.product,
+      stage,
+      snapshot: purchase.snapshot,
+      cancelled: cancelled,
+    ),
+  );
+});
+
+Future<Map<String, Object>> _storeOperation(
+  String action,
+  Map<String, dynamic> values,
+) async {
+  final inbox = _inbox;
+  if (inbox == null) {
+    if (action == 'inbox') return {'configured': false};
+    throw StateError('Configure STORE_INBOX');
+  }
+  if (action == 'inbox') {
+    return {
+      ...await inbox.list(values['page'] as int? ?? 1),
+      ...await _storage(inbox.directory),
+    };
+  }
+  final id = values['id'] as String;
+  switch (action) {
+    case 'queueDownloads':
+    case 'download':
+      final jobs = _downloads.enqueue(
+        id,
+        action == 'download'
+            ? [values['productId'] as String]
+            : (values['productIds'] as List<dynamic>).cast<String>(),
+        values['snapshot'] as String,
+      );
+      if (action == 'queueDownloads') return {'count': jobs.length};
+      final receipt = await jobs.single.done;
+      if (receipt == null) throw StateError('Download failed or cancelled');
+      return {'message': 'Staged ${receipt.bytes} bytes in the store inbox'};
+    case 'cancelDownload':
+      _downloads.cancel(id);
+      return {};
+    case 'retryDownload':
+      return {'id': _downloads.retry(id).id};
+    case 'verifyStaged':
+    case 'removeStaged':
+      if (_downloads.active(id)) throw StateError('Download still active');
+      final ok = await inbox.check(
+        id,
+        values['sha256'] as String,
+        values['stamp'] as String,
+        remove: action == 'removeStaged',
+      );
+      return {'ok': ok};
+    default:
+      throw ArgumentError('Unknown store operation');
+  }
+}
 
 Future<String> executeAdmin(
   Session session,
@@ -39,8 +115,13 @@ Future<String> executeAdmin(
                 : 'unlinked',
           },
         );
+    final jobs = [..._jobs, ..._downloads.jobs]
+      ..sort(
+        (a, b) =>
+            (b['submittedAt'] as String).compareTo(a['submittedAt'] as String),
+      );
     return jsonEncode({
-      'jobs': _jobs,
+      'jobs': jobs,
       'hosts': hosts,
       'stores': stores.toList(),
       'sessions': [
@@ -48,6 +129,7 @@ Future<String> executeAdmin(
           if (host['entryId'] != null)
             {
               'id': host['id'],
+              'generation': host['generation'],
               'title': '${host['name']} · #${host['entryId']}',
               'state': host['state'],
             },
@@ -55,14 +137,37 @@ Future<String> executeAdmin(
       'storage': await _storage(root),
     });
   }
+  if (const {
+    'inbox',
+    'removeStaged',
+    'verifyStaged',
+    'queueDownloads',
+    'cancelDownload',
+    'retryDownload',
+    'download',
+  }.contains(action)) {
+    return jsonEncode(await _storeOperation(action, values));
+  }
+  if (action == 'credentialApproved') {
+    final approval = values['expectedApproval'] as String;
+    if (approval.isEmpty) {
+      throw const FormatException('Review the extension first');
+    }
+    await Extensions.instance.setCredential(
+      values['id'] as String,
+      values['credential'] as String,
+      expectedApproval: approval,
+    );
+    return jsonEncode(<String, dynamic>{});
+  }
   if (!{
+    'installApproved',
     'rescan',
     'match',
     'override',
     'import',
     'compose',
     'patches',
-    'download',
     'detach',
     'stop',
   }.contains(action)) {
@@ -74,6 +179,7 @@ Future<String> executeAdmin(
     'id': '${++_number}',
     'label': action,
     'state': 'running',
+    'submittedAt': DateTime.now().toUtc().toIso8601String(),
   };
   _jobs.insert(0, job);
   if (_jobs.length > 100) _jobs.removeLast();
@@ -85,6 +191,7 @@ Future<String> executeAdmin(
     job['state'] = 'failed';
     rethrow;
   } finally {
+    job['finishedAt'] = DateTime.now().toUtc().toIso8601String();
     _active.remove(key);
   }
 }
@@ -97,6 +204,19 @@ Future<Map<String, dynamic>> _perform(
 ) async {
   final id = values['id'];
   switch (action) {
+    case 'installApproved':
+      final digest = values['expectedDigest'] as String;
+      final approval = values['expectedApproval'] as String;
+      if (digest.isEmpty || approval.isEmpty) {
+        throw const FormatException('Review the extension first');
+      }
+      await Extensions.instance.install(
+        values['url'] as String,
+        id as String,
+        expectedDigest: digest,
+        expectedApproval: approval,
+      );
+      return {};
     case 'rescan':
       return {'count': await importLibrary(session, root)};
     case 'match':
@@ -131,33 +251,13 @@ Future<Map<String, dynamic>> _perform(
         'message': 'Verified ${build.files.length} files',
         'build': build.id,
       };
-    case 'download':
-      final destination = Platform.environment['STORE_INBOX'];
-      if (destination == null || !Directory(destination).isAbsolute) {
-        throw StateError('Configure STORE_INBOX');
-      }
-      final snapshot = values['snapshot'] as String;
-      final stage = await Directory(destination).createTemp('owned-');
-      final File file;
-      try {
-        file = await Extensions.instance.download(
-          id as String,
-          values['productId'] as String,
-          stage,
-          snapshot: snapshot,
-        );
-      } catch (_) {
-        if (await stage.exists() && await stage.list().isEmpty) {
-          await stage.delete();
-        }
-        rethrow;
-      }
-      return {
-        'message': 'Staged ${await file.length()} bytes in the store inbox',
-      };
     case 'detach':
     case 'stop':
-      await HostBroker.instance.interrupt(id as String, action);
+      await HostBroker.instance.interrupt(
+        id as String,
+        action,
+        values['generation'] as String,
+      );
       return {'message': action == 'stop' ? 'Stopped' : 'Detached'};
     default:
       throw StateError('Unknown operation');
