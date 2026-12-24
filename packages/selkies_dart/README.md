@@ -1,9 +1,21 @@
 # selkies_dart
 
-Parses the full-frame H.264 and stereo Opus subset of the Selkies 2.3.1 binary WebSocket protocol. It has no Flutter dependency. The caller owns connection setup, authentication, codec negotiation, control messages and reconnects.
+This Dart library connects to Selkies 2.3.1 using WebSockets, requests 1280×800 H.264 at 30 fps and parses full-frame H.264 and stereo Opus. It has no Flutter dependency.
+
+## Connect
+
+Use `SelkiesSession.connect` with the full `wss://host/api/websockets` endpoint, a session token or Basic credentials and a synchronous `accept` callback. For local tests only, plain WebSockets are accepted on numeric loopback addresses. Redirects, query parameters, URL credentials and fragments are rejected. Never use a server master token as a session token.
+
+Return false from the callback if the decoder cannot accept a packet. A refused video frame requests a new keyframe and skips dependent frames. The client acknowledges received frames, including during still scenes. Use `key` and `pointer` for X11 input and `releaseInput` on focus loss. The server enforces actual control privileges. Legacy mode assumes a controller until told otherwise.
+
+Call `close()` on disconnect and observe `done` for termination. Use a fresh connection and decoder for a new attachment. See the [Flutter probe](../../apps/stream_probe/lib/remote_view.dart) for an example.
+
+For a command-line smoke test, set process environment variables `SELKIES_USER` and `SELKIES_PASSWORD` or `SELKIES_TOKEN`. Run `dart run tool/check_host.dart wss://host/api/websockets` from this package against a disposable controller session. The check connects twice and requires three frames each time.
+
+## Parser only
 
 Create a `SelkiesMediaParser` per connection. Pass complete binary WebSocket messages to `add` in order. The parser returns an `H264Frame`, an `OpusPacket` or `null` for a non-media message or pending fragment. Treat input and output bytes as immutable because a packet can reference the original message.
 
 The parser reassembles fragmented video, allows complete audio packets between fragments and strips redundant Opus blocks. The optional audio timestamp counts samples. It needs a clock origin and wrap handling before use as a playback timestamp.
 
-Messages and assembled frames are capped at 8 MiB. Reject malformed input and unsupported JPEG or tile modes by handling `FormatException`. Call `reset()` at disconnect to discard pending fragments. Parser tests use synthetic messages. Live server interoperability still needs verification.
+Messages and assembled frames are capped at 8 MiB. Reject malformed input and unsupported JPEG or tile modes by handling `FormatException`. Call `reset()` at disconnect to discard pending fragments.

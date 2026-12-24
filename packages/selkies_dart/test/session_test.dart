@@ -1,0 +1,174 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:selkies_dart/selkies_dart.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late HttpServer host;
+  late Uri endpoint;
+  final video = [4, 17, 0, 1, 0, 0, 5, 0, 3, 32, 0, 1, 1];
+  setUp(() async {
+    host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    endpoint = Uri.parse('ws://127.0.0.1:${host.port}/api/websockets');
+  });
+  tearDown(() => host.close(force: true));
+
+  test('rejects unsafe URLs and mixed credentials before connecting', () async {
+    for (final url in [
+      'ws://example.org',
+      'ws://127.0.0.1.evil.example',
+      'wss://user@localhost',
+      'wss://localhost/?token=example',
+      'https://example.org',
+    ]) {
+      await expectLater(
+        SelkiesSession.connect(Uri.parse(url), accept: (_) => true),
+        throwsFormatException,
+      );
+    }
+    await expectLater(
+      SelkiesSession.connect(
+        endpoint,
+        token: 't',
+        username: 'u',
+        password: 'p',
+        accept: (_) => true,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('a redirect cannot forward a token or password', () async {
+    var attempts = 0;
+    host.listen((request) async {
+      attempts++;
+      await request.response.redirect(
+        Uri.parse('http://127.0.0.1:${host.port}/redirect'),
+      );
+    });
+    await expectLater(
+      SelkiesSession.connect(endpoint, token: 'demo', accept: (_) => true),
+      throwsA(isA<WebSocketException>()),
+    );
+    expect(attempts, 1);
+  });
+
+  test(
+    'Basic controller sends settings, acknowledges frames and releases input',
+    () async {
+      final received = <String>[];
+      final drained = Completer<void>();
+      host.listen((request) async {
+        expect(request.headers.value('authorization'), 'Basic dTpw');
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((dynamic msg) {
+          received.add(msg as String);
+          if (msg == 'kr') drained.complete();
+        });
+        peer.add('MODE websockets');
+        peer.add(video);
+      });
+      final first = Completer<void>();
+      final session = await SelkiesSession.connect(
+        endpoint,
+        username: 'u',
+        password: 'p',
+        audio: false,
+        accept: (p) {
+          first.complete();
+          return true;
+        },
+      );
+      addTearDown(session.close);
+      await first.future;
+      expect(session.hasInput, isTrue);
+      session.key(32, down: true);
+      session.pointer(1300, -5, 1);
+      session.releaseInput();
+      await drained.future;
+      expect(
+        received,
+        containsAllInOrder([
+          '_frag,1',
+          startsWith('SETTINGS,'),
+          'STOP_AUDIO',
+          startsWith('CLIENT_FRAME_ACK 1 '),
+          'kd,32',
+          'm,1279,0,1,0',
+          'm,1279,0,0,0',
+          'kr',
+        ]),
+      );
+      final json = jsonDecode(received[1].substring(9)) as Map<String, dynamic>;
+      expect(json['encoder'], 'h264enc');
+      session.close();
+      session.close();
+      expect(session.hasInput, isFalse);
+      expect(await session.done, 'Disconnected');
+    },
+  );
+
+  test(
+    'secure sessions honor grants, recover at keyframes and interleave Opus',
+    () async {
+      final received = <String>[];
+      final ready = Completer<void>();
+      host.listen((request) async {
+        expect(request.uri.query, isEmpty);
+        final peer = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (offers) {
+            expect(offers, contains('selkies.token.ZGVtbw'));
+            return 'selkies';
+          },
+        );
+        peer.listen((dynamic msg) {
+          received.add(msg as String);
+          if (msg == 'kd,65') {
+            peer.add('MK_ACCESS,0');
+            peer.add([1, 0, 4]);
+          }
+        });
+        peer.add('MODE websockets');
+        peer.add(video);
+        peer.add([4, 16, ...video.skip(2)]);
+        peer.add([1, 0, 3]);
+        peer.add('MK_ACCESS,1');
+        peer.add(video);
+      });
+      var videoCalls = 0;
+      final access = <bool>[];
+      late SelkiesSession session;
+      session = await SelkiesSession.connect(
+        endpoint,
+        token: 'demo',
+        accept: (packet) {
+          access.add(session.hasInput);
+          session.key(65, down: true);
+          if (packet is H264Frame) return ++videoCalls > 1;
+          if (packet.bytes.first == 4) ready.complete();
+          return true;
+        },
+      );
+      addTearDown(session.close);
+      await ready.future;
+      expect(access, [false, false, true, false]);
+      expect(received.where((m) => m == 'kd,65'), hasLength(1));
+      expect(received, contains('REQUEST_KEYFRAME'));
+      expect(session.acceptedFrames, 1);
+      expect(session.droppedPackets, 2);
+      expect(session.audioPackets, 2);
+    },
+  );
+
+  test('malformed media closes and discards private host text', () async {
+    host.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.add([4, 1]);
+    });
+    final session = await SelkiesSession.connect(endpoint, accept: (_) => true);
+    expect(await session.done, 'Invalid media or unsupported codec');
+  });
+}

@@ -2,15 +2,15 @@
 
 VNVault is a self-hosted visual novel library and gamepad-first launcher. A player can install a game for offline use or stream it from a host. A hosted game can stay open when the player locks the client and reconnects from another device.
 
-**Current milestone** — Prove live Selkies playback, audio and input on Windows and Steam Deck. The [workspace](../pubspec.yaml) currently contains a playback probe and two libraries. The server, host, launcher and admin console are planned.
+**Current milestone** — Qualify live Selkies playback, audio and input on Windows and Steam Deck. The [workspace](../pubspec.yaml) includes a playback probe and two streaming libraries.
 
 ## What works today
 
 | Component | Evidence | Still to verify |
 | --- | --- | --- |
-| [selkies_dart](../packages/selkies_dart/README.md) | Synthetic Selkies 2.3.1 messages for full-frame H.264, fragmentation, Opus and redundant audio blocks | Real server negotiation, traffic, input, reconnects and additional image modes |
+| [selkies_dart](../packages/selkies_dart/README.md) | Selkies 2.3.1 Basic authentication, live H.264, frame acknowledgments, keyboard and pointer input, reconnects | Additional image modes, gamepads and network impairment |
 | [gstreamer_flutter](../packages/gstreamer_flutter/README.md) | Windows Direct3D 11 and software H.264 decoding, Flutter texture lifecycle and silent Opus packet submission | Audible playback, synchronization, latency, GPU texture sharing and device compatibility |
-| [stream_probe](../apps/stream_probe/lib/main.dart) | Local 1280×800 color bars on the Windows decoder test path | Live remote gameplay, Steam Deck Gaming Mode and Wi-Fi behaviour |
+| [stream_probe](../apps/stream_probe/lib/main.dart) | Local test pattern and live 1280×800 X11 desktop on Windows with Direct3D 11 | Real game compatibility, Steam Deck Gaming Mode and Wi-Fi behaviour |
 
 The initial verification run passed four parser tests, two Flutter tests and three Windows integration tests. Linux passed a C++ syntax check under WSL. The iOS adapter is experimental and has no device validation. The [README](../README.md) describes how to run the probe.
 

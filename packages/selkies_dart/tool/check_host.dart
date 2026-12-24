@@ -1,0 +1,37 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:selkies_dart/selkies_dart.dart';
+
+/// Smoke-test an isolated host. Supply credentials via process environment.
+Future<void> main(List<String> args) async {
+  for (var attempt = 1; attempt <= 2; attempt++) {
+    final ready = Completer<void>();
+    var frames = 0;
+    final session = await SelkiesSession.connect(
+      Uri.parse(args.single),
+      username: Platform.environment['SELKIES_USER'] ?? '',
+      password: Platform.environment['SELKIES_PASSWORD'] ?? '',
+      token: Platform.environment['SELKIES_TOKEN'] ?? '',
+      accept: (packet) {
+        if (packet is H264Frame && ++frames == 3) ready.complete();
+        return true;
+      },
+    );
+    try {
+      final result = await Future.any([
+        ready.future.then((_) => 'ready'),
+        session.done,
+      ]).timeout(const Duration(seconds: 20));
+      if (result != 'ready') throw StateError(result);
+      stdout.writeln(
+        'Connection $attempt: ${session.width}x${session.height}, '
+        '${session.acceptedFrames} video, ${session.audioPackets} audio, '
+        '${session.droppedPackets} dropped, input ${session.hasInput}',
+      );
+    } finally {
+      session.close();
+    }
+    if (attempt == 1) await Future<void>.delayed(const Duration(seconds: 1));
+  }
+}

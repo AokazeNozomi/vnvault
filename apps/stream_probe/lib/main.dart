@@ -5,6 +5,8 @@ import 'package:gstreamer_flutter/gstreamer_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
+import 'remote_view.dart';
+
 void main() => runApp(
   const MaterialApp(debugShowCheckedModeBanner: false, home: StreamProbe()),
 );
@@ -35,6 +37,23 @@ class _StreamProbeState extends State<StreamProbe> {
   PacketPlayer? _player;
   bool _busy = false;
   String _status = 'Select a decoder to start.';
+
+  Future<void> _remote() async {
+    final previous = _player;
+    setState(() {
+      _busy = true;
+      _player = null;
+      _status = 'Select a decoder to start.';
+    });
+    try {
+      await previous?.close();
+      if (!mounted) return;
+      await Navigator.of(context)
+          .push<void>(MaterialPageRoute(builder: (_) => const RemoteView()));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _run(bool software) async {
     final previous = _player;
@@ -93,7 +112,12 @@ class _StreamProbeState extends State<StreamProbe> {
             const SizedBox(height: 12),
             Wrap(
               spacing: 12,
+              runSpacing: 8,
               children: [
+                FilledButton(
+                  onPressed: _busy ? null : _remote,
+                  child: const Text('Connect to Selkies'),
+                ),
                 FilledButton(
                   autofocus: true,
                   onPressed: _busy ? null : () => _run(false),

@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
+
+part 'src/session.dart';
 
 /// Primary encoded media extracted from a Selkies 2.3.1 binary message.
 /// Payloads may be views into the original message. Treat both as immutable.

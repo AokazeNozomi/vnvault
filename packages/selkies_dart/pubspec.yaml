@@ -1,5 +1,5 @@
 name: selkies_dart
-description: In-memory Selkies WebSocket media packet parsing.
+description: Native Selkies WebSocket sessions, media packet parsing and input.
 version: 0.1.0
 publish_to: none
 resolution: workspace

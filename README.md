@@ -4,11 +4,11 @@ Self-hosted Visual Novel library server and cross-platform gamepad-first launche
 
 ## Run the streaming prototype
 
-This Dart workspace currently builds a desktop playback probe. It replays a local 1280×800 H.264 test pattern through the Selkies packet parser and GStreamer into a Flutter texture. The library server, launcher, live WebSocket connection and optional WebRTC transport are still planned.
+This Dart workspace builds a desktop probe for live Selkies WebSocket sessions and local 1280×800 H.264 diagnostics. See the [implementation plan](docs/PLAN.md) for the library server, launcher, hosted sessions and optional WebRTC transport.
 
 | Workspace member | Purpose |
 | --- | --- |
-| [selkies_dart](packages/selkies_dart/) | Pure Dart parser for binary Selkies media messages |
+| [selkies_dart](packages/selkies_dart/) | Dart WebSocket client, media parser and input forwarding |
 | [gstreamer_flutter](packages/gstreamer_flutter/) | Native packet playback and Flutter texture registration |
 | [stream_probe](apps/stream_probe/) | Desktop diagnostics and integration tests |
 
@@ -21,7 +21,9 @@ cd apps/stream_probe
 flutter run -d windows
 ```
 
-On Linux, substitute `linux` for `windows`. Choose **Test hardware** or **Test software**. A successful run displays color bars, the decoder name and a decoded frame count. The probe needs no account or server.
+On Linux, substitute `linux` for `windows`. Choose **Test hardware** or **Test software** to check decoding offline. A successful run displays color bars, the decoder name and a decoded frame count.
+
+For remote playback choose **Connect to Selkies**, enter the full `wss://host/api/websockets` endpoint and sign in with Basic credentials or a session token. Use a dedicated test display. The client requests a 1280×800 H.264 stream and can control the remote desktop. Click the video to focus it. Choose **Disconnect** to release input and close playback. Enter fresh credentials to reconnect.
 
 ### Tests
 
@@ -37,6 +39,8 @@ flutter test integration_test/playback_test.dart -d windows
 ```
 
 The integration suite requires both decoders and exercises silent Opus packet submission. It checks native frame counts and texture lifecycle. Inspect the color bars in the interactive probe to check presentation. These checks do not measure network latency or audio/video synchronization.
+
+The optional `integration_test/host_test.dart` sends clicks and Space keystrokes to a disposable Selkies desktop. Set `VNVAULT_TEST_HOST` to its WebSocket URL and supply `SELKIES_USER` and `SELKIES_PASSWORD` in the process environment. Run `flutter test integration_test/host_test.dart -d windows` inside the probe. This checks two separate connections through the UI. Verify input delivery at the host.
 
 ## Planned Highlights
 
