@@ -1,5 +1,7 @@
 # VNVault product and implementation plan
 
+Use the [completion runbook](COMPLETION.md) for execution order, prerequisites, verification and release decisions across phases 0–14.
+
 VNVault is a self-hosted visual novel library and gamepad-first launcher. A player can install a game for offline use or stream it from a host. A hosted game can stay open when the player locks the client and reconnects from another device.
 
 **Current milestone** — Verify the packaged clients and the end-to-end hosted session path on target devices. The [workspace](../pubspec.yaml) contains the launcher, web console, server, host agent, generated client and playback tools. The roadmap below defines acceptance checks. A component can be implemented before its hardware or service checks are complete.
