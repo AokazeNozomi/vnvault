@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,7 +35,11 @@ void main() {
   late List<String> hits;
   late bool redirect;
   late int throttles;
+  Completer<void>? stall;
+  var stallBeforeHeaders = false;
   setUp(() async {
+    stall = null;
+    stallBeforeHeaders = false;
     root = await Directory.systemTemp.createTemp('installer-');
     files = ['abcdef', 'text'];
     hits = [];
@@ -77,6 +82,26 @@ void main() {
         headers.value(HttpHeaders.ifMatchHeader),
         matches(RegExp(r'^"[a-f0-9]{64}"$')),
       );
+      final hold = stall;
+      if (hold != null) {
+        if (stallBeforeHeaders) {
+          await hold.future;
+          await response.close();
+          return;
+        }
+        response.bufferOutput = false;
+        response.contentLength = body.length;
+        response.add(body.substring(0, 2).codeUnits);
+        await response.flush();
+        await hold.future;
+        try {
+          response.write(body.substring(2));
+          await response.close();
+        } on IOException {
+          // The cancelled transfer should close the connection.
+        }
+        return;
+      }
       response.write(body.substring(offset));
       await response.close();
     });
@@ -87,6 +112,7 @@ void main() {
     );
   });
   tearDown(() async {
+    stall?.complete();
     await server.close(force: true);
     await root.delete(recursive: true);
   });
@@ -162,6 +188,29 @@ void main() {
     expect(await offline.currentBuild(5), id);
   });
 
+  test(
+    'binds the manifest to the selected game and patch before transfer',
+    () async {
+      final raw = manifest({'game.exe': 'abcdef'});
+      await expectLater(
+        installer.install(raw, expectedId: 7),
+        throwsFormatException,
+      );
+      await expectLater(
+        installer.install(raw, expectedPatch: 'en'),
+        throwsFormatException,
+      );
+      expect(hits, isEmpty);
+      expect(await root.list().isEmpty, isTrue);
+      final result = await installer.install(
+        raw,
+        expectedId: 5,
+        expectedPatch: '',
+      );
+      expect(await result.readAsString(), 'abcdef');
+    },
+  );
+
   test('corrupt partial data retries once without Range', () async {
     final base = manifest({'game.exe': 'abcdef'});
     final partial = File(
@@ -172,6 +221,208 @@ void main() {
     expect(await (await installer.install(base)).readAsString(), 'abcdef');
     expect(hits, ['0/bytes=2-', '0/']);
   });
+
+  test('approved local saves survive an update and offline rollback without copying packaged assets', () async {
+    final before = await installer.install(
+      manifest({'game.exe': 'abcdef', 'data/script': 'text'}),
+    );
+    const name = 'data/slot.bin';
+    final file = File('${before.parent.path}/$name');
+    await file.writeAsString('progress');
+    Future<List<String>> select(Directory release, String executable) async {
+      expect(executable, 'game.exe');
+      expect(await File('${release.path}/$name').exists(), isTrue);
+      return [
+        Platform.isWindows ? name.toUpperCase() : name,
+        'data/script',
+        'game.exe',
+      ];
+    }
+
+    files[1] = 'patched';
+    final updated = await installer.install(
+      manifest({'game.exe': 'abcdef', 'data/script': 'patched'}),
+      extraSaveFiles: select,
+    );
+    final copy = File('${updated.parent.path}/$name');
+    expect(await copy.readAsString(), 'progress');
+    expect(
+      await File('${updated.parent.path}/data/script').readAsString(),
+      'patched',
+    );
+    await copy.writeAsString('next');
+    await installer.rollback(5, extraSaveFiles: select);
+    expect(await file.readAsString(), 'next');
+    expect(
+      await File('${before.parent.path}/data/script').readAsString(),
+      'text',
+    );
+  });
+
+  test(
+    'refuses save selections outside the release or overlapping new assets',
+    () async {
+      final original = await installer.install(
+        manifest({'game.exe': 'abcdef'}),
+      );
+      final save = await File('${original.parent.path}/slot.bin')
+          .writeAsString('local');
+      for (final path in [
+        '../outside',
+        'slot.bin',
+        '.vnvault-manifest.json',
+        'missing.bin',
+      ]) {
+        await expectLater(
+          installer.install(
+            manifest({'game.exe': 'abcdef', 'slot.bin': 'text'}),
+            extraSaveFiles: (_, _) async => [path],
+          ),
+          throwsFormatException,
+          reason: path,
+        );
+        expect((await installer.executable(5))?.path, original.path);
+        expect(await save.readAsString(), 'local');
+      }
+    },
+  );
+
+  test(
+    'cancelling before the server sends headers releases the install lock',
+    () async {
+      stall = Completer<void>();
+      stallBeforeHeaders = true;
+      final base = manifest({'game.exe': 'abcdef'});
+      final transfer = installer.install(
+        base,
+        cancelled: () => hits.isNotEmpty,
+      );
+      await expectLater(
+        transfer.timeout(const Duration(seconds: 8)),
+        throwsA(isA<InstallCancelled>()),
+      );
+      stall!.complete();
+      stall = null;
+      expect(await installer.currentBuild(5), isNull);
+      expect(await (await installer.install(base)).readAsString(), 'abcdef');
+    },
+  );
+
+  test('cancelling a stalled transfer keeps the active game and resumes the partial file', () async {
+    files[0] = 'stable';
+    final before = await installer.install(manifest({'game.exe': 'stable'}));
+    final update = manifest({'game.exe': 'newest'});
+    files[0] = 'newest';
+    stall = Completer<void>();
+    var stop = false;
+    final transfer = installer.install(
+      update,
+      onProgress: (n, _) => stop = n == 2,
+      cancelled: () => stop,
+    );
+    await expectLater(
+      transfer.timeout(
+        const Duration(seconds: 4),
+        onTimeout: () {
+          throw TimeoutException('Cancel after progress ($stop) failed');
+        },
+      ),
+      throwsA(isA<InstallCancelled>()),
+    );
+    expect((await installer.executable(5))?.path, before.path);
+    expect(await before.readAsString(), 'stable');
+    stall!.complete();
+    stall = null;
+    expect(await (await installer.install(update)).readAsString(), 'newest');
+    expect(hits, ['0/', '0/', '0/bytes=2-']);
+  });
+
+  test(
+    'repair replaces a missing receipt before a later offline rollback',
+    () async {
+      final base = manifest({'game.exe': 'abcdef'});
+      final game = await installer.install(base);
+      await File('${game.parent.path}/.vnvault-manifest.json').delete();
+      await installer.install(base);
+      files[0] = 'new';
+      await installer.install(manifest({'game.exe': 'new'}));
+      expect(await (await installer.rollback(5)).readAsString(), 'abcdef');
+      expect(hits, ['0/', '0/']);
+    },
+  );
+
+  test('save migration refuses executable content', () async {
+    final original = await installer.install(manifest({'game.exe': 'abcdef'}));
+    final executable = File('${original.parent.path}/Save/plugin.DLL');
+    await executable.parent.create();
+    await executable.writeAsString('fixture');
+    files[0] = 'new';
+    await expectLater(
+      installer.install(manifest({'game.exe': 'new'})),
+      throwsFormatException,
+    );
+    expect((await installer.executable(5))?.path, original.path);
+    expect(await executable.readAsString(), 'fixture');
+  });
+
+  test('a file may be replaced by a directory in an updated game', () async {
+    await installer.install(manifest({'game.exe': 'abcdef', 'data': 'text'}));
+    final next = await installer.install(
+      manifest({'game.exe': 'abcdef', 'data/script': 'text'}),
+    );
+    expect(
+      await File('${next.parent.path}/data/script').readAsString(),
+      'text',
+    );
+    expect(hits, ['0/', '1/', '1/']);
+    final reverted = await installer.rollback(5);
+    expect(await File('${reverted.parent.path}/data').readAsString(), 'text');
+  });
+
+  test('update and rollback carry nested save folders and loose saves without reviving deleted slots', () async {
+    final before = await installer.install(manifest({'game.exe': 'abcdef'}));
+    const paths = ['Data/SaveData/slot1.bin', 'slot2.SAV', 'Save/slot3'];
+    for (final name in paths) {
+      final file = File('${before.parent.path}/$name');
+      await file.parent.create(recursive: true);
+      await file.writeAsString('before');
+    }
+    files[0] = 'new';
+    final next = await installer.install(manifest({'game.exe': 'new'}));
+    for (final name in paths) {
+      final file = File('${next.parent.path}/$name');
+      expect(await file.readAsString(), 'before');
+      await file.writeAsString('after');
+    }
+    await File('${next.parent.path}/Save/slot3').delete();
+    final rollback = await installer.rollback(5);
+    expect(await File('${rollback.parent.path}/Save/slot3').exists(), isFalse);
+    final archive = await rollback.parent.parent
+        .list()
+        .where((entry) => entry.path.contains('prior-saves-'))
+        .single;
+    expect(await File('${archive.path}/Save/slot3').readAsString(), 'before');
+    for (final name in paths.take(2)) {
+      expect(
+        await File('${rollback.parent.path}/$name').readAsString(),
+        'after',
+      );
+    }
+  });
+
+  test('save symlinks never get copied into an update', () async {
+    final before = await installer.install(manifest({'game.exe': 'abcdef'}));
+    final external = await File('${root.path}/external')
+        .writeAsString('outside');
+    await Link('${before.parent.path}/slot.sav').create(external.path);
+    files[0] = 'new';
+    await expectLater(
+      installer.install(manifest({'game.exe': 'new'})),
+      throwsFormatException,
+    );
+    expect((await installer.executable(5))?.path, before.path);
+    expect(await external.readAsString(), 'outside');
+  }, skip: Platform.isWindows);
 
   test('failed verification, redirects and cancellation preserve the active install', () async {
     final first = await installer.install(manifest({'game.exe': 'abcdef'}));
@@ -199,6 +450,8 @@ void main() {
       'COM1.txt',
       'dir//file',
       'Saves/slot',
+      'Data/SaveData/slot1',
+      'file.SAV',
       'GAME.EXE',
       'game.exe/child',
     ]) {

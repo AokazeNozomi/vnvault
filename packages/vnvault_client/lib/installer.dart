@@ -1,10 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
+import 'src/save_paths.dart';
+
 typedef DownloadProgress = void Function(int received, int total);
+
+/// Existing game-relative files selected by a trusted local save profile.
+/// Return forward-slash paths only. Packaged assets are never migrated.
+typedef ExtraSaveFiles = Future<List<String>> Function(
+  Directory release,
+  String executable,
+);
 
 final _hash = RegExp(r'^[0-9a-f]{64}$');
 final _reserved = RegExp(
@@ -12,6 +22,11 @@ final _reserved = RegExp(
   caseSensitive: false,
 );
 const _saves = {'save', 'saves', 'savedata'};
+
+bool _savePath(String relative) {
+  final lower = relative.toLowerCase();
+  return lower.endsWith('.sav') || lower.split('/').any(_saves.contains);
+}
 
 bool _validName(String name) =>
     name.isNotEmpty &&
@@ -29,9 +44,16 @@ class _Part {
 }
 
 class _Manifest {
-  _Manifest(this.id, this.version, this.executable, this.files, this.total);
+  _Manifest(
+    this.id,
+    this.version,
+    this.patch,
+    this.executable,
+    this.files,
+    this.total,
+  );
   final int id, total;
-  final String version, executable;
+  final String version, patch, executable;
   final List<_Part> files;
 
   factory _Manifest.parse(String raw) {
@@ -44,6 +66,7 @@ class _Manifest {
     }
     final version = data.remove('build'),
         id = data['id'],
+        patch = data['patch'],
         executable = data['executable'],
         rows = data['files'];
     if (version is! String ||
@@ -51,6 +74,8 @@ class _Manifest {
         version != sha256.convert(utf8.encode(jsonEncode(data))).toString() ||
         id is! int ||
         id <= 0 ||
+        patch is! String ||
+        patch.isNotEmpty && !_validName(patch) ||
         executable is! String ||
         !_validName(executable) ||
         !executable.toLowerCase().endsWith('.exe') ||
@@ -70,7 +95,7 @@ class _Manifest {
       if (name is! String ||
           name.length > 2048 ||
           !name.split('/').every(_validName) ||
-          _saves.contains(name.split('/').first.toLowerCase()) ||
+          _savePath(name) ||
           size is! int ||
           size < 0 ||
           size > 1024 * 1024 * 1024 * 1024 - total ||
@@ -95,7 +120,7 @@ class _Manifest {
     if (!files.any((file) => file.name == executable)) {
       throw const FormatException('Missing executable');
     }
-    return _Manifest(id, version, executable, files, total);
+    return _Manifest(id, version, patch, executable, files, total);
   }
 }
 
@@ -169,6 +194,16 @@ class GameInstaller {
   Future<String?> currentBuild(int id) async =>
       (await _read(_game(id)))?.version;
 
+  /// Shipped files reserved by the active build. Save locations are relative
+  /// to the executable, which is always at the release root.
+  Future<Set<String>> packagedFiles(int id) async {
+    final game = _game(id);
+    final current = await _read(game);
+    if (current == null) throw StateError('Install missing');
+    final receipt = await _readReceipt(game, current, id);
+    return {for (final file in receipt.files) file.name};
+  }
+
   Future<File?> executable(int id) async {
     final game = _game(id);
     final current = await _read(game);
@@ -222,27 +257,27 @@ class GameInstaller {
     return exe;
   }
 
-  Future<File> rollback(int id) => _exclusive(id, (game) async {
-    final current = await _read(game);
-    final old = await _read(game, previous: true);
-    if (current == null || old == null) {
-      throw StateError('Nothing to roll back');
-    }
-    final receipt = _receipt(game, old);
-    await _guard(game, receipt.path);
-    if (await receipt.length() > 32 * 1024 * 1024) {
-      throw const FormatException('Invalid rollback manifest');
-    }
-    final manifest = _Manifest.parse(await receipt.readAsString());
-    if (manifest.id != id || !await _intact(game, old, manifest, () {})) {
-      throw const FormatException('Previous build failed verification');
-    }
-    await _carrySaves(game, current, old);
-    return _activate(game, old, current);
-  });
-
-  File _receipt(Directory game, _Revision revision) =>
-      File(path.join(game.path, revision.folder, '.vnvault-manifest.json'));
+  Future<File> rollback(int id, {ExtraSaveFiles? extraSaveFiles}) =>
+      _exclusive(id, (game) async {
+        final current = await _read(game);
+        final old = await _read(game, previous: true);
+        if (current == null || old == null) {
+          throw StateError('Nothing to roll back');
+        }
+        final manifest = await _readReceipt(game, old, id);
+        if (!await _intact(game, old, manifest, () {})) {
+          throw const FormatException('Previous build failed verification');
+        }
+        await _carrySaves(
+          game,
+          current,
+          old,
+          manifest,
+          extraSaveFiles,
+          rollback: true,
+        );
+        return _activate(game, old, current);
+      });
 
   Future<bool> _intact(
     Directory game,
@@ -259,26 +294,44 @@ class GameInstaller {
       final file = File(
         path.joinAll([game.path, revision.folder, ...part.name.split('/')]),
       );
-      await _guard(game, file.path);
-      if (!await _verified(file, part)) return false;
+      if (!await _guard(game, file.path, reuse: true) ||
+          !await _verified(file, part, check)) {
+        return false;
+      }
     }
     return true;
   }
 
+  /// Bind remote responses to the queued job before touching any game files.
   Future<File> install(
     String raw, {
+    int? expectedId,
+    String? expectedPatch,
+    ExtraSaveFiles? extraSaveFiles,
     DownloadProgress? onProgress,
     bool Function()? cancelled,
   }) async {
     final manifest = _Manifest.parse(raw);
+    if (expectedId != null && expectedId != manifest.id ||
+        expectedPatch != null && expectedPatch != manifest.patch) {
+      throw const FormatException('Unexpected game or patch');
+    }
     return _exclusive(manifest.id, (game) async {
+      var aborted = false;
       void check() {
-        if (cancelled?.call() ?? false) throw const InstallCancelled();
+        if (aborted || (cancelled?.call() ?? false)) {
+          throw const InstallCancelled();
+        }
       }
 
+      check();
       final prior = await _read(game);
       final isRepair = prior?.version == manifest.version;
-      if (prior != null && await _intact(game, prior, manifest, check)) {
+      if (prior != null &&
+          isRepair &&
+          await _intact(game, prior, manifest, check) &&
+          await _receiptMatches(game, prior, raw)) {
+        check();
         onProgress?.call(manifest.total, manifest.total);
         return File(path.join(game.path, prior.folder, prior.executable));
       }
@@ -296,6 +349,17 @@ class GameInstaller {
       final client = HttpClient()
         ..autoUncompress = false
         ..connectionTimeout = const Duration(seconds: 15);
+      // A stalled socket produces no chunks to run the cancellation check.
+      // Closing this job's client interrupts both header and body waits.
+      final poll = cancelled == null
+          ? null
+          : Timer.periodic(const Duration(milliseconds: 250), (timer) {
+              if (cancelled()) {
+                aborted = true;
+                timer.cancel();
+                client.close(force: true);
+              }
+            });
       var done = 0;
 
       try {
@@ -312,13 +376,13 @@ class GameInstaller {
             final local = File(
               path.joinAll([game.path, prior.folder, ...segments]),
             );
-            await _guard(game, local.path);
-            if (await _verified(local, part)) {
-              await local.copy(dest.path);
+            if (await _guard(game, local.path, reuse: true) &&
+                await _verified(local, part, check)) {
+              await _copy(local, dest, check);
             }
           }
           if (!await dest.exists()) {
-            if (!await _verified(cache, part)) {
+            if (!await _verified(cache, part, check)) {
               await _fetch(
                 client,
                 manifest.version,
@@ -329,9 +393,9 @@ class GameInstaller {
                 (n) => onProgress?.call(done + n, manifest.total),
               );
             }
-            await cache.copy(dest.path);
+            await _copy(cache, dest, check);
           }
-          if (!await _verified(dest, part)) {
+          if (!await _verified(dest, part, check)) {
             throw const FormatException('Staged file failed verification');
           }
           done += part.size;
@@ -339,7 +403,16 @@ class GameInstaller {
         }
         check();
         await _receipt(game, release).writeAsString(raw, flush: true);
-        if (prior != null) await _carrySaves(game, prior, release);
+        if (prior != null) {
+          await _carrySaves(
+            game,
+            prior,
+            release,
+            manifest,
+            extraSaveFiles,
+            check: check,
+          );
+        }
         check();
         final exe = await _activate(
           game,
@@ -354,11 +427,30 @@ class GameInstaller {
         return exe;
       } catch (_) {
         await stage.delete(recursive: true);
+        check();
         rethrow;
       } finally {
+        poll?.cancel();
         client.close(force: true);
       }
     });
+  }
+
+  Future<bool> _receiptMatches(
+    Directory game,
+    _Revision prior,
+    String raw,
+  ) async {
+    final file = _receipt(game, prior);
+    await _guard(game, file.path);
+    if (!await file.exists() || await file.length() > 32 * 1024 * 1024) {
+      return false;
+    }
+    try {
+      return await file.readAsString() == raw;
+    } on FormatException {
+      return false;
+    }
   }
 
   Future<void> _fetch(
@@ -466,7 +558,7 @@ class GameInstaller {
         await sink.close();
       }
       if (received != part.size) throw const HttpException('Incomplete file');
-      if (await _verified(cache, part)) return;
+      if (await _verified(cache, part, check)) return;
       await cache.delete();
       if (start == 0) break;
     }
@@ -474,14 +566,30 @@ class GameInstaller {
   }
 }
 
-Future<bool> _verified(File file, _Part part) async {
+Stream<List<int>> _readChecked(File file, void Function() check) =>
+    file.openRead().map((chunk) {
+      check();
+      return chunk;
+    });
+
+Future<void> _copy(File file, File target, void Function() check) async {
+  final output = target.openWrite();
+  try {
+    await output.addStream(_readChecked(file, check));
+  } finally {
+    await output.close();
+  }
+}
+
+Future<bool> _verified(File file, _Part part, void Function() check) async {
   if (!await file.exists() || await file.length() != part.size) return false;
-  return (await sha256.bind(file.openRead()).single).toString() == part.hash;
+  return (await sha256.bind(_readChecked(file, check)).single).toString() ==
+      part.hash;
 }
 
 /// Existing ancestors must be real directories under the configured root.
 /// The operator selects the root, network messages only name its descendants.
-Future<void> _guard(Directory root, String target) async {
+Future<bool> _guard(Directory root, String target, {bool reuse = false}) async {
   if (!path.isWithin(root.absolute.path, target)) {
     throw const FormatException('Unsafe install path');
   }
@@ -490,38 +598,150 @@ Future<void> _guard(Directory root, String target) async {
     cursor = path.join(cursor, segment);
     final kind = await FileSystemEntity.type(cursor, followLinks: false);
     if (kind == FileSystemEntityType.notFound) break;
+    // A previous build can have a regular file where the new one needs
+    // a directory. This only disqualifies reuse, never relaxes write guards.
+    if (reuse && cursor != target && kind == FileSystemEntityType.file) {
+      return false;
+    }
     if (kind == FileSystemEntityType.link ||
         cursor != target && kind != FileSystemEntityType.directory) {
       throw const FormatException('Unsafe install path');
     }
   }
+  return true;
+}
+
+File _receipt(Directory game, _Revision revision) =>
+    File(path.join(game.path, revision.folder, '.vnvault-manifest.json'));
+
+Future<_Manifest> _readReceipt(
+  Directory game,
+  _Revision revision,
+  int id,
+) async {
+  final receipt = _receipt(game, revision);
+  await _guard(game, receipt.path);
+  if (await receipt.length() > 32 * 1024 * 1024) {
+    throw const FormatException('Invalid install receipt');
+  }
+  final manifest = _Manifest.parse(await receipt.readAsString());
+  if (manifest.id != id ||
+      revision.version != manifest.version ||
+      revision.executable != manifest.executable) {
+    throw const FormatException('Receipt does not match installation');
+  }
+  return manifest;
+}
+
+String _saveKey(String name) => Platform.isWindows ? name.toLowerCase() : name;
+
+Future<Map<String, File>> _embeddedSaves(
+  Directory release,
+  void Function() check,
+  Set<String> extra,
+) async {
+  final files = <String, File>{};
+  await for (final item in release.list(recursive: true, followLinks: false)) {
+    check();
+    if (item is Directory) continue;
+    final name = path.relative(item.path, from: release.path);
+    final relative = path.split(name).join('/');
+    if (!extra.remove(_saveKey(relative)) && !_savePath(relative)) continue;
+    if (item is! File || isUnsafeSaveExtension(relative)) {
+      throw const FormatException('Unsafe save path');
+    }
+    files[name] = item;
+  }
+  if (extra.isNotEmpty) {
+    throw const FormatException('Selected save file unavailable');
+  }
+  return files;
+}
+
+Future<Set<String>> _selectedSaves(
+  Directory game,
+  _Revision revision,
+  ExtraSaveFiles? select,
+  _Manifest target,
+) async {
+  if (select == null) return {};
+  final paths = await select(
+    Directory(path.join(game.path, revision.folder)),
+    revision.executable,
+  );
+  if (paths.isEmpty) return {};
+  final own = revision.version == target.version
+      ? target
+      : await _readReceipt(game, revision, target.id);
+  final assets = own.files.map((f) => f.name.toLowerCase()).toSet();
+  final selected = <String>{};
+  for (final name in paths) {
+    if (name.length > 2048 || !name.split('/').every(_validName)) {
+      throw const FormatException('Invalid save selection');
+    }
+    if (!assets.contains(name.toLowerCase())) selected.add(_saveKey(name));
+  }
+  if (!identical(own, target) && selected.isNotEmpty) {
+    final names = selected.map((s) => s.toLowerCase()).toSet();
+    if (target.files.any((f) => names.contains(f.name.toLowerCase()))) {
+      throw const FormatException('Selected save conflicts with a game file');
+    }
+  }
+  return selected;
 }
 
 Future<void> _carrySaves(
   Directory game,
   _Revision source,
   _Revision destination,
-) async {
+  _Manifest manifest,
+  ExtraSaveFiles? extraSaveFiles, {
+  bool rollback = false,
+  void Function()? check,
+}) async {
   final previous = Directory(path.join(game.path, source.folder));
   await _guard(game, previous.path);
   if (!await previous.exists()) return;
-  await for (final item in previous.list(followLinks: false)) {
-    if (item is! Directory ||
-        !_saves.contains(path.basename(item.path).toLowerCase())) {
-      continue;
-    }
-    await for (final file in item.list(recursive: true, followLinks: false)) {
-      if (file is! File) continue;
-      final target = File(
-        path.join(
-          game.path,
-          destination.folder,
-          path.relative(file.path, from: previous.path),
-        ),
-      );
+  final release = Directory(path.join(game.path, destination.folder));
+  final verify = check ?? () {};
+  final saves = await _embeddedSaves(
+    previous,
+    verify,
+    await _selectedSaves(game, source, extraSaveFiles, manifest),
+  );
+  // Updates already target a fresh release. On rollback, stage the entire
+  // snapshot before touching the inactive release's previous save slots.
+  final stage = rollback ? await game.createTemp('restore-') : release;
+  try {
+    for (final save in saves.entries) {
+      verify();
+      final target = File(path.join(stage.path, save.key));
       await _guard(game, target.path);
       await target.parent.create(recursive: true);
-      await file.copy(target.path);
+      await _copy(save.value, target, verify);
     }
+    if (!rollback) return;
+    final stale = await _embeddedSaves(
+      release,
+      verify,
+      await _selectedSaves(game, destination, extraSaveFiles, manifest),
+    );
+    if (stale.isNotEmpty) {
+      // Preserve any overwritten or deleted slot outside the playable tree.
+      final backup = await game.createTemp('prior-saves-');
+      for (final file in stale.entries) {
+        final target = File(path.join(backup.path, file.key));
+        await target.parent.create(recursive: true);
+        await file.value.rename(target.path);
+      }
+    }
+    for (final name in saves.keys) {
+      final target = File(path.join(release.path, name));
+      await _guard(game, target.path);
+      await target.parent.create(recursive: true);
+      await File(path.join(stage.path, name)).rename(target.path);
+    }
+  } finally {
+    if (rollback) await stage.delete(recursive: true);
   }
 }

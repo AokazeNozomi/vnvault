@@ -8,6 +8,7 @@ import 'package:vnvault_host/session.dart';
 
 /// Private line-oriented IPC. Only a trusted launcher may read or write it.
 Future<void> main(List<String> args) async {
+  if (args.firstOrNull == supervisorFlag) return superviseGame(args.sublist(1));
   final display = SelkiesDisplay(
     int.parse(Platform.environment['SELKIES_PORT'] ?? '8080'),
     Platform.environment['SELKIES_MASTER_TOKEN'] ?? '',

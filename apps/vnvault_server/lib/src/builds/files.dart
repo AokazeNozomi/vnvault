@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Directory, FileSystemException;
 import 'dart:typed_data';
 
@@ -34,8 +35,10 @@ class BuildFiles extends Route {
     final match = RegExp(r'^/api/v1/files/([0-9a-f]{64})/([0-9]{1,6})$')
         .firstMatch(url.path);
     if (match == null || url.hasQuery) return Response(403);
-    final source = catalog.lookup(match[1]!, int.parse(match[2]!));
-    if (source == null) return Response(403);
+    final read = catalog.acquire(match[1]!, int.parse(match[2]!));
+    if (read == null) return Response(403);
+    final source = read.file;
+    var release = read.release;
     try {
       final file = await source.checked();
       final etag = '"${source.hash}"';
@@ -76,16 +79,42 @@ class BuildFiles extends Route {
           .map(
             (bytes) => bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
           );
-      return Response(
+      final response = Response(
         ranges == null ? 200 : 206,
         headers: headers,
-        body: Body.fromDataStream(stream, contentLength: end - start),
+        body: Body.fromDataStream(
+          release == null ? stream : _holdWorkspace(stream, release),
+          contentLength: end - start,
+        ),
       );
+      release = null; // The response stream now owns the workspace.
+      return response;
     } on FileSystemException {
       return Response(403);
     } on FormatException {
       return Response(403);
+    } finally {
+      if (release != null) await release();
     }
+  }
+
+  // Relic cancels an unread stream immediately for HEAD. An async* generator
+  // may never enter its try/finally in that case. A single-subscription
+  // controller runs onCancel even then, after closing any active file read.
+  static Stream<Uint8List> _holdWorkspace(
+    Stream<Uint8List> source,
+    Future<void> Function() release,
+  ) {
+    late final StreamController<Uint8List> controller;
+    controller = StreamController<Uint8List>(
+      sync: true,
+      onListen: () async {
+        await controller.addStream(source);
+        await controller.close();
+      },
+      onCancel: release,
+    );
+    return controller.stream;
   }
 
   static (int, int)? _range(String text, int size) {

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:vnvault_client/installer.dart';
 import 'package:vnvault_client/saves.dart';
 
 final class _Registry implements SaveRegistry {
@@ -102,6 +103,123 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test('sync and restore leave packaged data intact across a patch', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final files = {'game.exe': 'game', 'data/script': 'original'};
+    server.listen((request) async {
+      final index = int.parse(request.uri.pathSegments.last);
+      request.response.write(files.values.elementAt(index));
+      await request.response.close();
+    });
+    final installer = GameInstaller(
+      root: gameA,
+      webBase: Uri.parse('http://127.0.0.1:${server.port}'),
+      authorization: () async => 'Bearer fixture',
+    );
+    Future<SaveSync> sync(Directory release) async => SaveSync.withRequest(
+      remote.request,
+      1,
+      release.path,
+      extraDirectories: const ['data'],
+      packagedFiles: await installer.packagedFiles(1),
+      stateDirectory: p.join(temp.path, 'state'),
+    );
+    Future<Directory> install(String patch) async {
+      if (patch.isNotEmpty) files['data/script'] = 'patched';
+      final receipt = <String, Object>{
+        'version': 1,
+        'id': 1,
+        'patch': patch,
+        'executable': 'game.exe',
+        'files': [
+          for (final file in files.entries)
+            {
+              'path': file.key,
+              'size': file.value.length,
+              'sha256': sha256.convert(utf8.encode(file.value)).toString(),
+            },
+        ],
+      };
+      receipt['build'] = sha256
+          .convert(utf8.encode(jsonEncode(receipt)))
+          .toString();
+      final exe = await installer.install(
+        jsonEncode(receipt),
+        extraSaveFiles: (release, _) async =>
+            (await sync(release)).additionalGameFiles(),
+      );
+      return exe.parent;
+    }
+
+    final original = await install('');
+    await File(p.join(original.path, 'data', 'slot.bin'))
+        .writeAsString('start');
+    final initial = await sync(original);
+    final snapshot = (await initial.beforeLaunch())!;
+    expect(snapshot.files, 1);
+    expect(await initial.afterExit(), isNull);
+    final updated = await install('patch');
+    final script = File(p.join(updated.path, 'data', 'script'));
+    final slot = File(p.join(updated.path, 'data', 'slot.bin'));
+    final patched = await sync(updated);
+    expect((await patched.beforeLaunch())!.id, snapshot.id);
+    expect(await slot.readAsString(), 'start');
+    await slot.writeAsString('next');
+    expect((await patched.afterExit())!.files, 1);
+    await patched.restore(snapshot.id);
+    expect(await slot.readAsString(), 'start');
+    expect(await script.readAsString(), 'patched');
+    await slot.writeAsString('local');
+    expect((await patched.keepLocal()).files, 1);
+    expect(await script.readAsString(), 'patched');
+    final peer = SaveSync.withRequest(
+      remote.request,
+      1,
+      gameB.path,
+      extraDirectories: const ['data'],
+    );
+    await peer.beforeLaunch();
+    expect(
+      await File(p.join(gameB.path, 'data', 'slot.bin')).readAsString(),
+      'local',
+    );
+    expect(await File(p.join(gameB.path, 'data', 'script')).exists(), isFalse);
+  });
+
+  for (final name in ['script', 'SCRIPT', 'script/child', 'textures']) {
+    test('rejects incoming save overlapping packaged data/$name', () async {
+      final legacy = SaveSync.withRequest(
+        remote.request,
+        1,
+        gameA.path,
+        extraDirectories: const ['data'],
+      );
+      final bad = File(p.join(gameA.path, 'data', name));
+      await bad.create(recursive: true);
+      await bad.writeAsString('untrusted');
+      final snapshot = await legacy.keepLocal();
+      final script = File(p.join(gameB.path, 'data', 'script'));
+      await script.create(recursive: true);
+      await script.writeAsString('patched');
+      final patched = SaveSync.withRequest(
+        remote.request,
+        1,
+        gameB.path,
+        extraDirectories: const ['data'],
+        packagedFiles: const {'data/script', 'data/textures/intro'},
+      );
+      await expectLater(patched.beforeLaunch(), throwsFormatException);
+      await expectLater(patched.restore(snapshot.id), throwsFormatException);
+      expect(await script.readAsString(), 'patched');
+      expect(
+        await File(p.join(gameB.path, 'data', 'textures')).exists(),
+        isFalse,
+      );
+      expect(remote.records, hasLength(1));
+    });
+  }
+
   test(
     'cross-device handoff, chunking, unchanged saves and rollback',
     () async {
@@ -160,6 +278,134 @@ void main() {
     final branch = (await second.history()).singleWhere((s) => s.conflict);
     await second.restore(branch.id);
     expect(await b.readAsString(), 'unsynced');
+  });
+
+  test('a stale confirmation cannot replace a newer save', () async {
+    final initiallyEmpty = await second.history();
+    await a.create(recursive: true);
+    await a.writeAsString('first');
+    final firstSave = (await first.beforeLaunch())!;
+    await b.create(recursive: true);
+    await b.writeAsString('local');
+    await expectLater(
+      second.keepLocal(reviewedHistory: initiallyEmpty),
+      throwsA(isA<SaveConflict>()),
+    );
+    final history = await second.history();
+    await a.writeAsString('newer');
+    final latest = (await first.afterExit())!;
+    await expectLater(
+      second.keepLocal(reviewedHistory: history),
+      throwsA(isA<SaveConflict>()),
+    );
+    await expectLater(
+      second.restore(firstSave.id, reviewedHistory: history),
+      throwsA(isA<SaveConflict>()),
+    );
+    expect(await b.readAsString(), 'local');
+    expect(await second.history(), hasLength(2));
+    expect(
+      (await second.history()).singleWhere((s) => s.current).id,
+      latest.id,
+    );
+    final kept = await second.keepLocal(
+      reviewedHistory: await second.history(),
+    );
+    expect(kept.parent, latest.id);
+  });
+
+  test(
+    'a concurrent save during a current-version restore stops replacement',
+    () async {
+      await a.create(recursive: true);
+      await a.writeAsString('first');
+      final initial = (await first.beforeLaunch())!;
+      final reviewing = SaveSync.withRequest(
+        (game, body) async {
+          final result = await remote.request(game, body);
+          if ((jsonDecode(body) as Map<String, dynamic>)['op'] == 'read') {
+            await a.writeAsString('newer');
+            await first.afterExit();
+          }
+          return result;
+        },
+        1,
+        gameB.path,
+      );
+      await expectLater(
+        reviewing.restore(
+          initial.id,
+          reviewedHistory: await reviewing.history(),
+        ),
+        throwsA(isA<SaveConflict>()),
+      );
+      expect(await b.exists(), isFalse);
+      await second.beforeLaunch();
+      expect(await b.readAsString(), 'newer');
+    },
+  );
+
+  test(
+    'interrupted multi-block upload leaves local data and head intact',
+    () async {
+      await a.create(recursive: true);
+      await a.writeAsString('first');
+      final initial = (await first.beforeLaunch())!;
+      await first.afterExit();
+      final unstable = SaveSync.withRequest(
+        (game, body) {
+          final args = jsonDecode(body) as Map<String, dynamic>;
+          if (args['op'] == 'write' && args['part'] == 1) {
+            throw StateError('Offline');
+          }
+          return remote.request(game, body);
+        },
+        1,
+        gameA.path,
+      );
+      const size = 25000;
+      await unstable.beforeLaunch();
+      await a.writeAsString('A' * size);
+      await expectLater(unstable.afterExit(), throwsStateError);
+      expect((await second.history()).single.id, initial.id);
+      expect(await a.length(), size);
+      await first.beforeLaunch();
+      expect(
+        (await second.history()).where((s) => s.current).single.parent,
+        initial.id,
+      );
+      await second.beforeLaunch();
+      expect(await b.readAsString(), 'A' * size);
+    },
+  );
+
+  test('additional relative folders survive a second installation', () async {
+    const folders = ['UserData/Slots', 'Progress'];
+    SaveSync custom(Directory directory) => SaveSync.withRequest(
+      remote.request,
+      1,
+      directory.path,
+      extraDirectories: folders,
+    );
+    final file = File(p.join(gameA.path, 'UserData', 'Slots', 'save01.sav'));
+    await file.create(recursive: true);
+    await file.writeAsString('saved');
+    await custom(gameA).beforeLaunch();
+    await custom(gameB).beforeLaunch();
+    expect(
+      await File(p.join(gameB.path, 'UserData', 'Slots', 'save01.sav'))
+          .readAsString(),
+      'saved',
+    );
+    await expectLater(
+      SaveSync.withRequest(
+        remote.request,
+        1,
+        gameB.path,
+        extraDirectories: const ['Saves/Other'],
+      ).validateLocations(),
+      throwsArgumentError,
+    );
   });
 
   test('corrupt and incomplete transfers never touch local data', () async {
@@ -267,6 +513,88 @@ Example:
     );
   });
 
+  final profile = Platform.environment['VNVAULT_TEST_WINDOWS_PROFILE'];
+  test(
+    profile == null
+        ? 'all supported Windows profile anchors sync through isolated prefixes'
+        : 'native Windows profile anchors sync to an isolated Wine prefix',
+    () async {
+      if (profile != null) {
+        // A misconfigured test process must never reach a player's profile.
+        expect(Platform.isWindows, isTrue);
+        expect(p.dirname(profile), Directory.systemTemp.path);
+        expect(p.basename(profile), startsWith('vnvault-test-profile-'));
+        expect(Platform.environment['USERPROFILE'], profile);
+        expect(Platform.environment['APPDATA'], p.join(profile, 'Roaming'));
+        expect(Platform.environment['LOCALAPPDATA'], p.join(profile, 'Local'));
+      }
+      const roots = {
+        'winAppData': 'AppData/Roaming',
+        'winLocalAppData': 'AppData/Local',
+        'winLocalAppDataLow': 'AppData/LocalLow',
+        'winDocuments': 'Documents',
+      };
+      final manifest = [
+        'Example:',
+        '  files:',
+        for (final anchor in roots.keys)
+          '    <$anchor>/Example/*.dat: {tags: [save]}',
+        '    <base>/progress: {tags: [save]}',
+      ].join('\n');
+      SaveSync sync(Directory game, String name) => SaveSync.withRequest(
+        remote.request,
+        1,
+        game.path,
+        rules: ludusaviRules(
+          manifest,
+          'Example',
+          game.path,
+          prefix: name == 'from' && profile != null
+              ? null
+              : p.join(temp.path, name),
+        ),
+      );
+      File slot(String name, String subfolder) => File(
+        p.join(
+          temp.path,
+          name,
+          'drive_c',
+          'users',
+          'steamuser',
+          subfolder,
+          'Example',
+          'slot.dat',
+        ),
+      );
+      for (final root in roots.entries) {
+        final save = profile == null
+            ? slot('from', root.value)
+            : File(
+                p.join(
+                  profile,
+                  switch (root.key) {
+                    'winAppData' => 'Roaming',
+                    'winLocalAppData' => 'Local',
+                    _ => root.value,
+                  },
+                  'Example',
+                  'slot.dat',
+                ),
+              );
+        await save.create(recursive: true);
+        await save.writeAsString(root.key);
+      }
+      await File(p.join(gameA.path, 'progress')).writeAsString('ready');
+      final sender = sync(gameA, 'from');
+      expect(await sender.additionalGameFiles(), ['progress']);
+      expect((await sender.beforeLaunch())!.files, 5);
+      await sync(gameB, 'to').beforeLaunch();
+      for (final root in roots.entries) {
+        expect(await slot('to', root.value).readAsString(), root.key);
+      }
+    },
+  );
+
   test('glob and file rules leave unrelated neighboring files alone', () async {
     const manifest = '''
 Example:
@@ -282,6 +610,12 @@ Example:
     SaveSync create(Directory game) {
       final rules = ludusaviRules(manifest, 'Example', game.path);
       expect(rules.fileRuleCount, 4);
+      expect(rules.filePatterns, [
+        '<base>/progress.dat',
+        '<base>/Saves/slot?.sav',
+        '<base>/profiles/*/game*.sav',
+        '<base>/story',
+      ]);
       expect(rules.registryValueCount, 0);
       return SaveSync.withRequest(remote.request, 1, game.path, rules: rules);
     }
@@ -349,6 +683,19 @@ Example:
     'registry backup is opt-in and requires explicit title and name matches',
     () {
       final fake = _Registry();
+      expect(
+        () => ludusaviRules(
+          combined,
+          'Example',
+          gameA.path,
+          registryStore: fake,
+          allowWindowsProfile: false,
+          registryValues: const {
+            registryKey: ['Progress'],
+          },
+        ),
+        throwsUnsupportedError,
+      );
       expect(
         ludusaviRules(combined, 'Example', gameA.path).registryValueCount,
         0,
@@ -463,4 +810,91 @@ Example:
     await expectLater(second.beforeLaunch(), throwsFormatException);
     expect(await a.readAsString(), 'protected');
   }, skip: Platform.isWindows);
+
+  test(
+    'native registry round-trip uses only reviewed values in a disposable key',
+    () async {
+      final title = 'VNVaultSaveTest${DateTime.now().microsecondsSinceEpoch}';
+      final key = 'HKEY_CURRENT_USER/Software/$title';
+      Future<void> run(String script) async {
+        final result = await Process.run(
+          p.join(
+            Platform.environment['SystemRoot']!,
+            'System32',
+            'WindowsPowerShell',
+            'v1.0',
+            'powershell.exe',
+          ),
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'''
+$ErrorActionPreference = 'Stop'
+if ($env:VNV_TEST_KEY -notmatch '^VNVaultSaveTest[0-9]+$') { throw 'Invalid test key' }
+$path = 'Software\' + $env:VNV_TEST_KEY
+$root = [Microsoft.Win32.Registry]::CurrentUser
+''' +
+                script,
+          ],
+          environment: {'VNV_TEST_KEY': title},
+        );
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+      }
+
+      await run(r'''
+if ($null -ne $root.OpenSubKey($path)) { throw 'Existing key' }
+$k = $root.CreateSubKey($path)
+$k.Dispose()
+''');
+      addTearDown(() => run(r'$root.DeleteSubKey($path, $false)'));
+      await run(r'''
+$k = $root.OpenSubKey($path, $true)
+try {
+  $k.SetValue('Slot', 'test save')
+  $k.SetValue('Points', 123)
+  $k.SetValue('Data', [byte[]](1, 2, 255))
+  $k.SetValue('Other', 'original')
+} finally { $k.Dispose() }
+''');
+      final rules = ludusaviRules(
+        '$title:\n  registry:\n    $key: {tags: [save]}\n',
+        title,
+        gameA.path,
+        registryValues: {
+          key: ['Slot', 'Missing', 'Points', 'Data'],
+        },
+      );
+      final sync = SaveSync.withRequest(
+        remote.request,
+        1,
+        gameA.path,
+        rules: rules,
+      );
+      final saved = await sync.keepLocal();
+      expect(saved.files, 3);
+      await run(r'''
+$k = $root.OpenSubKey($path, $true)
+try {
+  $k.SetValue('Slot', 'changed')
+  $k.SetValue('Points', 0)
+  $k.SetValue('Data', [byte[]](42, 42))
+  $k.SetValue('Other', 'untouched')
+} finally { $k.Dispose() }
+''');
+      await sync.restore(saved.id);
+      await run(r'''
+$k = $root.OpenSubKey($path)
+try {
+  if ($k.GetValue('Slot') -ne 'test save' -or $k.GetValue('Points') -ne 123 -or
+      [Convert]::ToBase64String($k.GetValue('Data')) -ne 'AQL/' -or
+      $k.GetValue('Other') -ne 'untouched') { throw 'Unexpected registry value' }
+} finally { $k.Dispose() }
+''');
+    },
+    skip:
+        !Platform.isWindows ||
+        Platform.environment['VNVAULT_TEST_WINDOWS_SAVES'] != '1',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }

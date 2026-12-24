@@ -50,10 +50,22 @@ void main() {
       final current = records.singleWhere((s) => s.current);
       final conflict = records.singleWhere((s) => s.conflict);
       expect(records, hasLength(2));
-      final branch = await first.restore(conflict.id);
+      final branch = await first.restore(conflict.id, reviewedHistory: records);
       expect(branch.parent, current.id);
       expect(await a.readAsString(), (results.first ? 'B' : 'A') * 17000);
-      await first.restore(current.id);
+      await expectLater(
+        second.keepLocal(reviewedHistory: records),
+        throwsA(isA<SaveConflict>()),
+      );
+      await expectLater(
+        first.restore(current.id, reviewedHistory: records),
+        throwsA(isA<SaveConflict>()),
+      );
+      expect(
+        (await first.history()).singleWhere((s) => s.current).id,
+        branch.id,
+      );
+      await first.restore(current.id, reviewedHistory: await first.history());
       expect(await a.readAsString(), (results.first ? 'A' : 'B') * 17000);
 
       final stale = await client.save.sync(

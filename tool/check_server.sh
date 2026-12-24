@@ -11,6 +11,8 @@ mkdir -p "$ADMIN_ROOT"
 echo 'web fixture' > "$ADMIN_ROOT/index.html"
 mkdir -p /tmp/server /tmp/client "$LIBRARY_ROOT/JP/Example"
 printf 'game data' > "$LIBRARY_ROOT/JP/Example/start.exe"
+mkdir -p "$LIBRARY_ROOT/Patches/JP/Example/fixture"
+printf 'patched data' > "$LIBRARY_ROOT/Patches/JP/Example/fixture/start.exe"
 # Build the two Dart packages without a Flutter SDK inside the container.
 for package in server client; do
   cd "/tmp/$package"
@@ -29,7 +31,10 @@ cd /tmp/server
 cp -r /tmp/apps/vnvault_server/{bin,config,migrations,test} .
 dart test test/library_test.dart test/broker_test.dart test/access_test.dart test/builds_test.dart --reporter expanded
 dart build cli --target=bin/main.dart -o dist
-for run in 1 2; do
+for run in 1 2 external; do
+  if [[ "$run" == external ]]; then
+    export AUTH_MODE=external TRUSTED_PROXIES=127.0.0.1/32 EXTERNAL_ADMIN_GROUPS=operators
+  fi
   : > /tmp/boot.log
   dist/bundle/bin/main --apply-migrations > /tmp/boot.log 2>&1 &
   server_pid=$!
@@ -42,9 +47,13 @@ for run in 1 2; do
     cat /tmp/boot.log
     exit 1
   fi
-  (cd /tmp/client && dart run tool/check_library.dart "$run")
+  if [[ "$run" == external ]]; then
+    dart test/access_smoke.dart
+  else
+    (cd /tmp/client && dart run tool/check_library.dart "$run")
+  fi
   if [[ "$run" == 1 ]]; then
-    (cd /tmp/client && VNVAULT_TEST_SAVES=1 VNVAULT_TEST_SESSIONS=1 dart test -j 1 -r expanded)
+    (cd /tmp/client && VNVAULT_TEST_BUILDS=1 VNVAULT_TEST_SAVES=1 VNVAULT_TEST_SESSIONS=1 dart test -j 1 -r expanded)
     (cd /tmp/client && dart run tool/check_agent.dart)
     dart test/access_smoke.dart
   fi
@@ -52,3 +61,10 @@ for run in 1 2; do
   wait "$server_pid" || test "$?" -eq 143
   touch "$LIBRARY_ROOT/JP/Example/Example.exe"
 done
+
+# Exercise the complete browser sign-in against a disposable loopback issuer.
+unset TRUSTED_PROXIES EXTERNAL_ADMIN_GROUPS
+AUTH_MODE=oidc OIDC_ISSUER=https://127.0.0.1:8443 \
+  OIDC_CLIENT_ID=fixture OIDC_CLIENT_SECRET=fixture \
+  OIDC_ADMIN_GROUPS=operators OIDC_ALLOWED_GROUPS=operators \
+  dart test/access_oidc_smoke.dart

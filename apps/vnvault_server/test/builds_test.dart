@@ -6,6 +6,7 @@ import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
+import 'package:vnvault_server/src/builds/reviewed_patch.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 
 void main() {
@@ -161,6 +162,142 @@ void main() {
     },
   );
 
+  test(
+    'refreshing an identical archive keeps a pending download readable',
+    () async {
+      final body = Archive()
+        ..addFile(ArchiveFile.string('game.exe', 'updated'));
+      final source = await write('Patches/Series/One/update.zip', '');
+      await source.writeAsBytes(ZipEncoder().encode(body));
+      final first = await catalog.prepare(game, 'update.zip');
+      final download = await get('${first.id}/0');
+      final second = await catalog.prepare(game, 'update.zip');
+      expect(second.id, first.id);
+      expect(await download.readAsString(), 'updated');
+      await (await second.files.single.checked()).delete();
+      final restored = await catalog.prepare(game, 'update.zip');
+      expect(restored.id, first.id);
+      expect(await (await get('${restored.id}/0')).readAsString(), 'updated');
+    },
+  );
+
+  test(
+    'identical bytes with a new timestamp refresh the direct source snapshot',
+    () async {
+      final first = await catalog.prepare(game, '');
+      final file = File('${root.path}/Series/One/game.exe');
+      await file.setLastModified(DateTime.utc(2001, 1, 1));
+      expect((await get('${first.id}/0')).statusCode, 403);
+      final second = await catalog.prepare(game, '');
+      expect(second.id, first.id);
+      expect(await (await get('${second.id}/0')).readAsString(), '123456');
+    },
+  );
+
+  group('generated files with pending responses', () {
+    late BuildRevision revision;
+    late Directory workspace;
+    late String ref;
+
+    setUp(() async {
+      final body = Archive()
+        ..addFile(ArchiveFile.string('data.txt', 'English'));
+      final archive = await write('Patches/Series/One/update.zip', '');
+      await archive.writeAsBytes(ZipEncoder().encode(body));
+      revision = await catalog.prepare(game, 'update.zip');
+      workspace = Directory(revision.files.first.root);
+      ref = '${revision.id}/0';
+    });
+
+    Future<void> refresh() async {
+      final base = File('${root.path}/Series/One/game.exe');
+      await base.setLastModified(DateTime.utc(2001));
+      final next = await catalog.prepare(game, 'update.zip');
+      expect(next.id, revision.id);
+      expect(next.files.first.root, isNot(workspace.path));
+    }
+
+    test(
+      'replacement preserves overlapping deferred range responses',
+      () async {
+        final first = await get(ref, range: 'bytes=1-3');
+        final second = await get(ref, range: 'bytes=4-');
+        await refresh();
+        expect(await first.readAsString(), 'ngl');
+        expect(await workspace.exists(), isTrue);
+        expect(await second.readAsString(), 'ish');
+        expect(await workspace.exists(), isFalse);
+        expect(await (await get(ref)).readAsString(), 'English');
+      },
+    );
+
+    test(
+      'cache eviction stops new reads but lets a pending GET finish',
+      () async {
+        final pending = await get(ref);
+        for (var id = 10; id < 74; id++) {
+          await catalog.prepare(
+            LibraryEntry(
+              id: id,
+              folder: game.folder,
+              title: game.title,
+              executable: game.executable,
+            ),
+            '',
+          );
+        }
+        expect((await get(ref)).statusCode, 403);
+        expect(await pending.readAsString(), 'English');
+        expect(await workspace.exists(), isFalse);
+      },
+    );
+
+    test('discarded and rejected responses release the workspace', () async {
+      expect((await get(ref, range: 'bytes=12-')).statusCode, 416);
+      expect((await get(ref, match: '"stale"')).statusCode, 412);
+      // Relic consumes a HEAD body without reading it.
+      (await get(ref)).body.consume();
+      final aborted = await get(ref);
+      await refresh();
+      expect(await workspace.exists(), isTrue);
+      await aborted.body.read().listen(null).cancel();
+      expect(await workspace.exists(), isFalse);
+    });
+
+    test('a file read error releases the retired workspace', () async {
+      final output = await revision.files.first.checked();
+      final pending = await get(ref);
+      await refresh();
+      await output.delete();
+      await expectLater(
+        pending.readAsString(),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await workspace.exists(), isFalse);
+    });
+  });
+
+  test(
+    'a disconnect after streaming starts releases a disposed build',
+    () async {
+      const length = 512 * 1024;
+      final body = Archive()
+        ..addFile(ArchiveFile.string('game.exe', 'a' * length));
+      final archive = await write('Patches/Series/One/large.zip', '');
+      await archive.writeAsBytes(ZipEncoder().encode(body));
+      final revision = await catalog.prepare(game, 'large.zip');
+      final workspace = Directory(revision.files.single.root);
+      final response = await get('${revision.id}/0');
+      await for (final chunk in response.body.read()) {
+        expect(chunk.length, inInclusiveRange(1, length - 1));
+        await catalog.dispose();
+        expect(await workspace.exists(), isTrue);
+        break;
+      }
+      expect(await workspace.exists(), isFalse);
+    },
+  );
+
   test('installer payloads are only decoded as ZIPs, never executed', () async {
     final body = Archive()
       ..addFile(ArchiveFile.string('game.exe', 'installer'));
@@ -172,6 +309,132 @@ void main() {
     expect(await (await get('${revision.id}/0')).readAsString(), 'installer');
     await source.writeAsString('MZ');
     await expectLater(catalog.prepare(game, 'install.exe'), throwsStateError);
+  });
+
+  test('a damaged ZIP cannot replace a previously published build', () async {
+    final original = await catalog.prepare(game, '');
+    final content = Archive()
+      ..addFile(ArchiveFile.string('game.exe', 'modified'));
+    final bytes = ZipEncoder().encode(content);
+    final nameLength = bytes[26] + 256 * bytes[27];
+    final extraLength = bytes[28] + 256 * bytes[29];
+    bytes[30 + nameLength + extraLength] ^= 0x80;
+    final source = await write('Patches/Series/One/damaged.zip', '');
+    await source.writeAsBytes(bytes);
+    await expectLater(catalog.prepare(game, 'damaged.zip'), throwsStateError);
+    expect(await (await get('${original.id}/0')).readAsString(), '123456');
+  });
+
+  group('operator-reviewed patch export', () {
+    late File setup;
+    late File base;
+    late Directory output;
+    late String digest;
+    setUp(() async {
+      setup = await write('setup.exe', 'local fixture');
+      base = File('${root.path}/Series/One/game.exe');
+      output = Directory('${root.path}/english');
+      digest = sha256.convert(await setup.readAsBytes()).toString();
+    });
+    Future<void> prepare(PatchRunner run) => prepareReviewedPatch(
+      gameExecutable: base,
+      installer: setup,
+      installerSha256: digest,
+      output: output,
+      run: run,
+    );
+
+    test('stages only game content, exports changed files and pins the original executable', () async {
+      await write('Series/One/Data/script', 'old');
+      await write('Series/One/Save/private', 'save');
+      late Directory scratch;
+      await prepare((copy, prefix, target) async {
+        scratch = prefix.parent;
+        expect(copy.path, isNot(setup.path));
+        expect(await copy.readAsString(), 'local fixture');
+        expect(await Directory('${target.path}/Save').exists(), isFalse);
+        expect(await File('${target.path}/game.exe').readAsString(), '123456');
+        await File('${target.path}/Data/script').writeAsString('translated');
+        await File('${target.path}/fonts').writeAsString('font');
+        return 0;
+      });
+      expect(await scratch.exists(), isFalse);
+      expect(
+        await File('${root.path}/Series/One/Data/script').readAsString(),
+        'old',
+      );
+      expect(
+        await File('${output.path}/english-overlay/game.exe').exists(),
+        isFalse,
+      );
+      await Directory('${root.path}/Patches/Series').create(recursive: true);
+      await output.rename('${root.path}/Patches/Series/One');
+      final revision = await catalog.prepare(game, 'english.vvpatch');
+      expect(revision.files.map((f) => f.name), [
+        'Data/script',
+        'fonts',
+        'game.exe',
+      ]);
+      expect(
+        await (await get('${revision.id}/0')).readAsString(),
+        'translated',
+      );
+      await base.writeAsString('different edition');
+      await expectLater(
+        catalog.prepare(game, 'english.vvpatch'),
+        throwsStateError,
+      );
+    });
+
+    test('checks the installer digest and refuses existing or nested output before execution', () async {
+      Future<int> noLaunch(File _, Directory _, Directory _) =>
+          fail('Installer must not start');
+      await output.create();
+      await expectLater(prepare(noLaunch), throwsFormatException);
+      output = Directory('${base.parent.path}/work');
+      await expectLater(prepare(noLaunch), throwsFormatException);
+      output = Directory('${root.path}/unused');
+      digest = '0' * 64;
+      await expectLater(prepare(noLaunch), throwsFormatException);
+      expect(await output.exists(), isFalse);
+    });
+
+    test(
+      'a failed or unsupported installer leaves no publishable overlay',
+      () async {
+        await expectLater(prepare((_, _, _) async => 1), throwsStateError);
+        await expectLater(prepare((_, _, _) async => 0), throwsFormatException);
+        await expectLater(
+          prepare((_, _, target) async {
+            await File('${target.path}/game.exe').delete();
+            return 0;
+          }),
+          throwsFormatException,
+        );
+        for (final name in ['personal.sav', 'reserved.xdelta']) {
+          await expectLater(
+            prepare((_, _, target) async {
+              await File('${target.path}/$name').writeAsString('invalid');
+              return 0;
+            }),
+            throwsFormatException,
+          );
+        }
+        expect(await output.exists(), isFalse);
+        expect(await base.readAsString(), '123456');
+      },
+    );
+
+    test('rejects links in review output', () async {
+      await expectLater(
+        prepare((_, _, target) async {
+          await Link('${target.path}/extra').create(setup.path);
+          return 0;
+        }),
+        throwsFormatException,
+      );
+      expect(await output.exists(), isFalse);
+    }, skip: Platform.isWindows);
   });
 
   if (Platform.isLinux && File('/usr/bin/xdelta3').existsSync()) {

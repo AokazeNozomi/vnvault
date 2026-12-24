@@ -1,22 +1,32 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'session.dart';
+import 'src/game_supervisor.dart' as supervisor;
 
-/// The supplied foreground executable must stay in its own process group.
-/// A dedicated container provides the outer lifetime and security boundary.
+/// The subreaper runs in its own process so unrelated children of the host
+/// cannot be mistaken for game helpers. Each AOT entrypoint handles this flag.
+const supervisorFlag = '--vnvault-game-supervisor';
+Future<void> superviseGame(List<String> args) => supervisor.main(args);
+
 final class LinuxGame implements Game {
-  LinuxGame._(this._process) {
-    unawaited(_process.stdout.drain<void>());
-    unawaited(_process.stderr.drain<void>());
-    unawaited(_process.stdin.close());
-    unawaited(_process.exitCode.then((_) => _exited = true));
+  LinuxGame._(this._worker)
+    : _responses = StreamIterator(
+        _worker.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      ) {
+    unawaited(_worker.stderr.drain<void>());
+    unawaited(_worker.stdin.done.catchError((Object _) {}));
   }
 
-  final Process _process;
-  bool _exited = false;
-  int get id => _process.pid;
-  Future<int> get exitCode => _process.exitCode;
+  final Process _worker;
+  final StreamIterator<String> _responses;
+  Future<void>? _stopping;
+  late final int id;
+
+  /// The worker exits after the foreground command and its descendants.
+  Future<int> get exitCode => _worker.exitCode;
 
   static Future<LinuxGame> start(
     List<String> command, {
@@ -28,11 +38,17 @@ final class LinuxGame implements Game {
         !command.first.startsWith('/')) {
       throw ArgumentError('Supply an absolute Linux executable path');
     }
-    // Stop before exec so a title cannot advance before the first attachment.
-    // The shell program is constant. All caller values are separate argv entries.
-    final process = await Process.start(
-      '/usr/bin/setsid',
-      ['/bin/sh', '-c', r'kill -STOP "$$"; exec "$@"', 'vnvault', ...command],
+    // Development and test harnesses can run the standalone Dart source.
+    // A compiled deployment always uses the same binary, with no Dart SDK.
+    const compiled = bool.fromEnvironment('dart.vm.product');
+    final entry = compiled
+        ? supervisorFlag
+        : (await Isolate.resolvePackageUri(
+            Uri.parse('package:vnvault_host/src/game_supervisor.dart'),
+          ))!.toFilePath();
+    final worker = await Process.start(
+      Platform.resolvedExecutable,
+      [entry, ...command],
       includeParentEnvironment: false,
       workingDirectory: workingDirectory,
       environment: {
@@ -51,67 +67,50 @@ final class LinuxGame implements Game {
         ...environment,
       },
     );
-    final game = LinuxGame._(process);
+    final game = LinuxGame._(worker);
     try {
-      await game._waitFor(stopped: true);
+      game.id = int.parse(await game._read());
       return game;
     } catch (_) {
-      process.kill(ProcessSignal.sigkill);
+      await game.stop();
       rethrow;
     }
   }
 
-  // /proc fields 3 through 6 follow the last ')' of the executable name.
-  // Never target the host's own process group or an arbitrary supplied PID.
-  String? _state() {
-    if (_exited || id <= 1) return null;
+  Future<String> _read() async {
+    if (!await _responses.moveNext().timeout(const Duration(seconds: 5))) {
+      throw StateError('Game supervisor exited');
+    }
+    return _responses.current;
+  }
+
+  Future<void> _command(String action) async {
+    _worker.stdin.writeln(action);
+    if (await _read() != action) {
+      throw StateError('Unexpected game supervisor response');
+    }
+  }
+
+  @override
+  Future<void> suspend() => _command('pause');
+
+  @override
+  Future<void> resume() => _command('resume');
+
+  Future<void> stop() => _stopping ??= _stop();
+
+  Future<void> _stop() async {
     try {
-      final stat = File('/proc/$id/stat').readAsStringSync();
-      final fields = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
-      if (fields[2] != '$id' || fields[3] != '$id' || fields[0] == 'Z') {
-        return null;
+      await _worker.stdin.close();
+    } on IOException {
+      // The worker may already have cleaned up after a natural exit.
+    }
+    try {
+      if (await exitCode.timeout(const Duration(seconds: 9)) != 0) {
+        throw StateError('Game supervisor could not confirm cleanup');
       }
-      return fields.first;
-    } on FileSystemException {
-      return null;
-    }
-  }
-
-  Future<void> _waitFor({required bool stopped}) async {
-    for (var i = 0; i < 100 && !_exited; i++) {
-      final current = _state();
-      if (current != null && (current == 'T') == stopped) return;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    throw StateError('Game leader did not reach expected state');
-  }
-
-  void _signal(ProcessSignal signal) {
-    if (_state() == null || !Process.killPid(-id, signal)) {
-      throw StateError('Cannot signal game process group');
-    }
-  }
-
-  @override
-  Future<void> suspend() async {
-    _signal(ProcessSignal.sigstop);
-    await _waitFor(stopped: true);
-  }
-
-  @override
-  Future<void> resume() async {
-    _signal(ProcessSignal.sigcont);
-    await _waitFor(stopped: false);
-  }
-
-  Future<void> stop() async {
-    if (_state() == null) return;
-    _signal(ProcessSignal.sigterm);
-    if (_state() != null) _signal(ProcessSignal.sigcont);
-    try {
-      await exitCode.timeout(const Duration(seconds: 3));
-    } on TimeoutException {
-      if (_state() != null) _signal(ProcessSignal.sigkill);
+    } finally {
+      await _responses.cancel();
     }
   }
 }

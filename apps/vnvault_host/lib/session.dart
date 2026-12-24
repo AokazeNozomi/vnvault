@@ -25,26 +25,31 @@ final class Session {
   final Display _display;
   final Game _game;
   final _deadline = Stopwatch();
+  final _idle = Stopwatch()..start();
   String? _controller;
   SessionState _state = SessionState.detached;
   SessionState get state => _state;
+  // An unused token or a failed transport change must not reset idle expiry.
+  bool idleExpired(Duration limit) => _idle.isRunning && _idle.elapsed >= limit;
 
   Future<void> detach() async {
     _state = SessionState.detached;
     _controller = null;
     _deadline.stop();
+    _idle.start();
     try {
       await _game.suspend();
-      _state = SessionState.suspended;
     } finally {
       await _display.replaceToken(null);
     }
+    _state = SessionState.suspended;
   }
 
   /// Rotate the only controller credential. The game stays paused until a
   /// fresh connection is visible and the previous controller has left.
-  Future<String> attach() async {
+  Future<String> attach({Future<void> Function()? prepareDisplay}) async {
     await detach();
+    await prepareDisplay?.call();
     if ((await _display.controllers()).isNotEmpty) {
       throw StateError('Previous controller is still connected');
     }
@@ -52,7 +57,15 @@ final class Session {
     final token = base64Url
         .encode(List.generate(32, (_) => random.nextInt(256)))
         .replaceAll('=', '');
-    await _display.replaceToken(token);
+    try {
+      await _display.replaceToken(token);
+    } catch (_) {
+      // A response can fail after the display has applied the new token.
+      _state = SessionState.detached;
+      await _display.replaceToken(null);
+      _state = SessionState.suspended;
+      rethrow;
+    }
     _deadline
       ..reset()
       ..start();
@@ -82,6 +95,9 @@ final class Session {
           await detach();
           rethrow;
         }
+        _idle
+          ..stop()
+          ..reset();
         _state = SessionState.running;
       }
     } else if (clients.length != 1 || clients.single != _controller) {

@@ -5,9 +5,13 @@ class _Display implements Display {
   String? active;
   List<String> clients = [];
   bool offline = false;
+  bool failGrant = false;
+  bool failRevoke = false;
   @override
   Future<void> replaceToken(String? token) async {
+    if (token == null && failRevoke) throw StateError('Cannot revoke');
     active = token;
+    if (token != null && failGrant) throw StateError('Lost grant response');
   }
 
   @override
@@ -107,5 +111,56 @@ void main() {
     await expectLater(session.poll(), throwsStateError);
     expect(game.stopped, isTrue);
     expect(display.active, isNull);
+  });
+
+  test('an unconfirmed grant is revoked even before the next poll', () async {
+    display.failGrant = true;
+    await expectLater(session.attach(), throwsStateError);
+    expect(session.state, SessionState.suspended);
+    expect(display.active, isNull);
+    expect(game.stopped, isTrue);
+  });
+
+  test('a failed display revocation cannot confirm a safe handoff', () async {
+    await session.attach();
+    display.failRevoke = true;
+    await expectLater(session.detach(), throwsStateError);
+    expect(session.state, SessionState.detached);
+    expect(game.stopped, isTrue);
+  });
+
+  test(
+    'a transport change runs only after the previous player is paused',
+    () async {
+      await session.attach();
+      display.clients = ['previous'];
+      await session.poll();
+      await expectLater(
+        session.attach(
+          prepareDisplay: () async {
+            expect(display.active, isNull);
+            expect(game.stopped, isTrue);
+            throw StateError('Transport unavailable');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(session.state, SessionState.suspended);
+      expect(display.active, isNull);
+    },
+  );
+
+  test('unclaimed grants do not extend idle lifetime', () async {
+    await session.attach();
+    display.clients = ['A'];
+    await session.poll();
+    expect(session.idleExpired(Duration.zero), isFalse);
+    display.clients.clear();
+    await session.poll();
+    const limit = Duration(milliseconds: 10);
+    await Future<void>.delayed(limit * 2);
+    expect(session.idleExpired(limit), isTrue);
+    await session.attach();
+    expect(session.idleExpired(limit), isTrue);
   });
 }

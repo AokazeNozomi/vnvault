@@ -44,6 +44,29 @@ class BuildRevision {
   final String id, json;
   final List<BuildFile> files;
   final PatchWorkspace _workspace;
+
+  /// A matching manifest identifies identical output. Direct files also
+  /// need fresh metadata so that BuildFile.checked() accepts the new scan.
+  Future<bool> _sameSources(String root, List<BuildFile> next) async {
+    for (var i = 0; i < files.length; i++) {
+      final a = files[i], b = next[i];
+      if (a.root != root && b.root != root) {
+        try {
+          await a.checked();
+        } on FileSystemException {
+          // A temporary-file cleaner may have removed cached outputs.
+          return false;
+        }
+        continue;
+      }
+      if (a.root != b.root ||
+          a.source != b.source ||
+          a._snapshot != b._snapshot) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
 
 /// Keep only source references and hashes for unpacked files. Source changes
@@ -60,15 +83,53 @@ class BuildCatalog {
   final _revisions = <String, BuildRevision>{};
   final _pending = <(int, String), Future<BuildRevision>>{};
   final _digests = <String, (_Stamp, String)>{};
+  final _readers = <PatchWorkspace, int>{};
+  final _retired = <PatchWorkspace>{};
   int _retainedFiles = 0;
   int _temporaryBytes = 0;
 
-  BuildFile? lookup(String version, int index) {
+  /// Acquire before validating a file. Eviction stops further requests but
+  /// generated files must survive until the last existing response closes.
+  ({BuildFile file, Future<void> Function()? release})? acquire(
+    String version,
+    int index,
+  ) {
     final revision = _revisions[version];
     if (revision == null || index < 0 || index >= revision.files.length) {
       return null;
     }
-    return revision.files[index];
+    final file = revision.files[index];
+    final workspace = revision._workspace;
+    if (workspace.directory?.path != file.root) {
+      return (file: file, release: null);
+    }
+    _readers.update(workspace, (count) => count + 1, ifAbsent: () => 1);
+    return (file: file, release: () => _release(workspace));
+  }
+
+  Future<void> _release(PatchWorkspace workspace) async {
+    final count = _readers[workspace]!;
+    if (count > 1) {
+      _readers[workspace] = count - 1;
+      return;
+    }
+    _readers.remove(workspace);
+    if (_retired.remove(workspace)) {
+      _temporaryBytes -= workspace.bytes;
+      await workspace.dispose();
+    }
+  }
+
+  void _retire(String id, List<PatchWorkspace> cleanup) {
+    final old = _revisions.remove(id)!;
+    _retainedFiles -= old.files.length;
+    final workspace = old._workspace;
+    if (_readers.containsKey(workspace)) {
+      _retired.add(workspace);
+    } else {
+      _temporaryBytes -= workspace.bytes;
+      cleanup.add(workspace);
+    }
   }
 
   Future<List<String>> patches(LibraryEntry entry) async {
@@ -255,30 +316,40 @@ class BuildCatalog {
       if (utf8.encode(manifest).length > 32 * 1024 * 1024) {
         throw const FormatException('Manifest too large');
       }
+      // A second client requesting this revision must not tear down the
+      // first client's generated files between range validation and read.
+      final existing = _revisions[revision];
+      if (existing != null &&
+          await existing._sameSources(root, files) &&
+          identical(_revisions[revision], existing)) {
+        _revisions.remove(revision);
+        _revisions[revision] = existing;
+        await space.dispose();
+        return existing;
+      }
+      // A retired workspace still uses disk until its readers finish.
+      // Refuse an over-budget build before removing any cached revision.
+      final inUse = _readers.keys.fold<int>(0, (n, w) => n + w.bytes);
+      if (inUse + space.bytes > maxPatchBytes * 2) {
+        throw StateError('Patch workspace busy');
+      }
       final value = BuildRevision._(
         revision,
         manifest,
         List.unmodifiable(files),
         space,
       );
-      final retired = <PatchWorkspace>[];
-      void retire(String id) {
-        final old = _revisions.remove(id)!;
-        _temporaryBytes -= old._workspace.bytes;
-        _retainedFiles -= old.files.length;
-        retired.add(old._workspace);
-      }
-
-      if (_revisions.containsKey(revision)) retire(revision);
+      final cleanup = <PatchWorkspace>[];
+      if (_revisions.containsKey(revision)) _retire(revision, cleanup);
       _revisions[revision] = value;
       _retainedFiles += files.length;
       _temporaryBytes += space.bytes;
       while (_revisions.length > 64 ||
           _retainedFiles > maxFiles * 2 ||
           _temporaryBytes > maxPatchBytes * 2) {
-        retire(_revisions.keys.first);
+        _retire(_revisions.keys.first, cleanup);
       }
-      for (final old in retired) {
+      for (final old in cleanup) {
         await old.dispose();
       }
       return value;
@@ -290,10 +361,13 @@ class BuildCatalog {
 
   Future<void> dispose() async {
     _instances.remove(path.normalize(_root.absolute.path));
-    for (final revision in _revisions.values) {
-      await revision._workspace.dispose();
+    final cleanup = <PatchWorkspace>[];
+    for (final id in _revisions.keys.toList()) {
+      _retire(id, cleanup);
     }
-    _revisions.clear();
+    for (final workspace in cleanup) {
+      await workspace.dispose();
+    }
   }
 }
 

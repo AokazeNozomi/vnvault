@@ -8,6 +8,7 @@ import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'src/save_paths.dart';
 import 'vnvault_client.dart';
 
 const _maxBytes = 32 * 1024 * 1024;
@@ -68,6 +69,7 @@ final class SaveSync {
     String? stateDirectory,
     String? profile,
     List<String> extraDirectories = const [],
+    Set<String> packagedFiles = const {},
     Map<String, String> locations = const {},
     LudusaviRules? rules,
   }) : this.withRequest(
@@ -77,6 +79,7 @@ final class SaveSync {
          stateDirectory: stateDirectory,
          profile: '${client.host}|${profile ?? "default"}',
          extraDirectories: extraDirectories,
+         packagedFiles: packagedFiles,
          locations: locations,
          rules: rules,
          prefix: prefix,
@@ -94,9 +97,11 @@ final class SaveSync {
     String? stateDirectory,
     String profile = 'default',
     List<String> extraDirectories = const [],
+    Set<String> packagedFiles = const {},
     Map<String, String> locations = const {},
     LudusaviRules? rules,
   }) : _game = p.normalize(p.absolute(gameDirectory)),
+       _packaged = _PackagedFiles(gameDirectory, packagedFiles),
        _rules = rules,
        _state = File(
          p.join(
@@ -140,6 +145,7 @@ final class SaveSync {
   final int id;
   final File _state;
   final String _game;
+  final _PackagedFiles _packaged;
   final Map<String, String> _extra;
   final LudusaviRules? _rules;
   _Version? _launched;
@@ -159,8 +165,19 @@ final class SaveSync {
     return data.map(SaveSnapshot._).toList();
   }
 
-  Future<SaveSnapshot?> _current() async =>
-      (await history()).where((s) => s.current).firstOrNull;
+  // A second device can publish a new version while a confirmation dialog
+  // is open. Never promote the selected save on top of an unseen version.
+  Future<List<SaveSnapshot>> _checkedHistory(
+    List<SaveSnapshot>? reviewed,
+  ) async {
+    final all = await history();
+    if (reviewed != null &&
+        reviewed.where((s) => s.current).firstOrNull?.id !=
+            all.where((s) => s.current).firstOrNull?.id) {
+      throw const SaveConflict();
+    }
+    return all;
+  }
 
   Future<_Version?> _base() async {
     await _noLinks(_state.path);
@@ -299,9 +316,10 @@ final class SaveSync {
     return _mark(await _upload(local, _launched?.id));
   }
 
-  Future<SaveSnapshot> keepLocal() async {
+  Future<SaveSnapshot> keepLocal({List<SaveSnapshot>? reviewedHistory}) async {
     if (_started) throw StateError('Close the game before resolving a save');
-    final remote = await _current();
+    final all = await _checkedHistory(reviewedHistory);
+    final remote = all.where((s) => s.current).firstOrNull;
     final local = await _Archive.read(await _locations());
     if (local == null) throw StateError('No local saves');
     if (remote != null && local.digest == remote.digest) return _mark(remote);
@@ -310,9 +328,12 @@ final class SaveSync {
 
   /// Promote a prior snapshot as a new version. Preserve divergent local
   /// data as a separate branch before replacing any files on disk.
-  Future<SaveSnapshot> restore(String revision) async {
+  Future<SaveSnapshot> restore(
+    String revision, {
+    List<SaveSnapshot>? reviewedHistory,
+  }) async {
     if (_started) throw StateError('Close the game before restoring a save');
-    final all = await history();
+    final all = await _checkedHistory(reviewedHistory);
     final head = all.singleWhere((s) => s.current);
     final source = all.singleWhere((s) => s.id == revision);
     final roots = await _locations();
@@ -322,22 +343,42 @@ final class SaveSync {
     if (local != null && !all.any((s) => s.digest == local.digest)) {
       await _upload(local, null);
     }
+    // Promoting a past version checks its parent at commit. Restoring the
+    // current version has no commit, so check again after the download.
+    if (source.current) await _checkedHistory(all);
     final selected = source.current ? head : await _upload(incoming, head.id);
     if (!selected.current) throw SaveConflict(preserved: selected);
     await _replace(roots, local, incoming);
     return _mark(selected);
   }
 
-  Future<_Locations> _locations() async {
+  /// Check approved filesystem roots without opening any saves or registry
+  /// values and without contacting the server.
+  Future<void> validateLocations() async {
+    await _locations();
+  }
+
+  /// Additional player files to carry across build changes. This never
+  /// reads registry values, scans an external profile, or calls the server.
+  Future<List<String>> additionalGameFiles() async {
+    final roots = await _locations(embeddedOnly: true);
+    final files = await roots.listFiles();
+    return [
+      for (final file in files.values)
+        p.split(p.relative(file.path, from: _game)).join('/'),
+    ];
+  }
+
+  Future<_Locations> _locations({bool embeddedOnly = false}) async {
     await _noLinks(_game);
     final game = Directory(_game);
     if (!await game.exists()) throw StateError('Game directory unavailable');
     final roots = <String, String>{};
-    final children = _rules == null
+    final children = _rules == null && !embeddedOnly
         ? await game.list(followLinks: false).toList()
         : <FileSystemEntity>[];
     for (final root in ['Saves', 'Save', 'savedata']) {
-      if (_rules != null) break;
+      if (_rules != null || embeddedOnly) break;
       final matches = children
           .where((e) => p.basename(e.path).toLowerCase() == root.toLowerCase())
           .toList();
@@ -354,6 +395,7 @@ final class SaveSync {
         throw ArgumentError('Expected an absolute save location');
       }
       final root = p.normalize(entry.value);
+      if (embeddedOnly && !p.isWithin(_game, root)) continue;
       if (roots.containsKey(entry.key)) {
         throw ArgumentError('Duplicate save label');
       }
@@ -377,6 +419,11 @@ final class SaveSync {
     final rules = _rules;
     if (rules != null) {
       for (final rule in rules._files.entries) {
+        if (embeddedOnly &&
+            !p.equals(_game, rule.value.path) &&
+            !p.isWithin(_game, rule.value.path)) {
+          continue;
+        }
         if (files.containsKey(rule.key)) {
           throw ArgumentError('Duplicate save label');
         }
@@ -389,6 +436,7 @@ final class SaveSync {
       rules?._registry ?? const {},
       rules?._store,
       _state.path,
+      _packaged,
     );
   }
 }
@@ -509,11 +557,20 @@ Map<String, String> ludusaviSaveDirectories(
 /// Restricted rules for one installation. When supplied, these replace the
 /// broad automatic save-directory guesses. Explicit extra directories remain.
 final class LudusaviRules {
-  LudusaviRules._(this._game, this._files, this._registry, this._store);
+  LudusaviRules._(
+    this._game,
+    this._files,
+    this._registry,
+    this._store,
+    this.filePatterns,
+  );
   final String _game;
   final Map<String, _FileRule> _files;
   final Map<String, _Slot> _registry;
   final SaveRegistry? _store;
+
+  /// The exact supported entries from the manifest, for approval before sync.
+  final List<String> filePatterns;
   int get fileRuleCount => _files.length;
   int get registryValueCount => _registry.length;
 }
@@ -573,12 +630,67 @@ class _FileRule {
   }
 }
 
+/// The active receipt uses forward-slash paths relative to the executable.
+/// Compare case-insensitively on every platform since saves can move across
+/// filesystems. A missing asset and its directory must stay reserved too.
+class _PackagedFiles {
+  _PackagedFiles(String game, Set<String> paths)
+    : _game = p.normalize(p.absolute(game)) {
+    for (final path in paths) {
+      final name = path.toLowerCase();
+      _files.add(name);
+      for (var i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) {
+        _directories.add(name.substring(0, i));
+      }
+    }
+  }
+
+  final String _game;
+  final _files = <String>{};
+  final _directories = <String>{};
+
+  bool conflicts(String target) {
+    if (_files.isEmpty || !p.isWithin(_game, target)) return false;
+    final name = p
+        .split(p.relative(target, from: _game))
+        .join('/')
+        .toLowerCase();
+    if (_files.contains(name) || _directories.contains(name)) return true;
+    for (var i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) {
+      if (_files.contains(name.substring(0, i))) return true;
+    }
+    return false;
+  }
+}
+
 class _Locations {
-  _Locations(this.files, this.registry, this.store, this.marker);
+  _Locations(this.files, this.registry, this.store, this.marker, this.packaged);
   final Map<String, _FileRule> files;
   final Map<String, _Slot> registry;
   final SaveRegistry? store;
   final String marker;
+  final _PackagedFiles packaged;
+
+  Future<Map<String, File>> listFiles() async {
+    final selected = <String, File>{};
+    final seen = <String>{};
+    for (final root in files.entries) {
+      await for (final file in root.value.list()) {
+        if (file is! File) {
+          throw const FormatException('Linked or invalid save file');
+        }
+        if (packaged.conflicts(file.path) || !seen.add(file.path)) continue;
+        final relative = p
+            .split(p.relative(file.path, from: root.value.path))
+            .join('/');
+        selected['${root.key}/$relative'] = file;
+        if (selected.length > _maxFiles) {
+          throw const FormatException('Too many save files');
+        }
+      }
+    }
+    return selected;
+  }
 }
 
 bool _applicable(dynamic options, String os) {
@@ -609,6 +721,7 @@ LudusaviRules ludusaviRules(
   String wineUser = 'steamuser',
   Map<String, List<String>> registryValues = const {},
   SaveRegistry? registryStore,
+  bool allowWindowsProfile = true,
 }) {
   final gamePath = p.normalize(p.absolute(gameDirectory));
   final entries = loadYaml(manifest);
@@ -619,6 +732,7 @@ LudusaviRules ludusaviRules(
   final os = prefix != null || Platform.isWindows ? 'windows' : 'linux';
   final anchors = {'base': gamePath, ..._windows(prefix, wineUser)};
   final files = <String, _FileRule>{};
+  final patterns = <String>[];
   if (game['files'] case final YamlMap rows) {
     if (rows.length > 128) throw const FormatException('Too many file rules');
     for (final row in rows.entries) {
@@ -646,6 +760,9 @@ LudusaviRules ludusaviRules(
       final first = parts.indexWhere((s) => s.contains(RegExp(r'[*?]')));
       // Never scan an entire AppData or Documents tree.
       if (anchor != '<base>' && first == 0) continue;
+      if (anchor != '<base>' && !allowWindowsProfile) {
+        throw const FormatException('Profile saves are disabled');
+      }
       if (first < 0) {
         final leaf = parts.removeLast();
         files['manifest-${_key(key)}'] = _FileRule(
@@ -670,6 +787,7 @@ LudusaviRules ludusaviRules(
           depth: pattern.contains('**') ? 31 : parts.length - first,
         );
       }
+      patterns.add(key);
     }
   }
   final values = <String, _Slot>{};
@@ -677,7 +795,9 @@ LudusaviRules ludusaviRules(
     final key = row.key;
     final parts = key.split('/');
     final records = game['registry'];
-    if (prefix != null || (registryStore == null && !Platform.isWindows)) {
+    if (!allowWindowsProfile ||
+        prefix != null ||
+        (registryStore == null && !Platform.isWindows)) {
       throw UnsupportedError('Registry saves require native Windows');
     }
     if (records is! YamlMap ||
@@ -731,6 +851,7 @@ LudusaviRules ludusaviRules(
     files,
     values,
     values.isEmpty ? null : registryStore ?? _WindowsRegistry(),
+    List.unmodifiable(patterns),
   );
 }
 
@@ -745,27 +866,38 @@ void _validateRegistry(Uint8List bytes) {
 }
 
 final class _WindowsRegistry implements SaveRegistry {
+  // One process per snapshot read. Keep writes individual so rollback can
+  // tell exactly which approved values may have been changed.
+  Future<List<Uint8List?>> readAll(Iterable<_Slot> slots) async {
+    final rows = await _invoke([
+      for (final slot in slots)
+        {'key': slot.key, 'name': slot.name, 'write': false},
+    ]);
+    return [for (final row in rows) row == '-' ? null : base64Decode(row)];
+  }
+
   @override
   Future<Uint8List?> read(String key, String name) async {
-    final encoded = await _invoke(key, name, false, null);
-    if (encoded == '-') return null;
-    final result = base64Decode(encoded);
-    _validateRegistry(result);
+    final result = (await readAll([(key: key, name: name)])).single;
+    if (result != null) _validateRegistry(result);
     return result;
   }
 
   @override
   Future<void> write(String key, String name, Uint8List? value) async {
     if (value != null) _validateRegistry(value);
-    await _invoke(key, name, true, value);
+    final result = await _invoke([
+      {
+        'key': key,
+        'name': name,
+        'write': true,
+        'value': value == null ? null : base64Encode(value),
+      },
+    ]);
+    if (result.single != 'ok') throw StateError('Registry write failed');
   }
 
-  Future<String> _invoke(
-    String key,
-    String name,
-    bool write,
-    Uint8List? value,
-  ) async {
+  Future<List<String>> _invoke(List<Map<String, Object?>> operations) async {
     final executable = p.join(
       Platform.environment['SystemRoot']!,
       'System32',
@@ -780,17 +912,13 @@ final class _WindowsRegistry implements SaveRegistry {
       '-Command',
       _program,
     ]);
-    final output = child.stdout.transform(utf8.decoder).join();
+    final output = child.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .toList();
     final errors = child.stderr.drain<void>();
     try {
-      child.stdin.writeln(
-        jsonEncode({
-          'key': key,
-          'name': name,
-          'write': write,
-          'value': value == null ? null : base64Encode(value),
-        }),
-      );
+      child.stdin.writeln(jsonEncode(operations));
       await child.stdin.close();
       final status = await child.exitCode.timeout(
         const Duration(seconds: 15),
@@ -800,8 +928,8 @@ final class _WindowsRegistry implements SaveRegistry {
         },
       );
       await errors;
-      final result = (await output).trim();
-      if (status != 0 || result.isEmpty) {
+      final result = await output;
+      if (status != 0 || result.length != operations.length) {
         throw StateError('Registry operation failed');
       }
       return result;
@@ -813,51 +941,53 @@ final class _WindowsRegistry implements SaveRegistry {
   // Keep all dynamic inputs, including the save bytes, off the command line.
   static const _program = r'''
 $ErrorActionPreference = 'Stop'
-$r = [Console]::ReadLine() | ConvertFrom-Json
-$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($r.key, [bool]$r.write)
-if ($null -eq $k) {
-  if ($r.write) {throw 'Game key must exist'}
-  [Console]::Write('-')
-  exit 0
-}
-try {
-  $present = $k.GetValueNames() -contains $r.name
-  if ($present) {
-    $kind = [int]$k.GetValueKind($r.name)
-    if ($kind -notin 1,3,4) {throw 'Unsupported type'}
+$requests = [Console]::ReadLine() | ConvertFrom-Json
+foreach ($r in $requests) {
+  $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($r.key, [bool]$r.write)
+  if ($null -eq $k) {
+    if ($r.write) {throw 'Game key must exist'}
+    [Console]::WriteLine('-')
+    continue
   }
-  if ($r.write) {
-    if ($null -eq $r.value) {
-      $k.DeleteValue($r.name, $false)
-    } else {
-      $raw = [Convert]::FromBase64String($r.value)
-      if ($present -and ($kind -ne $raw[0])) {throw 'Type changed'}
-      $kind = [int]$raw[0]
-      $bytes = [byte[]]::new($raw.Length - 1)
-      [Array]::Copy($raw, 1, $bytes, 0, $bytes.Length)
-      switch ($kind) {
-        1 {$v = [Text.Encoding]::UTF8.GetString($bytes)}
-        3 {$v = $bytes}
-        4 {$v = [BitConverter]::ToInt32($bytes, 0)}
-        default {throw 'Unsupported type'}
+  try {
+    $present = $k.GetValueNames() -contains $r.name
+    if ($present) {
+      $kind = [int]$k.GetValueKind($r.name)
+      if ($kind -notin 1,3,4) {throw 'Unsupported type'}
+    }
+    if ($r.write) {
+      if ($null -eq $r.value) {
+        $k.DeleteValue($r.name, $false)
+      } else {
+        $raw = [Convert]::FromBase64String($r.value)
+        if ($present -and ($kind -ne $raw[0])) {throw 'Type changed'}
+        $kind = [int]$raw[0]
+        $bytes = [byte[]]::new($raw.Length - 1)
+        [Array]::Copy($raw, 1, $bytes, 0, $bytes.Length)
+        switch ($kind) {
+          1 {$v = [Text.Encoding]::UTF8.GetString($bytes)}
+          3 {$v = $bytes}
+          4 {$v = [BitConverter]::ToInt32($bytes, 0)}
+          default {throw 'Unsupported type'}
+        }
+        $k.SetValue($r.name, $v, [Microsoft.Win32.RegistryValueKind]$kind)
       }
-      $k.SetValue($r.name, $v, [Microsoft.Win32.RegistryValueKind]$kind)
+      [Console]::WriteLine('ok')
+    } elseif ($present) {
+      $v = $k.GetValue($r.name)
+      switch ($kind) {
+        1 {$bytes = [Text.Encoding]::UTF8.GetBytes($v)}
+        3 {$bytes = $v}
+        4 {$bytes = [BitConverter]::GetBytes([int]$v)}
+      }
+      if ($bytes.Length -gt 65536) {throw 'Too large'}
+      [Console]::WriteLine([Convert]::ToBase64String([byte[]](@($kind) + $bytes)))
+    } else {
+      [Console]::WriteLine('-')
     }
-    [Console]::Write('ok')
-  } elseif ($present) {
-    $v = $k.GetValue($r.name)
-    switch ($kind) {
-      1 {$bytes = [Text.Encoding]::UTF8.GetBytes($v)}
-      3 {$bytes = $v}
-      4 {$bytes = [BitConverter]::GetBytes([int]$v)}
-    }
-    if ($bytes.Length -gt 65536) {throw 'Too large'}
-    [Console]::Write([Convert]::ToBase64String([byte[]](@($kind) + $bytes)))
-  } else {
-    [Console]::Write('-')
+  } finally {
+    $k.Dispose()
   }
-} finally {
-  $k.Dispose()
 }
 ''';
 }
@@ -923,9 +1053,7 @@ class _Archive {
           p.equals(target, roots.marker) ||
           !names.add(lower) ||
           directories.contains(lower) ||
-          RegExp(
-            r'\.(exe|com|msi|bat|ps1|cmd|dll|lnk|vbs|sh|scr|url|desktop|so)$',
-          ).hasMatch(lower)) {
+          isUnsafeSaveExtension(lower)) {
         throw const FormatException('Unsafe save name');
       }
       for (var i = 1; i < parts.length; i++) {
@@ -939,27 +1067,20 @@ class _Archive {
   }
 
   static Future<_Archive?> read(_Locations roots) async {
-    final files = <String, File>{};
-    final seen = <String>{};
-    for (final root in roots.files.entries) {
-      await for (final file in root.value.list()) {
-        if (file is! File) {
-          throw const FormatException('Linked or invalid save file');
-        }
-        if (!seen.add(file.path)) continue;
-        final relative = p
-            .split(p.relative(file.path, from: root.value.path))
-            .join('/');
-        files['${root.key}/$relative'] = file;
-        if (files.length > _maxFiles) {
-          throw const FormatException('Too many save files');
-        }
-      }
-    }
+    final files = await roots.listFiles();
     final registry = <String, Uint8List>{};
+    final batch = switch (roots.store) {
+      final _WindowsRegistry store => await store.readAll(
+        roots.registry.values,
+      ),
+      _ => null,
+    };
+    var index = 0;
     for (final entry in roots.registry.entries) {
       final slot = entry.value;
-      final value = await roots.store!.read(slot.key, slot.name);
+      final value = batch == null
+          ? await roots.store!.read(slot.key, slot.name)
+          : batch[index++];
       if (value != null) {
         _validateRegistry(value);
         registry[entry.key] = value;
@@ -1009,7 +1130,7 @@ String _target(_Locations roots, String name) {
   final parts = name.split('/');
   final root = roots.files[parts.first]!.path;
   final target = p.joinAll([root, ...parts.skip(1)]);
-  if (!p.isWithin(root, target)) {
+  if (!p.isWithin(root, target) || roots.packaged.conflicts(target)) {
     throw const FormatException('Invalid save path');
   }
   return target;

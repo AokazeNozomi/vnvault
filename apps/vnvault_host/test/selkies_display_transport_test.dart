@@ -10,11 +10,17 @@ void main() {
   var enabled = true;
   var acknowledge = true;
   var current = 'websockets';
+  var polls = 0;
+  var tokenRevoked = false;
+  Object viewerId = 'old';
 
   setUp(() async {
     enabled = true;
     acknowledge = true;
     current = 'websockets';
+    polls = 0;
+    tokenRevoked = false;
+    viewerId = 'old';
     switches = [];
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     display = SelkiesDisplay(server.port, 'test-only');
@@ -25,7 +31,22 @@ void main() {
         request.headers.value(HttpHeaders.authorizationHeader),
         'Bearer test-only',
       );
-      if (request.uri.path == '/api/status') {
+      if (request.uri.path == '/api/tokens') {
+        expect(request.method, 'POST');
+        final body = jsonDecode(await utf8.decoder.bind(request).join());
+        expect(body, isEmpty);
+        tokenRevoked = true;
+        request.response.write('{}');
+      } else if (request.uri.path == '/api/sessions') {
+        expect(request.method, 'GET');
+        request.response.write(
+          jsonEncode({
+            'sessions': [
+              if (++polls == 1) {'id': viewerId, 'role': 'controller'},
+            ],
+          }),
+        );
+      } else if (request.uri.path == '/api/status') {
         expect(request.method, 'GET');
         request.response.write(
           jsonEncode({
@@ -78,5 +99,16 @@ void main() {
   test('refuses to attach if the host acknowledges a different mode', () async {
     acknowledge = false;
     await expectLater(display.selectTransport(webRtc: true), throwsStateError);
+  });
+
+  test('revoke waits for the previous viewer to leave the display', () async {
+    await display.replaceToken(null);
+    expect(tokenRevoked, isTrue);
+    expect(polls, 2);
+  });
+
+  test('rejects controllers without a usable identity', () async {
+    viewerId = '';
+    await expectLater(display.controllers(), throwsStateError);
   });
 }

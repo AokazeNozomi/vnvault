@@ -61,6 +61,16 @@ final class SelkiesDisplay implements Display {
     await _send('tokens', {
       ?token: {'role': 'controller', 'slot': null, 'mk_control': true},
     }).timeout(const Duration(seconds: 3));
+    if (token != null) return;
+    // Table replacement can precede socket closure. Never acknowledge a
+    // handoff while the previous client still has access to the display.
+    final deadline = Stopwatch()..start();
+    while ((await controllers()).isNotEmpty) {
+      if (deadline.elapsed >= const Duration(seconds: 2)) {
+        throw StateError('Display controller failed to disconnect');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
   }
 
   @override
@@ -72,7 +82,8 @@ final class SelkiesDisplay implements Display {
         .cast<Map<String, dynamic>>();
     return clients.map((entry) {
       final id = entry['id'];
-      if (entry['role'] != 'controller' || id == null) {
+      if (entry['role'] != 'controller' ||
+          !(id is int || id is String && id.isNotEmpty)) {
         throw StateError('Unexpected session');
       }
       return id.toString();

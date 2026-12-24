@@ -23,21 +23,26 @@ void main() {
       addTearDown(() async {
         connection?.close();
         await host.stdin.close();
-        await events.cancel();
         expect(await host.exitCode.timeout(const Duration(seconds: 10)), 0);
+        await events.cancel();
       });
 
-      Future<Map<String, dynamic>> next(String expected) async {
-        expect(
-          await events.moveNext().timeout(const Duration(seconds: 10)),
-          isTrue,
-        );
+      Future<Map<String, dynamic>> next(
+        String expected, {
+        Duration limit = const Duration(seconds: 10),
+      }) async {
+        expect(await events.moveNext().timeout(limit), isTrue);
         final message = jsonDecode(events.current) as Map<String, dynamic>;
         expect(message['state'], expected);
         return message;
       }
 
-      final pid = (await next('suspended'))['pid'] as int;
+      // A wrapper may need to start Xvfb and Selkies before the agent.
+      final initial = await next(
+        'suspended',
+        limit: const Duration(minutes: 1),
+      );
+      final pid = initial['pid'] as int;
       String? previous;
       for (var i = 0; i < 2; i++) {
         host.stdin.writeln('attach');
@@ -58,7 +63,13 @@ void main() {
         );
         connection = session;
         expect((await next('running'))['pid'], pid);
-        await received.future.timeout(const Duration(seconds: 8));
+        // The client allows up to 15 seconds for the initial keyframe.
+        await Future.any<void>([
+          received.future,
+          session.done.then<void>((_) {
+            throw StateError('Viewer disconnected before the first frame');
+          }),
+        ]).timeout(const Duration(seconds: 20));
         expect(session.hasInput, isTrue);
         if (i == 0) {
           session.close();
@@ -84,5 +95,6 @@ void main() {
       host.stdin.writeln('stop');
     },
     skip: command == null,
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 }
