@@ -1,0 +1,10 @@
+class: LibraryEntry
+table: library_entry
+fields:
+  folder: String
+  executable: String
+  title: String
+indexes:
+  library_entry_folder:
+    fields: folder
+    unique: true

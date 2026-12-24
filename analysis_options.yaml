@@ -7,3 +7,7 @@ analyzer:
   exclude:
     - '**/build/**'
     - '**/bindings.g.dart'
+    # Serverpod 4.2 generates dynamic deserialization and raw callbacks.
+    # The generated files are compiled by the server and RPC smoke tests.
+    - '**/vnvault_server/lib/src/generated/**'
+    - '**/vnvault_client/lib/src/protocol/**'

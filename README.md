@@ -12,6 +12,8 @@ This Dart workspace builds a desktop probe for live Selkies WebSocket sessions a
 | [gstreamer_flutter](packages/gstreamer_flutter/) | Native packet playback and Flutter texture registration |
 | [stream_probe](apps/stream_probe/) | Desktop diagnostics and integration tests |
 | [vnvault_host](apps/vnvault_host/) | Linux process suspension and controller handoff on a dedicated Selkies instance |
+| [vnvault_server](apps/vnvault_server/) | PostgreSQL library import and headless read-only RPC |
+| [vnvault_client](packages/vnvault_client/) | Generated Serverpod client |
 
 Use Flutter 3.50 or later with Dart 3.14 and the [native GStreamer prerequisites](packages/gstreamer_flutter/README.md#native-prerequisites). Run from the repository root.
 
@@ -28,7 +30,7 @@ For remote playback choose **Connect to Selkies**, enter the full `wss://host/ap
 
 ### Tests
 
-Run these commands after resolving dependencies at the root. The first two suites run without a native GStreamer installation.
+Run these commands after resolving dependencies at the root. The Dart and Flutter unit tests run without a native GStreamer installation. With Docker available, run `dart tool/check_server.dart` at the root for an isolated PostgreSQL import and API smoke test.
 
 ```sh
 cd packages/selkies_dart

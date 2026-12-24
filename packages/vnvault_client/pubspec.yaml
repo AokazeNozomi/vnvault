@@ -1,0 +1,11 @@
+name: vnvault_client
+description: Generated VNVault Serverpod RPC client.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  http: ^1.5.0
+  serverpod_client: 4.2.0

@@ -12,8 +12,9 @@ VNVault is a self-hosted visual novel library and gamepad-first launcher. A play
 | [gstreamer_flutter](../packages/gstreamer_flutter/README.md) | Windows Direct3D 11 and software H.264 decoding, Flutter texture lifecycle and silent Opus packet submission | Audible playback, synchronization, latency, GPU texture sharing and device compatibility |
 | [stream_probe](../apps/stream_probe/lib/main.dart) | Local test pattern and live 1280×800 X11 desktop on Windows with Direct3D 11 | Real game compatibility, Steam Deck Gaming Mode and Wi-Fi behaviour |
 | [vnvault_host](../apps/vnvault_host/README.md) | Linux process group pause, resume, token rotation and revocation on a dedicated Selkies 2.3.1 display with xclock | Wine and Proton process trees, graphics and audio, authenticated device handoff, isolation and recovery |
+| [vnvault_server](../apps/vnvault_server/README.md) and generated client | AOT Linux launch, PostgreSQL migration, directory scan, headless reader authentication, health route and paginated library RPC | Browser authentication, proxy and rate-limit controls, isolation review, production packaging |
 
-The initial prototype passed nine tests. The live streaming and host suites extend this to 23 with the optional integrations enabled. The Linux Flutter adapter passed a C++ syntax check under WSL. The Linux supervisor ran as an AOT executable in a disposable container. The iOS adapter is experimental and has no device validation. The [README](../README.md) describes how to run the probe.
+The initial prototype passed nine tests. The streaming and host suites extend this to 23 with the optional integrations enabled. The server adds three Linux tests and a Docker smoke check. The Linux Flutter adapter passed a C++ syntax check under WSL. The Linux supervisor ran as an AOT executable in a disposable container. The iOS adapter is experimental and has no device validation. The [README](../README.md) describes how to run the probe.
 
 ## Player experience
 

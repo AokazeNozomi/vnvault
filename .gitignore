@@ -6,6 +6,8 @@ Thumbs.db
 *.swp
 
 # Secrets & local env
+**/config/passwords.yaml
+**/config/passwords.*.yaml
 .env
 .env.*
 !.env.example
