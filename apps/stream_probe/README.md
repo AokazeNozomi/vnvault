@@ -31,3 +31,29 @@ Both host variables accept a full `wss://host/api/websockets` URL. The script re
 Use the same host, device, screen size and access point. Repeat a still scene, scrolling dialogue, an animated transition and a movie on each transport. For WebSockets record the sampled incoming bitrate, compressed video and audio queue depths and cumulative rejected packets. For WebRTC record inbound RTP payload bitrate, dropped frames and concealed audio samples where the platform reports them. Protocol counters measure different stages and exclude some network overhead.
 
 Measure input-to-display delay and audio/video drift against a shared external reference. Repeat with each supported host audio frame duration. Record the decoder, display refresh, signal strength, interruptions and device power draw. Keep all recordings and logs free of credentials and private media. The live status counters alone cannot establish latency or lip sync.
+
+### Capturing comparison data
+
+1. Set `VNVAULT_PROBE_DIRECTORY` to an existing, private absolute directory outside the checkout. Leave it unset for normal use. Only the probe writes measurements. The launcher keeps no log.
+2. Connect to a disposable session in the probe. Run one workload at a fixed resolution and disconnect. Repeat on the other transport using the same host, access point, display and controller. Repeat for each supported Opus frame duration. The Windows live integration tests also write recordings when the variable is set.
+3. Keep the resulting `probe-*.json` files intact. Each contains up to the latest 2,400 half-second samples and a count of older samples discarded. The records exclude endpoints, credentials, input and media. A recording starts after video appears. The comparison needs at least two samples.
+4. For each run with external measurements, create an adjacent file named after the full recording filename plus `.observations.json`. For example, pair `probe-123.json` with `probe-123.json.observations.json`. The following example uses synthetic values to show the format.
+
+```json
+{
+  "scene": "scroll",
+  "opusMs": 5,
+  "signalDbm": -55,
+  "watts": 11.2,
+  "refreshHz": 60,
+  "audioInterruptions": 0,
+  "inputToDisplayMs": [54, 67, 71, 56],
+  "avOffsetMs": [-8, 12, 10]
+}
+```
+
+Use `static`, `scroll`, `transition` or `movie` for the scene. Set `opusMs` to 5 or 10 after verifying the host configuration. For an actual comparison, repeat inputs across the scene and collect enough observations to estimate the tail. Enter audio minus video offsets in chronological order, with positive values for late audio. Review the entire offset series for drift.
+
+From `apps/stream_probe` run `dart run tool/compare.dart /path/to/probe-123.json /path/to/probe-456.json`. The command prints one JSON summary per run in argument order. It reports traffic between the first and last sample, peak sampled queue depths, and counter differences within that window. Counters missing or reset during the interval have null differences. A changing resolution or mixed transport invalidates a comparison. The two video drop counters describe different stages.
+
+The optional observations add the median and nearest-rank p95 input delay, maximum absolute A/V offset, change from first to last offset, interruptions and the two proposed budget checks. Inspect dropouts and trends independently. Without observations, `external` remains null. A successful command only confirms the input files were processed.

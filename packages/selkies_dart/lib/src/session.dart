@@ -16,7 +16,13 @@ final class _UpgradeClient implements HttpClient {
 
 /// Open a fresh controller connection and decoder for each attachment.
 final class SelkiesSession {
-  SelkiesSession._(this._socket, this._accept, this._audio, this._secure) {
+  SelkiesSession._(
+    this._socket,
+    this._accept,
+    this._audio,
+    this._secure,
+    this._keyframeTimeout,
+  ) {
     _socket.pingInterval = const Duration(seconds: 10);
     _socket.listen(
       _receive,
@@ -36,6 +42,7 @@ final class SelkiesSession {
     });
     _socket.add('SETTINGS,$settings');
     _socket.add(_audio ? 'START_AUDIO' : 'STOP_AUDIO');
+    _waitForKeyframe();
     _tick = Timer.periodic(
       const Duration(milliseconds: 250),
       (_) => _heartbeat(),
@@ -43,6 +50,8 @@ final class SelkiesSession {
   }
 
   /// Use a full /api/websockets URL and either Basic credentials or a token.
+  /// [keyframeTimeout] applies to startup and recovery after a stream reset
+  /// or rejected video frame. A healthy static picture has no idle deadline.
   static Future<SelkiesSession> connect(
     Uri endpoint, {
     required bool Function(MediaPacket packet) accept,
@@ -50,20 +59,31 @@ final class SelkiesSession {
     String username = '',
     String password = '',
     bool audio = true,
+    Duration keyframeTimeout = const Duration(seconds: 15),
   }) async {
+    if (keyframeTimeout <= Duration.zero) {
+      throw ArgumentError.value(keyframeTimeout, 'keyframeTimeout');
+    }
     final socket = await _upgrade(
       endpoint,
       token: token,
       username: username,
       password: password,
     );
-    return SelkiesSession._(socket, accept, audio, token.isNotEmpty);
+    return SelkiesSession._(
+      socket,
+      accept,
+      audio,
+      token.isNotEmpty,
+      keyframeTimeout,
+    );
   }
 
   final WebSocket _socket;
   final bool Function(MediaPacket) _accept;
   final bool _audio;
   final bool _secure;
+  final Duration _keyframeTimeout;
   final _parser = SelkiesMediaParser();
   final _ended = Completer<String>();
   final _clock = Stopwatch()..start();
@@ -72,12 +92,14 @@ final class SelkiesSession {
   });
   late final Timer _tick;
 
-  bool _needKey = true;
+  Timer? _keyframeDeadline;
+  bool _explicitAccess = false;
   int _lastRequest = -1000;
   int? _frame;
   int _receivedAt = 0;
 
-  int _bytes = 0, _frames = 0, _opus = 0, _drops = 0;
+  int _bytes = 0, _frames = 0, _opus = 0, _requests = 0;
+  int _videoDrops = 0, _audioDrops = 0;
   Future<String> get done => _ended.future;
   bool get hasInput => controls.hasInput;
   int get width => controls.width;
@@ -85,23 +107,36 @@ final class SelkiesSession {
   int get receivedBytes => _bytes;
   int get acceptedFrames => _frames;
   int get audioPackets => _opus;
-  int get droppedPackets => _drops;
+  int get droppedPackets => _videoDrops + _audioDrops;
+  int get droppedVideoFrames => _videoDrops;
+  int get droppedAudioPackets => _audioDrops;
+  int get keyframeRequests => _requests;
+  bool get waitingForKeyframe => _keyframeDeadline != null;
+
+  void _waitForKeyframe() {
+    // Repeated rejected deltas must never extend the recovery deadline.
+    _keyframeDeadline ??= Timer(_keyframeTimeout, () {
+      _finish('Timed out waiting for H.264 video');
+    });
+  }
 
   void _receive(dynamic data) {
     if (_ended.isCompleted) return;
     try {
       if (data is String) {
-        if (data == 'MODE websockets' && !_secure) {
+        if (data == 'MODE websockets' && !_secure && !_explicitAccess) {
           // Legacy controller connections do not receive MK_ACCESS.
           controls.grant(true);
         } else if (data.startsWith('MK_ACCESS,')) {
+          _explicitAccess = true;
           controls.grant(data == 'MK_ACCESS,1');
         } else if (data.startsWith('KILL ') || data == 'MODE webrtc') {
           _finish('Host ended WebSocket playback');
         } else if (data.startsWith('PIPELINE_RESETTING ')) {
           _parser.reset();
           _frame = null;
-          _needKey = true;
+          _waitForKeyframe();
+          requestKeyframe();
         }
         return;
       }
@@ -112,13 +147,14 @@ final class SelkiesSession {
         _frame = packet.id;
         _receivedAt = _clock.elapsedMilliseconds;
         _ack();
-        if ((_needKey && !packet.keyFrame) || !_accept(packet)) {
-          _drops++;
-          _needKey = true;
-          _requestKey();
+        if ((waitingForKeyframe && !packet.keyFrame) || !_accept(packet)) {
+          _videoDrops++;
+          _waitForKeyframe();
+          requestKeyframe();
           return;
         }
-        _needKey = false;
+        _keyframeDeadline?.cancel();
+        _keyframeDeadline = null;
         controls.width = packet.width;
         controls.height = packet.height;
         _frames++;
@@ -126,7 +162,7 @@ final class SelkiesSession {
         if (_accept(packet)) {
           _opus++;
         } else {
-          _drops++;
+          _audioDrops++;
         }
       }
     } on FormatException {
@@ -143,22 +179,27 @@ final class SelkiesSession {
     );
   }
 
-  void _requestKey() {
-    if (_clock.elapsedMilliseconds - _lastRequest < 1000) return;
+  /// Ask for a fresh frame when the decoder received data but produced
+  /// no picture. Share the same rate limit as packet-loss recovery.
+  void requestKeyframe() {
+    if (_ended.isCompleted ||
+        _socket.readyState != WebSocket.open ||
+        _clock.elapsedMilliseconds - _lastRequest < 1000) {
+      return;
+    }
     _lastRequest = _clock.elapsedMilliseconds;
+    _requests++;
     _socket.add('REQUEST_KEYFRAME');
   }
 
   void _heartbeat() {
     if (_ended.isCompleted) return;
-    if (_frames == 0 && _clock.elapsed.inSeconds >= 15) {
-      _finish('Timed out waiting for H.264 video');
-      return;
-    }
     if (_frame != null && _clock.elapsedMilliseconds - _receivedAt >= 250) {
       _ack();
     }
-    if (_needKey && _clock.elapsedMilliseconds >= 1000) _requestKey();
+    if (waitingForKeyframe && _clock.elapsedMilliseconds >= 1000) {
+      requestKeyframe();
+    }
     controls.heartbeat();
   }
 
@@ -170,7 +211,8 @@ final class SelkiesSession {
   void _finish(String reason) {
     if (_ended.isCompleted) return;
     _tick.cancel();
-    releaseInput();
+    _keyframeDeadline?.cancel();
+    _keyframeDeadline = null;
     controls.grant(false);
     _parser.reset();
     _ended.complete(reason);

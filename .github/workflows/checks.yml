@@ -42,7 +42,7 @@ jobs:
           done
       - name: Flutter tests
         run: |
-          for project in packages/gstreamer_flutter apps/vnvault_admin apps/vnvault; do
+          for project in packages/gstreamer_flutter apps/stream_probe apps/vnvault_admin apps/vnvault; do
             (cd "$project" && flutter test --no-pub)
           done
       - name: Preserve screen comparisons

@@ -54,20 +54,16 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $runtime 'libexec/gstreamer-1.0/gst-plugin-scanner.exe') -Destination $scanner
 
-    # The runtime MSI omits most notices. Fetch the corresponding upstream
-    # texts by pinned digest and keep their origins alongside the archive.
+    # The runtime MSI omits most notices. Ship independently verified copies
+    # so assembling a release does not depend on third-party site uptime.
     Copy-Item -LiteralPath $manifest -Destination $notices
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package-notices.md') -Destination (Join-Path $stage 'README.md')
-    $spec.licenses | ForEach-Object -Parallel {
-        $file = Join-Path $using:notices ($_.name + '.txt')
-        & curl.exe --fail --silent --show-error --location --retry 3 --max-time 90 --output $file $_.url
-        if ($LASTEXITCODE -ne 0) { throw "Missing notice for $($_.name)" }
-    } -ThrottleLimit 4
     foreach ($license in $spec.licenses) {
-        $file = Join-Path $notices ($license.name + '.txt')
+        $file = Join-Path $PSScriptRoot ("licenses/" + $license.name + '.txt')
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $license.sha256) {
             throw "License digest mismatch for $($license.name)"
         }
+        Copy-Item -LiteralPath $file -Destination $notices
     }
 
     $candidate = Join-Path $work 'candidate.zip'

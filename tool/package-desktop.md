@@ -6,7 +6,8 @@ registrants. The scripts do this by default. The
 [desktop workflow](../.github/workflows/desktop.yml) builds both x64 targets,
 runs the launcher test suite and stores unsigned archives with SHA-256 files.
 Windows includes a relocatable GStreamer runtime. Linux uses the target
-system's GStreamer installation.
+system's GStreamer installation. The optional SteamOS helper adds matching
+plugins inside the extracted bundle.
 
 If several Flutter builds share a Pub cache, run `flutter pub get` in
 `apps/vnvault`, then run `./tool/package-webrtc.ps1` from the repository root
@@ -70,9 +71,74 @@ isolated home directory. It does not need a library or account. The workflow
 also runs the separate [encrypted storage check](../docs/privacy.md#lock-and-recovery).
 
 Extract the archive in an empty directory, preserving permissions, and run
-`./vnvault`. The target system needs compatible GTK and GStreamer shared
-libraries and plugins. For SteamOS, test in Gaming Mode as well as desktop
-mode. The package does not install host software or add a Steam shortcut.
+`./vnvault` on a configured Linux desktop. The target system needs compatible
+GTK and GStreamer shared libraries and plugins.
+
+### Steam Deck
+
+Use [SteamOS setup](../docs/linux.md#prepare-a-steam-deck) on the device.
+The archive includes `vnvault-deck` and the probe's small H.264 test frame.
+The helper stages a private UMU launcher and both decoders, records package
+versions and digests in `.deck-runtime/packages.txt` and activates them only
+after verification. Keep this device-local directory out of distributed builds.
+
+Run the following from a trusted checkout on the Deck, or transfer the test
+script alongside the archive and its checksum. The test needs SteamOS, an
+internet connection, KWin, Xwayland, D-Bus, xdotool, xwininfo and a working
+render node. It uses a temporary home, prefix and virtual desktop under
+`/tmp`. Close other resource-intensive workloads first.
+
+```sh
+bash tool/test-steamdeck.sh /path/to/vnvault-linux-x64.tar.gz
+```
+
+The test checks a linked runtime rejection and an interrupted setup, then
+performs a real installation, moves the test bundle, verifies offline reuse
+and checks the launcher's inherited paths. It opens the offline library with
+simulated keyboard input, verifies both databases and closes cleanly. To also
+verify a Windows command writes a file through UMU, pass two more arguments,
+the path to a trusted GE-Proton build and an existing UMU Steam Runtime 3
+directory. The test copies the runtime into its temporary home.
+
+```sh
+bash tool/test-steamdeck.sh /path/to/vnvault-linux-x64.tar.gz \
+  /path/to/GE-Proton "$HOME/.local/share/umu/steamrt3"
+```
+
+These checks leave Steam unchanged. Test the physical controller and
+Gaming Mode separately with the configured launcher.
+
+### Linux streaming probe
+
+The desktop workflow uploads a separate `vnvault-stream-probe-Linux-x64`
+artifact. It includes the probe's own Linux archive and digest. To build
+and check the same artifact locally, reuse the Linux build environment above.
+
+```sh
+bash tool/package-linux.sh --stream-probe
+bash tool/test-linux-package.sh --stream-probe
+```
+
+Extract the workflow artifact or copy both output files from
+`apps/stream_probe/build/packages` to the Deck. In the directory containing
+the tarball, set `launcher` to the absolute path of the verified VNVault
+bundle where you already ran `./vnvault-deck --setup`. Run the following
+from Desktop Mode with a fresh destination.
+
+```sh
+launcher="$HOME/Applications/VNVault"
+"$launcher/vnvault-deck" --check
+sha256sum -c stream_probe-linux-x64.tar.gz.sha256
+mkdir -m 700 probe
+tar -xzf stream_probe-linux-x64.tar.gz -C probe
+GST_PLUGIN_PATH_1_0="$launcher/.deck-runtime/plugins" ./probe/stream_probe
+```
+
+Select **Test hardware**, then **Test software**. Expect a colored test
+pattern and rising decoded frame count for `vah264dec` and `avdec_h264`
+respectively. Choose **Connect to Selkies** for the
+[live checks](../apps/stream_probe/README.md). The CI first-frame check
+only confirms startup under Xvfb. It cannot certify hardware playback.
 
 ## Qualification
 

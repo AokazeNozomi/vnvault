@@ -1,6 +1,24 @@
 # Linux and Steam Deck setup
 
-Add the launcher as a single non-Steam shortcut. Keep the extracted bundle intact. Start in Desktop Mode and verify the executable can reach the server before testing Gaming Mode. Map the directional pad, confirm and back to arrows, Enter and Escape in Steam Input. Leave any existing Steam game directories and manifests alone.
+Extract the Linux x64 archive into a fresh user-owned directory outside Steam. Keep the bundle intact. On a desktop distribution with GTK 3, GStreamer plugins and UMU already installed, launch `./vnvault`.
+
+## Prepare a Steam Deck
+
+In Desktop Mode, open a terminal in the extracted directory. Use your normal account. The first command needs internet access on its first run.
+
+```sh
+./vnvault-deck --setup
+./vnvault-deck --check
+./vnvault-deck
+```
+
+Setup uses the Deck's local package index to find matching GStreamer VA-API and libav plugins, UMU and its Python dependencies. It downloads the selected packages over HTTPS, checks their SHA-256 digests and SteamOS signatures, and stages just the needed files inside this bundle. It leaves the system image, installed packages, shell profile and Steam files alone.
+
+Both checks print the UMU version and decode a 1280×800 test frame through `avdec_h264` and `vah264dec`. Look for both decoder confirmations. These checks run offline once setup succeeds. A separate network connection may be needed for UMU to fetch a missing Steam Linux Runtime or Proton version when you first launch a game.
+
+If package versions, signatures or playback checks fail, keep the existing bundle. Check the installed SteamOS update and retry in a fresh extraction. After a SteamOS update, rerun `--check` before playing. Avoid copying `.deck-runtime` between devices or operating system versions.
+
+Launch the app from `vnvault-deck` so it can find the private tools. Check your library connection first. Add **only that launcher** as a non-Steam shortcut, with the extracted directory as the working directory. Leave Steam's compatibility override off for this native Linux launcher. Map the directional pad, confirm and back to arrows, Enter and Escape in Steam Input. Test in Gaming Mode with the controller.
 
 ## Choose a runner
 
@@ -15,6 +33,8 @@ The Linux bundle includes `prepare-prefix.sh`. Run it against an initialized, de
 ```sh
 ./prepare-prefix.sh /absolute/game-prefix --check
 ```
+
+On SteamOS you can include the bundle's private UMU in that check with `PATH="$PWD/.deck-runtime/bin:$PATH" ./prepare-prefix.sh /absolute/game-prefix --check`. The assignment lasts for that command only.
 
 For missing Japanese text, enable the game's Japanese locale setting and check that the runner sees the locale. Install a suitable font that you have permission to use. The helper accepts a local font file and refuses to overwrite an existing font.
 

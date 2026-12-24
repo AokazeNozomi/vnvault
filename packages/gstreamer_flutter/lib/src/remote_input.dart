@@ -18,6 +18,7 @@ class RemoteInput extends StatefulWidget {
 class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   final _focus = FocusNode();
   int? _pointer;
+  int? _generation;
   String? _device;
   late final StreamSubscription<NormalizedGamepadEvent> _pads;
   late final StreamSubscription<GamepadConnectionEvent> _disconnects;
@@ -26,6 +27,7 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   void _pad(NormalizedGamepadEvent event) {
     final session = widget.session;
     if (!_active || !_focus.hasFocus || !session.hasInput) return;
+    _checkGeneration();
     if ((_device ??= event.gamepadId) != event.gamepadId) return;
     final value = event.value;
     final axis = event.axis;
@@ -90,15 +92,30 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   }
 
   @override
+  void didUpdateWidget(RemoteInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.session != oldWidget.session) {
+      _release(oldWidget.session);
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (!_active) _release();
   }
 
-  void _release() {
+  void _release([SelkiesControls? previous]) {
     _device = null;
     _pointer = null;
-    widget.session.releaseInput();
+    (previous ?? widget.session).releaseInput();
+  }
+
+  void _checkGeneration() {
+    if (_generation == widget.session.inputGeneration) return;
+    _generation = widget.session.inputGeneration;
+    _pointer = null;
+    _device = null;
   }
 
   @override
@@ -123,13 +140,22 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
         _symbols[key] ??
         (key.keyId >= 32 && key.keyId <= 255 ? key.keyId : null);
     if (symbol == null) return KeyEventResult.ignored;
+    // Repeats are handled by the host. A repeat after a fresh grant could
+    // otherwise resurrect an input held by the previous controller.
+    if (event is KeyRepeatEvent) return KeyEventResult.handled;
     widget.session.key(symbol, down: event is! KeyUpEvent);
     return KeyEventResult.handled;
   }
 
   void _move(PointerEvent event) {
     if (!_active) return;
-    if (_pointer != null && _pointer != event.pointer) return;
+    _checkGeneration();
+    // A continued drag after focus loss must not press a button again.
+    if (event is PointerHoverEvent) {
+      if (!_focus.hasFocus || _pointer != null) return;
+    } else if (_pointer != event.pointer) {
+      return;
+    }
     final size = context.size!;
     if (size.isEmpty) return;
     final stream = widget.session;
@@ -152,6 +178,8 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
     child: Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: (event) {
+        if (!_active || !widget.session.hasInput) return;
+        _checkGeneration();
         _focus.requestFocus();
         _pointer ??= event.pointer;
         _move(event);
@@ -162,7 +190,9 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
         _move(event);
         if (_pointer == event.pointer) _pointer = null;
       },
-      onPointerCancel: (_) => _release(),
+      onPointerCancel: (event) {
+        if (_pointer == event.pointer) _release();
+      },
       child: widget.child,
     ),
   );

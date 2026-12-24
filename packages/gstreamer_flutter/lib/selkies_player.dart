@@ -4,9 +4,11 @@ import 'package:flutter/widgets.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
 import 'gstreamer_flutter.dart';
+import 'src/playback_sample.dart';
 import 'src/remote_input.dart';
 import 'src/web_rtc.dart';
 
+export 'src/playback_sample.dart' show PlaybackSample;
 export 'src/remote_input.dart' show RemoteInput;
 
 /// Mount inside a bounded area. Use a new key when switching session or transport.
@@ -23,6 +25,7 @@ class SelkiesPlayer extends StatefulWidget {
     this.software = false,
     this.audio = true,
     this.onStatus,
+    this.onSample,
   });
   final Uri endpoint;
   final String token;
@@ -33,6 +36,10 @@ class SelkiesPlayer extends StatefulWidget {
   final bool audio;
   final ValueChanged<String> onDisconnected;
   final ValueChanged<String>? onStatus;
+
+  /// Optional diagnostics at most twice per second, without media, input,
+  /// credentials or endpoint information. No samples are retained here.
+  final ValueChanged<PlaybackSample>? onSample;
 
   @override
   State<SelkiesPlayer> createState() => _SelkiesPlayerState();
@@ -48,6 +55,9 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
   bool _polling = false;
   int _bytes = 0;
   final _interval = Stopwatch()..start();
+  final _elapsed = Stopwatch()..start();
+  final _decoderWait = Stopwatch();
+  int _acceptedFrames = 0, _decodedFrames = 0;
 
   String _rate(int bytes) {
     final elapsed = _interval.elapsedMilliseconds;
@@ -132,16 +142,33 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
       final rtc = _rtc;
       if (rtc != null) {
         rtc.refreshSize();
-        final stats = widget.onStatus == null || !rtc.hasVideo
+        final stats =
+            (widget.onStatus == null && widget.onSample == null) ||
+                !rtc.hasVideo
             ? null
             : await rtc.statistics();
         if (_stopped) return;
         final counters = [
-          if (stats != null) _rate(stats.bytes),
+          if (stats?.bytes case final int bytes) _rate(bytes),
           if (stats?.dropped case final int dropped) ' · $dropped dropped',
           if (stats?.concealed case final int total)
             ' · $total concealed samples',
         ].join();
+        if (rtc.hasVideo) {
+          widget.onSample?.call(
+            PlaybackSample(
+              elapsedMs: _elapsed.elapsedMilliseconds,
+              webRtc: true,
+              width: rtc.controls.width,
+              height: rtc.controls.height,
+              receivedBytes: stats?.bytes,
+              decoder: stats?.decoder,
+              decodedFrames: stats?.decoded,
+              droppedVideoFrames: stats?.dropped,
+              concealedSamples: stats?.concealed,
+            ),
+          );
+        }
         widget.onStatus?.call(
           !rtc.hasVideo
               ? 'Connecting to WebRTC'
@@ -151,13 +178,48 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
         final stream = _session!;
         final count = await _decoder!.decodedFrames;
         if (_stopped) return;
-        final depth = widget.onStatus == null
+        // A static scene may send only one frame. Some decoders need more
+        // input before presenting it. Do not time out a healthy still image.
+        if (count != _decodedFrames) {
+          _decoderWait
+            ..stop()
+            ..reset();
+        } else if (stream.acceptedFrames != _acceptedFrames) {
+          _decoderWait.start();
+        }
+        _decodedFrames = count;
+        _acceptedFrames = stream.acceptedFrames;
+        if (_decoderWait.elapsed.inSeconds >= 15) {
+          await _stop('The decoder did not produce video.');
+          return;
+        }
+        if (_decoderWait.elapsedMilliseconds >= 500) stream.requestKeyframe();
+        final depth = widget.onStatus == null && widget.onSample == null
             ? null
             : await _decoder!.queueDepth;
         if (_stopped) return;
         final queues = depth == null
             ? ''
             : ' · queued V ${depth.video} A ${depth.audio}';
+        if (count > 0) {
+          widget.onSample?.call(
+            PlaybackSample(
+              elapsedMs: _elapsed.elapsedMilliseconds,
+              webRtc: false,
+              width: stream.width,
+              height: stream.height,
+              receivedBytes: stream.receivedBytes,
+              decoder: _decoder!.decoder,
+              decodedFrames: count,
+              droppedVideoFrames: stream.droppedVideoFrames,
+              audioPackets: stream.audioPackets,
+              droppedAudioPackets: stream.droppedAudioPackets,
+              keyframeRequests: stream.keyframeRequests,
+              queuedVideo: depth?.video,
+              queuedAudio: depth?.audio,
+            ),
+          );
+        }
         widget.onStatus?.call(
           '${_decoder!.decoder} · ${stream.width}×${stream.height} · '
           '$count frames · ${stream.audioPackets} Opus$queues${_rate(stream.receivedBytes)} · '
@@ -188,7 +250,8 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(_stop('Playback closed in the background.'));
     }

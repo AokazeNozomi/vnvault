@@ -18,16 +18,32 @@ final class RtcStream {
   bool _secure = false;
   bool initialized = false;
   bool get hasVideo => _renderer.videoWidth > 0 && _renderer.videoHeight > 0;
-  Future<({int bytes, int? dropped, int? concealed})?> statistics() async {
+  Future<
+    ({int? bytes, int? dropped, int? concealed, int? decoded, String? decoder})?
+  >
+  statistics() async {
     final peer = _peer;
     if (peer == null || _closed) return null;
     try {
-      var bytes = 0;
-      int? dropped, concealed;
+      int? bytes, dropped, concealed, decoded;
+      String? decoder;
       for (final report in await peer.getStats()) {
         if (report.type != 'inbound-rtp') continue;
-        int? count(String key) => int.tryParse('${report.values[key]}');
-        bytes += count('bytesReceived') ?? 0;
+        int? count(String key) {
+          final value = report.values[key];
+          if (value is num && value.isFinite) return value.toInt();
+          return int.tryParse('$value');
+        }
+
+        if (count('bytesReceived') case final int value) {
+          bytes = (bytes ?? 0) + value;
+        }
+        if (count('framesDecoded') case final int value) {
+          decoded = (decoded ?? 0) + value;
+          if (report.values['decoderImplementation'] case final String name) {
+            decoder = name;
+          }
+        }
         if (count('framesDropped') case final int value) {
           dropped = (dropped ?? 0) + value;
         }
@@ -35,7 +51,13 @@ final class RtcStream {
           concealed = (concealed ?? 0) + value;
         }
       }
-      return (bytes: bytes, dropped: dropped, concealed: concealed);
+      return (
+        bytes: bytes,
+        dropped: dropped,
+        concealed: concealed,
+        decoded: decoded,
+        decoder: decoder,
+      );
     } on Object {
       // Some native peers omit counters. Playback does not depend on them.
       return null;
@@ -70,7 +92,8 @@ final class RtcStream {
     }
     _peer = peer;
     peer.onConnectionState = (state) {
-      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
+          state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
           state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
         _finish('WebRTC transport failed.');
       }
@@ -94,7 +117,7 @@ final class RtcStream {
       username: username,
       password: password,
     );
-    if (_closed) {
+    if (_ended.isCompleted) {
       signal.close();
       return;
     }
@@ -156,10 +179,11 @@ final class RtcStream {
   void _onChannel(RTCDataChannel channel) {
     // Selkies also opens an unordered channel for optional pointer updates.
     // All button releases and keyboard changes need the reliable channel.
-    if (_closed || channel.label == 'pointer') return;
+    if (_ended.isCompleted || channel.label == 'pointer') return;
     _channel = channel;
     var opened = false;
     void onState(RTCDataChannelState state) {
+      if (_ended.isCompleted || channel != _channel) return;
       if (state == RTCDataChannelState.RTCDataChannelOpen && !opened) {
         opened = true;
         if (!_secure) controls.grant(true);
@@ -172,7 +196,10 @@ final class RtcStream {
     }
 
     channel.onMessage = (message) {
-      if (_closed || message.isBinary || message.text.length > 1024 * 1024) {
+      if (_ended.isCompleted ||
+          channel != _channel ||
+          message.isBinary ||
+          message.text.length > 1024 * 1024) {
         return;
       }
       try {
@@ -218,17 +245,17 @@ final class RtcStream {
   }
 
   void _finish(String reason) {
-    if (!_ended.isCompleted) _ended.complete(reason);
+    if (_ended.isCompleted) return;
+    _deadline?.cancel();
+    _heartbeat?.cancel();
+    controls.grant(false);
+    _ended.complete(reason);
   }
 
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
     _finish('Disconnected');
-    _deadline?.cancel();
-    _heartbeat?.cancel();
-    controls.releaseInput();
-    controls.grant(false);
     _signal?.close();
     try {
       // flutter_webrtc drains every data channel (including the optional

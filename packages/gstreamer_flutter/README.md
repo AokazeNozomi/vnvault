@@ -38,6 +38,8 @@ Import `package:gstreamer_flutter/selkies_player.dart`. Place `SelkiesPlayer` in
 
 The default transport uses the packet player above. A deliberate `webRtc: true` selection uses the native Flutter WebRTC renderer and its own codecs. The host must already serve WebRTC and expose reachable ICE candidates. The client does not switch host mode or query external STUN servers. The `software` override applies only to WebSocket playback.
 
-The widget forwards focused keyboard, pointer, touch and standard gamepad events. The host must support a virtual controller for gamepad input. Losing focus releases held inputs. A paused app closes the local attachment. Host-side session suspension and vault locking remain responsibilities of the launcher.
+The widget forwards focused keyboard, pointer, touch and standard gamepad events. The host must support a virtual controller for gamepad input. Focus loss, controller revocation and changing sessions release held inputs. A hidden or paused app closes the local attachment. Host-side session suspension and vault locking remain responsibilities of the launcher.
+
+Pass an optional `onSample` callback for structured playback counters. Each `PlaybackSample` describes one attachment and excludes media, input, credentials and endpoints. Missing native counters are null. The widget does not store samples or write files. See the [probe comparison guide](../../apps/stream_probe/README.md#capturing-comparison-data) for export and external measurements.
 
 After editing `native/packet.h`, regenerate bindings from this package with `dart run ffigen --config ffigen.yaml` and a local libclang installation.

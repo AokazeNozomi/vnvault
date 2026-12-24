@@ -9,15 +9,18 @@ final class SelkiesControls {
   bool _pad = false;
   bool _allowed = false;
   bool get hasInput => _allowed;
+  int _inputGeneration = 0;
+
+  /// Changes when held input is cleared. A gesture from a previous owner
+  /// must not be interpreted as a fresh press after a new grant.
+  int get inputGeneration => _inputGeneration;
   int width = 1280;
   int height = 800;
 
   void grant(bool allowed) {
-    if (!allowed) {
-      _keys.clear();
-      _pad = false;
-      _mask = 0;
-    }
+    // Give the host a chance to neutralize a held button before dropping
+    // local ownership. The host still owns cleanup on abrupt network loss.
+    if (!allowed && _allowed) releaseInput();
     _allowed = allowed;
   }
 
@@ -64,6 +67,7 @@ final class SelkiesControls {
   }
 
   void releaseInput() {
+    _inputGeneration++;
     if (_allowed) {
       if (_mask != 0) pointer(_x, _y, 0);
       if (_keys.isNotEmpty) _send('kr');

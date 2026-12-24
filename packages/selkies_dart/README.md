@@ -18,6 +18,10 @@ Use `SelkiesSignaling.connect` for an explicitly selected WebRTC session. Pass t
 
 `SelkiesControls` implements the common keyboard, pointer and controller protocol. It exposes one standard gamepad in slot zero with four axes and seventeen buttons. Grant input only on an authorized connection. Call `heartbeat` while attached, `releaseInput` on focus loss and `unplug` on controller removal. The WebSocket session manages the heartbeat and access state for you.
 
+If video is rejected under backpressure or the host resets its pipeline, the session discards dependent frames and requests a new keyframe. A single `keyframeTimeout` applies to each recovery attempt and initial startup. Healthy static pictures may remain idle. `droppedVideoFrames`, `droppedAudioPackets`, `keyframeRequests` and `waitingForKeyframe` expose separate signals.
+
+Revoking control sends best-effort releases and clears the local state. An explicit host verdict takes priority over another legacy mode announcement. A host must also neutralize input when a transport disappears before releases can arrive.
+
 ## Parser only
 
 Create a `SelkiesMediaParser` per connection. Pass complete binary WebSocket messages to `add` in order. The parser returns an `H264Frame`, an `OpusPacket` or `null` for a non-media message or pending fragment. Treat input and output bytes as immutable because a packet can reference the original message.

@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstreamer_flutter/selkies_player.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:stream_probe/measurements.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -13,6 +14,8 @@ void main() {
   ) async {
     String? ended;
     var status = '';
+    final recording = ProbeRecording.fromEnvironment(audio: true);
+    var samples = 0;
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
@@ -23,20 +26,34 @@ void main() {
           token: Platform.environment['SELKIES_TOKEN'] ?? '',
           webRtc: true,
           onStatus: (value) => status = value,
+          onSample: (sample) {
+            expect(sample.webRtc, isTrue);
+            expect(sample.width, greaterThan(0));
+            expect(sample.height, greaterThan(0));
+            recording?.add(sample);
+            samples++;
+          },
           onDisconnected: (value) => ended = value,
         ),
       ),
     );
-    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    // The player enforces the media deadline after native initialization.
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
     while (DateTime.now().isBefore(deadline) && ended == null) {
       await tester.pump(const Duration(milliseconds: 200));
-      if (status.endsWith('Control') && !status.contains('Connecting')) break;
+      if (status.endsWith('Control') && samples >= 3) break;
     }
     expect(ended, isNull);
     expect(status, isNot(contains('Connecting')));
     expect(status, endsWith('Control'));
+    expect(samples, greaterThanOrEqualTo(3));
     expect(find.byType(RemoteInput), findsOneWidget);
+    final session = tester
+        .widget<RemoteInput>(find.byType(RemoteInput))
+        .session;
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
+    expect(session.hasInput, isFalse);
+    await recording?.finish();
   }, skip: endpoint == null);
 }

@@ -74,6 +74,30 @@ void main() {
     );
   });
 
+  test('revocation releases held keyboard, pointer and pad exactly once', () {
+    final sent = <String>[];
+    final controls = SelkiesControls(sent.add)
+      ..grant(true)
+      ..key(65, down: true)
+      ..pointer(70, 120, 5)
+      ..gamepad(4, 1);
+    sent.clear();
+    controls
+      ..grant(false)
+      ..grant(false)
+      ..heartbeat()
+      ..pointer(5, 5, 1)
+      ..gamepad(4, 1)
+      ..key(65, down: true);
+    expect(sent, ['m,70,120,0,0', 'kr', 'js,d,0']);
+    sent.clear();
+    controls
+      ..grant(true)
+      ..heartbeat()
+      ..releaseInput();
+    expect(sent, isEmpty);
+  });
+
   test(
     'one controller per connection, bounded axes, focus and access release',
     () {

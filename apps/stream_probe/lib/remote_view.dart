@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:gstreamer_flutter/selkies_player.dart';
+
+import 'measurements.dart';
 
 class RemoteView extends StatefulWidget {
   const RemoteView({super.key});
@@ -19,6 +24,7 @@ class _RemoteViewState extends State<RemoteView> {
   bool get _busy => _player != null;
   String _status = '';
   SelkiesPlayer? _player;
+  ProbeRecording? _recording;
 
   void _connect() {
     if (_busy) return;
@@ -32,6 +38,7 @@ class _RemoteViewState extends State<RemoteView> {
     _secret.clear();
     setState(() {
       _status = 'Connecting…';
+      _recording = ProbeRecording.fromEnvironment(audio: _audio);
       _player = SelkiesPlayer(
         key: UniqueKey(),
         endpoint: uri,
@@ -41,6 +48,7 @@ class _RemoteViewState extends State<RemoteView> {
         audio: _audio,
         webRtc: _webRtc,
         software: _software,
+        onSample: _recording?.add,
         onStatus: (message) => setState(() => _status = message),
         onDisconnected: _disconnect,
       );
@@ -48,11 +56,27 @@ class _RemoteViewState extends State<RemoteView> {
   }
 
   void _disconnect([String reason = 'Disconnected']) {
-    if (!mounted) return;
+    if (!mounted || !_busy) return;
+    final recording = _recording;
     setState(() {
       _player = null;
       _status = reason;
     });
+    if (recording != null) unawaited(_save(recording));
+  }
+
+  Future<void> _save(ProbeRecording recording) async {
+    String result;
+    try {
+      final file = await recording.finish();
+      if (file == null) return;
+      result = 'Saved ${file.uri.pathSegments.last}.';
+    } on FileSystemException {
+      result = 'Could not save measurements. Check VNVAULT_PROBE_DIRECTORY.';
+    }
+    if (mounted && recording == _recording) {
+      setState(() => _status = '$_status $result');
+    }
   }
 
   @override

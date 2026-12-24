@@ -31,6 +31,24 @@ void main() {
     );
   }
 
+  testWidgets('a single software keyframe displays without more packets', (
+    tester,
+  ) async {
+    final player = await PacketPlayer.open(software: true, audio: false);
+    try {
+      final bars = await rootBundle.load('assets/bars.h264');
+      expect(player.pushVideo(Uint8List.sublistView(bars)), isTrue);
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (await player.decodedFrames == 0 &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+      expect(await player.decodedFrames, 1);
+    } finally {
+      await player.close();
+    }
+  });
+
   testWidgets('accepts silent Opus packets alongside H.264', (tester) async {
     final player = await PacketPlayer.open(software: true);
     try {

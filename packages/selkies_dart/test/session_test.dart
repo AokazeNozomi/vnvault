@@ -159,7 +159,133 @@ void main() {
       expect(received, contains('REQUEST_KEYFRAME'));
       expect(session.acceptedFrames, 1);
       expect(session.droppedPackets, 2);
+      expect(session.droppedVideoFrames, 2);
+      expect(session.droppedAudioPackets, 0);
+      expect(session.waitingForKeyframe, isFalse);
       expect(session.audioPackets, 2);
+    },
+  );
+
+  test(
+    'reset skips deltas, requests a keyframe and respects revoked input',
+    () async {
+      final received = <String>[];
+      final ready = Completer<void>();
+      host.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((dynamic msg) {
+          received.add(msg as String);
+          if (msg == 'kd,65') {
+            peer
+              ..add('MK_ACCESS,0')
+              ..add('MODE websockets')
+              ..add('PIPELINE_RESETTING primary')
+              ..add([4, 16, ...video.skip(2)])
+              ..add([1, 0, 3]);
+          } else if (msg == 'REQUEST_KEYFRAME') {
+            peer.add(video);
+          }
+        });
+        peer
+          ..add('MODE websockets')
+          ..add(video);
+      });
+      final first = Completer<void>();
+      final session = await SelkiesSession.connect(
+        endpoint,
+        accept: (packet) {
+          if (packet is! H264Frame) return false;
+          if (first.isCompleted) {
+            ready.complete();
+          } else {
+            first.complete();
+          }
+          return true;
+        },
+      );
+      addTearDown(session.close);
+      await first.future;
+      session.key(65, down: true);
+      await ready.future;
+      expect(received, containsAllInOrder(['kd,65', 'kr', 'REQUEST_KEYFRAME']));
+      expect(session.hasInput, isFalse);
+      expect(session.acceptedFrames, 2);
+      expect(session.droppedVideoFrames, 1);
+      expect(session.droppedAudioPackets, 1);
+      expect(session.waitingForKeyframe, isFalse);
+      expect(session.keyframeRequests, 1);
+    },
+  );
+
+  test(
+    'a failed recovery after good video cannot leave a frozen session',
+    () async {
+      host.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((dynamic _) {});
+        peer
+          ..add('MODE websockets')
+          ..add(video)
+          ..add([4, 16, ...video.skip(2)])
+          ..add([4, 16, ...video.skip(2)]);
+      });
+      final session = await SelkiesSession.connect(
+        endpoint,
+        keyframeTimeout: const Duration(milliseconds: 500),
+        accept: (packet) => packet is H264Frame && packet.keyFrame,
+      );
+      addTearDown(session.close);
+      expect(
+        await session.done.timeout(const Duration(seconds: 3)),
+        'Timed out waiting for H.264 video',
+      );
+      expect(session.keyframeRequests, 1);
+      expect(session.acceptedFrames, 1);
+      expect(session.droppedVideoFrames, 2);
+      expect(session.hasInput, isFalse);
+    },
+  );
+
+  test(
+    'a decoder refresh requests a new still frame without flooding the host',
+    () async {
+      final received = <String>[];
+      final first = Completer<void>();
+      final fresh = Completer<void>();
+      host.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((dynamic msg) {
+          if (msg == 'REQUEST_KEYFRAME') {
+            received.add(msg as String);
+            peer.add(video);
+          }
+        });
+        peer.add(video);
+      });
+      final session = await SelkiesSession.connect(
+        endpoint,
+        accept: (_) {
+          if (!first.isCompleted) {
+            first.complete();
+          } else if (!fresh.isCompleted) {
+            fresh.complete();
+          }
+          return true;
+        },
+      );
+      addTearDown(session.close);
+      await first.future;
+      session
+        ..requestKeyframe()
+        ..requestKeyframe();
+      await fresh.future;
+      expect(session.acceptedFrames, 2);
+      expect(session.waitingForKeyframe, isFalse);
+      session
+        ..close()
+        ..requestKeyframe();
+      expect(session.keyframeRequests, 1);
+      expect(received, ['REQUEST_KEYFRAME']);
     },
   );
 

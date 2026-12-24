@@ -50,6 +50,9 @@ std::string Player::Start(bool audio, bool software, std::function<void()> notif
       "caps=video/x-h264,stream-format=byte-stream,alignment=au "
       "! h264parse ! ";
   launch += decoder_;
+  // Frame threading can retain the last dialogue screen until more video
+  // arrives. Slice threading keeps work within each access unit.
+  if (software) launch += " thread-type=slice";
   launch += " ! videoconvert ! video/x-raw,format="
 #ifdef __APPLE__
       "BGRA"

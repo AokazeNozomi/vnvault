@@ -70,3 +70,15 @@ jobs:
           path: apps/vnvault/build/packages/*
           if-no-files-found: error
           compression-level: 0
+      - name: Build and check Linux streaming probe
+        if: runner.os == 'Linux'
+        run: |
+          bash tool/package-linux.sh --stream-probe
+          bash tool/test-linux-package.sh --stream-probe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: vnvault-stream-probe-Linux-x64
+          path: apps/stream_probe/build/packages/stream_probe-linux-x64.tar.gz*
+          if-no-files-found: error
+          compression-level: 0

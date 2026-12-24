@@ -43,6 +43,7 @@ $name = 'vnvault-stream-' + [guid]::NewGuid()
 $work = Join-Path $temp $name
 $plugins = Join-Path $work 'plugins'
 $saved = @{}
+$passed = $false
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '../apps/stream_probe')
 try {
     New-Item -ItemType Directory -Path $plugins | Out-Null
@@ -80,6 +81,7 @@ try {
     Write-Output "Testing with GStreamer $($spec.gstreamer) and $($spec.plugins.Count) release plugins."
     & flutter test --no-pub @targets -d windows --reporter expanded
     if ($LASTEXITCODE -ne 0) { throw 'Streaming integration test failed.' }
+    $passed = $true
 } finally {
     Pop-Location
     foreach ($key in $saved.Keys) {
@@ -89,13 +91,20 @@ try {
         $resolved = (Resolve-Path -LiteralPath $work).Path
         if ($resolved -eq (Join-Path $temp $name)) {
             # Flutter can return just before Windows releases the plugin DLLs.
-            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            $cleanup = [Diagnostics.Stopwatch]::StartNew()
+            while ($true) {
                 try {
                     Remove-Item -LiteralPath $resolved -Recurse -Force
                     break
                 } catch {
                     if (!(Test-Path -LiteralPath $resolved)) { break }
-                    if ($attempt -eq 19) { throw }
+                    if ($cleanup.Elapsed.TotalSeconds -ge 30) {
+                        if ($passed) { throw }
+                        # Preserve the original test failure if the runner
+                        # still holds its DLLs after an unsuccessful run.
+                        Write-Warning "Windows still holds files in $resolved"
+                        break
+                    }
                     Start-Sleep -Milliseconds 250
                 }
             }

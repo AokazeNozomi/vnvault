@@ -29,6 +29,15 @@ void main() {
       );
       await tester.ensureVisible(find.text('Connect'));
       await tester.tap(find.text('Connect'));
+      // Opening the platform decoder may include a cold driver scan. Keep
+      // that setup separate from the live host's video deadline.
+      final startup = DateTime.now().add(const Duration(seconds: 60));
+      while (find.byType(PacketVideo).evaluate().isEmpty &&
+          DateTime.now().isBefore(startup)) {
+        await tester.pump(const Duration(milliseconds: 200));
+        if (find.text('Connect').evaluate().isNotEmpty) break;
+      }
+      expect(find.byType(PacketVideo), findsOneWidget);
       final end = DateTime.now().add(const Duration(seconds: 20));
       while (DateTime.now().isBefore(end)) {
         await tester.pump(const Duration(milliseconds: 200));
@@ -50,12 +59,18 @@ void main() {
       );
       await tester.tap(find.byType(PacketVideo));
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+      // Hold an input through detach. A disposable host can independently
+      // verify that it sees a release before the next connection.
+      for (var sample = 0; sample < 6; sample++) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
       await tester.tap(find.text('Disconnect'));
       await tester.pump(const Duration(seconds: 1));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
       await tester.pumpAndSettle();
       expect(find.byType(PacketVideo), findsNothing);
+      expect(session.hasInput, isFalse);
       expect(tester.widget<TextField>(fields.at(2)).controller!.text, isEmpty);
     }
   }, skip: endpoint == null);
