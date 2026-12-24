@@ -18,6 +18,11 @@ Future<void> main(List<String> args) async {
         return true;
       },
     );
+    // A static display may send just one picture on reattachment. Ask the
+    // real host for refreshes so the three-frame check remains meaningful.
+    final refresh = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (session.acceptedFrames < 3) session.requestKeyframe();
+    });
     try {
       final result = await Future.any([
         ready.future.then((_) => 'ready'),
@@ -30,6 +35,7 @@ Future<void> main(List<String> args) async {
         '${session.droppedPackets} dropped, input ${session.hasInput}',
       );
     } finally {
+      refresh.cancel();
       session.close();
     }
     if (attempt == 1) await Future<void>.delayed(const Duration(seconds: 1));

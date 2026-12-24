@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -18,15 +19,17 @@ class GameProcess {
 }
 
 class GameRuntime {
-  GameRuntime({this.private = false});
+  GameRuntime({this.private = false, this._linuxSupervisor});
 
   static bool get supported => Platform.isWindows || Platform.isLinux;
   final bool private;
+  final String? _linuxSupervisor;
   final _games = <GameProcess>{};
   final _pending = <Future<GameProcess>>{};
   Directory? _allowedRoot;
   int _generation = 0;
-  bool _stopping = false;
+  Future<void>? _shutdown;
+  bool get _stopping => _shutdown != null;
 
   bool get running => _games.isNotEmpty || _pending.isNotEmpty;
   bool get locked => _stopping || (private && _allowedRoot == null);
@@ -77,8 +80,10 @@ class GameRuntime {
           (_) {
             _games.remove(game);
           },
-          onError: (Object _, StackTrace _) {
-            _games.remove(game);
+          onError: (Object error, StackTrace _) {
+            // A crashed supervisor can leave a live descendant. Do not
+            // release private storage without proof of complete shutdown.
+            if (!private || error is _LaunchRejected) _games.remove(game);
           },
         ),
       );
@@ -117,16 +122,40 @@ class GameRuntime {
     if (!p.isWithin(install, path)) {
       throw const FileSystemException('Invalid executable');
     }
+    String? privateHome;
     if (mount != null) {
       final root = await mount.resolveSymbolicLinks();
       if (!p.isWithin(root, install) ||
-          !p.isWithin(root, p.normalize(prefix.absolute.path))) {
+          !p.isWithin(root, p.normalize(prefix.absolute.path)) ||
+          prefix.absolute.path != p.normalize(prefix.absolute.path)) {
         throw const FileSystemException('Invalid private launch paths');
+      }
+      privateHome = Platform.isWindows
+          ? p.join(prefix.path, 'profile')
+          : p.join(mount.path, 'home');
+      for (final directory in [
+        prefix.path,
+        privateHome,
+        if (Platform.isWindows) ...[
+          p.join(privateHome, 'AppData', 'Local'),
+          p.join(privateHome, 'AppData', 'Roaming'),
+          p.join(privateHome, 'Documents'),
+          p.join(privateHome, 'Temp'),
+        ] else
+          for (final name in ['cache', 'config', 'data', 'state', 'temp'])
+            p.join(mount.path, name),
+      ]) {
+        await _preparePrivate(mount.path, directory, generation);
       }
     }
     if (generation != _generation) throw StateError('Runtime locked');
     if (Platform.isWindows) {
-      final job = WindowsJob.start(path, install, profile.arguments);
+      final job = WindowsJob.start(
+        path,
+        install,
+        profile.arguments,
+        privateHome: privateHome,
+      );
       return GameProcess._(job.exitCode, job.stop);
     }
 
@@ -150,6 +179,11 @@ class GameRuntime {
         if (Platform.environment[key] case final String value) key: value,
       ...profile.environment(prefix.absolute.path),
       if (mount != null) ...{
+        'HOME': privateHome!,
+        'TMPDIR': p.join(mount.path, 'temp'),
+        if (Platform.environment['XAUTHORITY'] == null &&
+            Platform.environment['HOME'] != null)
+          'XAUTHORITY': p.join(Platform.environment['HOME']!, '.Xauthority'),
         'XDG_CACHE_HOME': p.join(mount.path, 'cache'),
         'XDG_CONFIG_HOME': p.join(mount.path, 'config'),
         'XDG_DATA_HOME': p.join(mount.path, 'data'),
@@ -157,108 +191,112 @@ class GameRuntime {
         'WINEDEBUG': '-all',
       },
     };
-    if (mount != null) {
-      // Create one component at a time. Never follow an existing symlink
-      // out of the mount when preparing the Wine prefix.
-      var at = mount.path;
-      for (final part in p.split(
-        p.relative(prefix.absolute.path, from: mount.path),
-      )) {
-        at = p.join(at, part);
-        final type = await FileSystemEntity.type(at, followLinks: false);
-        if (type == FileSystemEntityType.notFound) {
-          if (generation != _generation) throw StateError('Runtime locked');
-          await Directory(at).create();
-        } else if (type != FileSystemEntityType.directory) {
-          throw const FileSystemException('Invalid private prefix');
-        }
-      }
-    } else {
+    if (mount == null) {
       await prefix.create(recursive: true);
+    }
+    final supervisor =
+        _linuxSupervisor ??
+        p.join(p.dirname(Platform.resolvedExecutable), 'vnvault-supervisor');
+    if (!p.isAbsolute(supervisor) ||
+        await FileSystemEntity.type(supervisor, followLinks: false) !=
+            FileSystemEntityType.file) {
+      throw const FileSystemException('Missing Linux game supervisor');
     }
     if (generation != _generation) throw StateError('Runtime locked');
     final process = await Process.start(
-      '/usr/bin/setsid',
+      supervisor,
       profile.command(path),
       workingDirectory: install,
       includeParentEnvironment: false,
       environment: env,
     );
-    unawaited(process.stdin.close());
-    unawaited(process.stdout.drain<void>());
     unawaited(process.stderr.drain<void>());
-    final group = _LinuxGroup(process);
-    return GameProcess._(group.exitCode, group.stop);
+    final game = _LinuxGame(process);
+    return GameProcess._(game.exitCode, game.stop);
   }
 
-  Future<void> stopAll() async {
+  Future<void> _preparePrivate(
+    String root,
+    String directory,
+    int generation,
+  ) async {
+    // Never follow a game-created symlink from a cache, profile or prefix
+    // into an ordinary user directory.
+    if (!p.isWithin(root, directory)) {
+      throw const FileSystemException('Invalid private directory');
+    }
+    var at = root;
+    for (final part in p.split(p.relative(directory, from: root))) {
+      at = p.join(at, part);
+      final type = await FileSystemEntity.type(at, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        if (generation != _generation) throw StateError('Runtime locked');
+        await Directory(at).create();
+      } else if (type != FileSystemEntityType.directory) {
+        throw const FileSystemException('Invalid private directory');
+      }
+    }
+  }
+
+  Future<void> stopAll() =>
+      _shutdown ??= _stopAll().whenComplete(() => _shutdown = null);
+
+  Future<void> _stopAll() async {
     _generation++;
     _allowedRoot = null;
-    _stopping = true;
-    try {
-      for (final pending in _pending.toList()) {
-        try {
-          await pending;
-        } on Object {
-          /* A cancelled launch never started. */
-        }
+    for (final pending in _pending.toList()) {
+      try {
+        await pending;
+      } on Object {
+        /* A cancelled launch never started. */
       }
-      await Future.wait(_games.toList().map((game) => game.stop()));
+    }
+    await Future.wait(_games.toList().map((game) => game.stop()));
+  }
+}
+
+/// The packaged supervisor adopts orphaned descendants, including games
+/// started in a separate session. Only its dedicated pipe reports status.
+/// Closing stdin also requests termination when the launcher itself dies.
+final class _LinuxGame {
+  _LinuxGame(this.process);
+  final Process process;
+  late final Future<int> exitCode = _wait();
+  late final Future<void> _closeInput = _close();
+
+  Future<void> _close() async {
+    try {
+      await process.stdin.close();
+    } on IOException {
+      // The supervisor can exit naturally before its input is closed.
+    }
+  }
+
+  Future<int> _wait() async {
+    try {
+      final events = await process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .toList();
+      final code = await process.exitCode;
+      if (events case ['ready', 'stopped'] when code == 0) return 0;
+      if (events case ['failed'] when code == 1) throw _LaunchRejected();
+      throw StateError('Game shutdown was not confirmed');
     } finally {
-      _stopping = false;
+      await _closeInput;
+    }
+  }
+
+  Future<void> stop() async {
+    await _closeInput;
+    try {
+      await exitCode.timeout(const Duration(seconds: 8));
+    } on _LaunchRejected {
+      // Process.start failed before a game was created.
     }
   }
 }
 
-/// A process group survives ordinary launcher-to-game handoffs. Processes
-/// starting their own sessions require additional containment by the host.
-final class _LinuxGroup {
-  _LinuxGroup(this.process);
-  final Process process;
-  late final Future<int> exitCode = _wait();
-  bool _finished = false;
-
-  Future<bool> _alive() async {
-    final group = process.pid.toString();
-    await for (final item in Directory('/proc').list(followLinks: false)) {
-      if (item is! Directory || int.tryParse(p.basename(item.path)) == null) {
-        continue;
-      }
-      try {
-        final stat = await File(p.join(item.path, 'stat')).readAsString();
-        final fields = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
-        if (fields[2] == group && fields[3] == group && fields.first != 'Z') {
-          return true;
-        }
-      } on FileSystemException {
-        // Process exited while enumerating the group.
-      }
-    }
-    return false;
-  }
-
-  Future<int> _wait() async {
-    final status = await process.exitCode;
-    while (await _alive()) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
-    _finished = true;
-    return status;
-  }
-
-  Future<void> stop() async {
-    if (_finished) return;
-    if (process.pid <= 1) throw StateError('Invalid process group');
-    void signal(ProcessSignal signal) {
-      if (!Process.killPid(-process.pid, signal)) process.kill(signal);
-    }
-
-    signal(ProcessSignal.sigterm);
-    try {
-      await exitCode.timeout(const Duration(seconds: 3));
-    } on TimeoutException {
-      if (!_finished) signal(ProcessSignal.sigkill);
-      await exitCode.timeout(const Duration(seconds: 3));
-    }
-  }
+final class _LaunchRejected extends StateError {
+  _LaunchRejected() : super('Could not start the game');
 }

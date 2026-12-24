@@ -71,8 +71,9 @@ isolated home directory. It does not need a library or account. The workflow
 also runs the separate [encrypted storage check](../docs/privacy.md#lock-and-recovery).
 
 Extract the archive in an empty directory, preserving permissions, and run
-`./vnvault` on a configured Linux desktop. The target system needs compatible
-GTK and GStreamer shared libraries and plugins.
+`./vnvault` on a configured Linux desktop. Keep the AOT-compiled
+`vnvault-supervisor` beside that executable for local process supervision.
+The target system needs compatible GTK and GStreamer libraries and plugins.
 
 ### Steam Deck
 
@@ -135,10 +136,11 @@ GST_PLUGIN_PATH_1_0="$launcher/.deck-runtime/plugins" ./probe/stream_probe
 ```
 
 Select **Test hardware**, then **Test software**. Expect a colored test
-pattern and rising decoded frame count for `vah264dec` and `avdec_h264`
+pattern and at least three decoded frames for `vah264dec` and `avdec_h264`
 respectively. Choose **Connect to Selkies** for the
-[live checks](../apps/stream_probe/README.md). The CI first-frame check
-only confirms startup under Xvfb. It cannot certify hardware playback.
+[live checks](../apps/stream_probe/README.md). In Linux CI, `--check-software`
+starts the software test automatically with a delay before the first packet
+so Flutter paints the empty texture. It cannot certify hardware playback.
 
 ## Qualification
 

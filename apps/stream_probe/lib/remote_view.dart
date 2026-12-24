@@ -110,6 +110,7 @@ class _RemoteViewState extends State<RemoteView> {
                           Expanded(
                             child: Text(
                               _status,
+                              key: const ValueKey('playback-status'),
                               style: const TextStyle(color: Colors.white),
                             ),
                           ),
@@ -204,7 +205,10 @@ class _RemoteViewState extends State<RemoteView> {
                 if (_status.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(_status),
+                    child: Text(
+                      _status,
+                      key: const ValueKey('playback-status'),
+                    ),
                   ),
                 FilledButton(
                   onPressed: _busy ? null : _connect,

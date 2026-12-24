@@ -4,6 +4,8 @@ Install the [native prerequisites](../../packages/gstreamer_flutter/README.md), 
 
 WebSockets are the default. The WebRTC option connects to the signaling endpoint on the same host. The probe never switches the server's transport. For remote playback use TLS. The probe permits plaintext only on numeric loopback addresses.
 
+For disposable hosts with audio disabled, set `VNVAULT_TEST_NO_AUDIO=1` before either live integration test. This records a video-only run. Leave the variable unset for audio verification. Linux WebRTC still requires a working PulseAudio or PipeWire Pulse service.
+
 ## Reproducible checks
 
 On Windows, run the following commands from the repository root in PowerShell 7 with Flutter 3.50.4 and Visual Studio's Desktop development with C++ workload. Set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the GStreamer 1.26.11 MSVC x64 SDK. If the runtime is installed separately, put its `bin` on PATH.

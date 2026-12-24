@@ -9,6 +9,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 import 'package:vnvault_client/installer.dart';
 
+import '../../core/artwork_client.dart';
 import '../../core/profile.dart';
 import '../launcher/runtime.dart';
 import '../library/library_repository.dart';
@@ -28,9 +29,13 @@ class _Token implements ClientAuthKeyProvider {
 }
 
 class _Client extends http.BaseClient {
+  _Client(this._token);
+  final _Token _token;
   final _inner = http.Client();
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
+    // Offline access is local-only even if a view forgets its online check.
+    if (_token.key.isEmpty) return Future.error(StateError('Offline'));
     request.followRedirects = false;
     return _inner.send(request);
   }
@@ -54,6 +59,22 @@ Uri serverOrigin(String text) {
   return uri.path.endsWith('/') ? uri : uri.replace(path: '${uri.path}/');
 }
 
+/// An unlock can be cancelled during database setup or credential validation.
+/// Keep its network client reachable until ownership passes to the session.
+class ConnectionAttempt {
+  bool _cancelled = false;
+  void Function()? _abort;
+
+  void cancel() {
+    _cancelled = true;
+    _abort?.call();
+  }
+
+  void _check() {
+    if (_cancelled) throw StateError('Connection cancelled');
+  }
+}
+
 class LibraryConnection {
   LibraryConnection._(
     this.origin,
@@ -64,12 +85,20 @@ class LibraryConnection {
     this.preferences,
     this._token,
   ) {
+    if (_token.key.isEmpty) artwork.close();
     final direct = origin.scheme == 'http' && origin.port == 8080;
     final rpc = direct ? origin : origin.resolve('api/rpc/');
     client = Client(
       rpc.toString(),
       connectionTimeout: const Duration(seconds: 20),
-      httpClientOverride: _Client(),
+      httpClientOverride: _Client(_token),
+    )..authKeyProvider = _token;
+    // Starting or stopping a hosted game can include a full save transfer.
+    // Keep the normal UI and lock-time detach deadlines independent.
+    controlClient = Client(
+      rpc.toString(),
+      connectionTimeout: const Duration(seconds: 130),
+      httpClientOverride: _Client(_token),
     )..authKeyProvider = _token;
     installer = GameInstaller(
       root: Directory(p.join(home.path, 'games')),
@@ -86,7 +115,9 @@ class LibraryConnection {
   final Preferences preferences;
   final _Token _token;
   late final Client client;
+  late final Client controlClient;
   late final GameInstaller installer;
+  final artwork = ArtworkClient();
   bool closed = false;
   bool get online => !closed && _token.key.isNotEmpty;
   final _pending = <Future<void>>{};
@@ -100,11 +131,34 @@ class LibraryConnection {
     bool private = false,
     bool inMemory = false,
     String account = 'Player',
+    ConnectionAttempt? attempt,
   }) async {
+    attempt?._check();
     final safe = serverOrigin(origin.toString());
     final namespace = sha256.convert(utf8.encode('$safe\n$account')).toString();
     final home = Directory(p.join(root.path, namespace));
-    if (!inMemory) await home.create(recursive: true);
+    if (!inMemory) {
+      await home.create(recursive: !private);
+      if (private) {
+        if (await FileSystemEntity.type(home.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          throw StateError('Unsafe profile directory');
+        }
+        for (final name in ['vault_library.sqlite', 'work.sqlite']) {
+          for (final suffix in ['', '-journal', '-shm', '-wal']) {
+            final type = await FileSystemEntity.type(
+              p.join(home.path, '$name$suffix'),
+              followLinks: false,
+            );
+            if (type != FileSystemEntityType.notFound &&
+                type != FileSystemEntityType.file) {
+              throw StateError('Unsafe profile file');
+            }
+          }
+        }
+      }
+    }
+    attempt?._check();
     final database = inMemory
         ? LibraryDatabase.memory()
         : LibraryDatabase(
@@ -128,16 +182,20 @@ class LibraryConnection {
         await database.preferences(),
         _Token(key),
       );
-      if (connection.online) {
-        try {
+      attempt?._abort = connection._closeClients;
+      try {
+        attempt?._check();
+        if (connection.online) {
           await connection.client.library.list(offset: 0);
-        } on Object {
-          connection._token.key = '';
-          connection.client.close();
-          rethrow;
         }
+        attempt?._check();
+        return connection;
+      } catch (_) {
+        connection._closeClients();
+        rethrow;
+      } finally {
+        attempt?._abort = null;
       }
-      return connection;
     } catch (_) {
       await database.close();
       await jobs.close();
@@ -186,15 +244,34 @@ class LibraryConnection {
   }
 
   Future<void>? _closing;
-  Future<void> close() => _closing ??= _close();
+  bool _libraryClosed = false;
+  bool _clientsClosed = false;
+  void _closeClients() {
+    if (_clientsClosed) return;
+    if (!closed) artwork.close();
+    _token.key = '';
+    controlClient.close();
+    client.close();
+    _clientsClosed = true;
+  }
+
+  Future<void> close() =>
+      _closing ??= _close().onError((Object error, StackTrace trace) {
+        // Reject any new work, but permit an explicit cleanup retry.
+        _closing = null;
+        Error.throwWithStackTrace(error, trace);
+      });
   Future<void> _close() async {
+    if (!closed) artwork.close();
     closed = true;
     await Future.wait(_leases.keys.toList().map(detach));
-    _token.key = '';
-    client.close();
+    _closeClients();
     await runtime.stopAll();
     await Future.wait(_pending.toList());
-    await database.close();
+    if (!_libraryClosed) {
+      await database.close();
+      _libraryClosed = true;
+    }
     await jobs.close();
   }
 }

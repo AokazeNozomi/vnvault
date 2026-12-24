@@ -22,6 +22,7 @@ Fields _host(String name, String state, {int? entry = 1, bool online = true}) =>
       'name': name,
       'state': state,
       'entryId': entry,
+      'generation': 'reviewed',
       'online': online,
     };
 
@@ -52,6 +53,8 @@ class _Client extends Fake implements Client {
 class _Connection extends Fake implements LibraryConnection {
   @override
   final _Client client = _Client();
+  @override
+  final _Client controlClient = _Client();
   @override
   final runtime = GameRuntime();
   @override
@@ -121,7 +124,8 @@ void main() {
       expect(session.client.play.reads, 1);
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
-      expect(session.client.play.actions, ['Desk/1/resume']);
+      expect(session.controlClient.play.actions, ['Desk/1/resume:reviewed']);
+      expect(session.client.play.actions, isEmpty);
       expect(session.leases, [
         'attach:Desk/1/this-attempt',
         'detach:this-attempt',
@@ -162,10 +166,10 @@ void main() {
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, 'Take over'), findsOneWidget);
-      expect(session.client.play.actions, isEmpty);
+      expect(session.controlClient.play.actions, isEmpty);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(session.client.play.actions, isEmpty);
+      expect(session.controlClient.play.actions, isEmpty);
       expect(find.text('Resume'), findsNothing);
     },
   );
@@ -178,10 +182,10 @@ void main() {
       session.client.play.data = [_host('Desk', 'waiting')];
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
-      expect(session.client.play.actions, isEmpty);
+      expect(session.controlClient.play.actions, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'Take over'));
       await tester.pumpAndSettle();
-      expect(session.client.play.actions, ['Desk/1/takeover']);
+      expect(session.controlClient.play.actions, ['Desk/1/takeover:reviewed']);
     },
   );
 
@@ -193,7 +197,7 @@ void main() {
       session.client.play.data = [_host('Desk', 'suspended', entry: 2)];
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
-      expect(session.client.play.actions, isEmpty);
+      expect(session.controlClient.play.actions, isEmpty);
       expect(find.text('Resume'), findsNothing);
       expect(find.textContaining('session has changed'), findsOneWidget);
     },
@@ -224,10 +228,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(session.client.play.actions, isEmpty);
+      expect(session.controlClient.play.actions, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'Take over'));
       await tester.pumpAndSettle();
-      expect(session.client.play.actions, ['Desk/1/takeover']);
+      expect(session.controlClient.play.actions, ['Desk/1/takeover:reviewed']);
     },
   );
 

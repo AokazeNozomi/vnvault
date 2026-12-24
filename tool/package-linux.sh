@@ -25,6 +25,9 @@ for file in "$app" lib/libapp.so lib/libflutter_linux_gtk.so lib/libgstreamer_fl
 done
 test -x "$bundle/$app"
 if [[ $app == vnvault ]]; then
+  supervisor="$PWD/$bundle/vnvault-supervisor"
+  (cd ../vnvault_host && dart compile exe bin/local_game.dart -o "$supervisor")
+  test -x "$supervisor"
   install -m 0755 ../../tool/prepare-prefix.sh "$bundle/prepare-prefix.sh"
   install -m 0755 ../../tool/vnvault-deck.sh "$bundle/vnvault-deck"
   install -m 0644 ../stream_probe/assets/bars.h264 "$bundle/deck-probe.h264"

@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart' as win;
 
 /// argv serialization for CreateProcessW. No shell is involved.
@@ -73,8 +74,9 @@ final class WindowsJob {
   static WindowsJob start(
     String executable,
     String workingDirectory,
-    List<String> args,
-  ) {
+    List<String> args, {
+    String? privateHome,
+  }) {
     if (!Platform.isWindows) throw UnsupportedError('Windows only');
     return using((arena) {
       final job = win.CreateJobObject(null, null).value;
@@ -94,7 +96,23 @@ final class WindowsJob {
         start.ref.cb = sizeOf<win.STARTUPINFO>();
         final info = arena<win.PROCESS_INFORMATION>();
         final command = [executable, ...args].map(windowsArgument).join(' ');
+        final drive = privateHome == null
+            ? ''
+            : p.rootPrefix(privateHome).replaceFirst(RegExp(r'[\\/]+$'), '');
+        final overrides = <String, String>{
+          if (privateHome != null) ...{
+            'HOME': privateHome,
+            'USERPROFILE': privateHome,
+            'HOMEDRIVE': drive,
+            'HOMEPATH': privateHome.substring(drive.length),
+            'APPDATA': p.join(privateHome, 'AppData', 'Roaming'),
+            'LOCALAPPDATA': p.join(privateHome, 'AppData', 'Local'),
+            'TEMP': p.join(privateHome, 'Temp'),
+            'TMP': p.join(privateHome, 'Temp'),
+          },
+        };
         final environment = <String>[
+          for (final entry in overrides.entries) '${entry.key}=${entry.value}',
           for (final key in [
             'SystemRoot',
             'WINDIR',
@@ -119,8 +137,9 @@ final class WindowsJob {
             'PROCESSOR_ARCHITECTURE',
             'NUMBER_OF_PROCESSORS',
           ])
-            if (Platform.environment[key] case final String value)
-              '$key=$value',
+            if (!overrides.containsKey(key))
+              if (Platform.environment[key] case final String value)
+                '$key=$value',
         ]..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
         final ok = win.CreateProcess(
           win.PCWSTR(executable.toNativeUtf16(allocator: arena)),
@@ -172,9 +191,17 @@ final class WindowsJob {
       ).value) {
         _exit.completeError(StateError('Could not query Windows job'));
       } else if (stats.ref.active == 0) {
-        final code = arena<Uint32>();
-        final success = win.GetExitCodeProcess(_leader, code).value;
-        _exit.complete(success ? code.value : -1);
+        // The active count can reach zero before Windows signals the process
+        // object. Do not release its working directory until exit is final.
+        final signal = win.WaitForSingleObject(_leader, 0).value;
+        if (signal == win.WAIT_TIMEOUT) return;
+        if (signal != win.WAIT_OBJECT_0) {
+          _exit.completeError(StateError('Could not verify Windows exit'));
+        } else {
+          final code = arena<Uint32>();
+          final success = win.GetExitCodeProcess(_leader, code).value;
+          _exit.complete(success ? code.value : -1);
+        }
       }
       if (_exit.isCompleted) {
         _timer.cancel();
@@ -185,7 +212,10 @@ final class WindowsJob {
   }
 
   Future<void> stop() async {
-    if (_exit.isCompleted) return;
+    if (_exit.isCompleted) {
+      await exitCode;
+      return;
+    }
     if (!win.TerminateJobObject(_job, 1).value) {
       throw StateError('Windows could not terminate the game');
     }

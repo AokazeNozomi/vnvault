@@ -8,7 +8,7 @@ Use `SelkiesSession.connect` with the full `wss://host/api/websockets` endpoint,
 
 Return false from the callback if the decoder cannot accept a packet. A refused video frame requests a new keyframe and skips dependent frames. The client acknowledges received frames, including during still scenes. Use `key` and `pointer` for X11 input and `releaseInput` on focus loss. The server enforces actual control privileges. Legacy mode assumes a controller until told otherwise.
 
-Call `close()` on disconnect and observe `done` for termination. Use a fresh connection and decoder for a new attachment. See the [Flutter probe](../../apps/stream_probe/lib/remote_view.dart) for an example.
+Pass a fresh `SelkiesConnectionAttempt` as `attempt` to either WebSocket or WebRTC signaling `connect`. Call `attempt.cancel()` if the user locks or leaves while the upgrade is pending. Close the returned session on disconnect and observe `SelkiesSession.done` for termination. Use a fresh connection and decoder for each attachment. See the [Flutter probe](../../apps/stream_probe/lib/remote_view.dart) for an example.
 
 For a command-line smoke test, set process environment variables `SELKIES_USER` and `SELKIES_PASSWORD` or `SELKIES_TOKEN`. Run `dart run tool/check_host.dart wss://host/api/websockets` from this package against a disposable controller session. The check connects twice and requires three frames each time.
 
@@ -18,7 +18,7 @@ Use `SelkiesSignaling.connect` for an explicitly selected WebRTC session. Pass t
 
 `SelkiesControls` implements the common keyboard, pointer and controller protocol. It exposes one standard gamepad in slot zero with four axes and seventeen buttons. Grant input only on an authorized connection. Call `heartbeat` while attached, `releaseInput` on focus loss and `unplug` on controller removal. The WebSocket session manages the heartbeat and access state for you.
 
-If video is rejected under backpressure or the host resets its pipeline, the session discards dependent frames and requests a new keyframe. A single `keyframeTimeout` applies to each recovery attempt and initial startup. Healthy static pictures may remain idle. `droppedVideoFrames`, `droppedAudioPackets`, `keyframeRequests` and `waitingForKeyframe` expose separate signals.
+If video is rejected under backpressure or the host resets its pipeline, the session discards dependent frames and requests a new keyframe. A single `keyframeTimeout` applies to each recovery attempt and initial startup. If the decoder buffers the first frame of a still scene, use the rate-limited `requestKeyframe()` to prompt a refresh. Healthy static pictures may remain idle. `droppedVideoFrames`, `droppedAudioPackets`, `keyframeRequests` and `waitingForKeyframe` expose separate signals.
 
 Revoking control sends best-effort releases and clears the local state. An explicit host verdict takes priority over another legacy mode announcement. A host must also neutralize input when a transport disappears before releases can arrive.
 

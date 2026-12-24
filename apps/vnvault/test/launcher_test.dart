@@ -94,6 +94,7 @@ void main() {
         });
         final items = [
           Novel(1, 'Juniper', 'Juniper', false, {
+            'id': 'v17',
             'description': 'Across the lake.',
             'length': 75,
             'tags': [
@@ -104,6 +105,10 @@ void main() {
             'developers': [
               {'name': 'Test Studio'},
             ],
+          }),
+          Novel(3, 'Juniper Deluxe', 'JP/Juniper', false, {
+            'id': 'v17',
+            'description': 'Deluxe edition.',
           }),
         ];
         await tester.pumpWidget(
@@ -132,6 +137,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Juniper'), findsOneWidget);
+        expect(find.text('Juniper Deluxe'), findsNothing);
         expect(find.text('Bright Skies'), findsOneWidget);
         expect(find.textContaining('Private'), findsNothing);
         expect(tester.takeException(), isNull);
@@ -152,13 +158,33 @@ void main() {
         expect(find.text('Across the lake.'), findsOneWidget);
         expect(find.text(japanese ? '75分' : '75 min'), findsOneWidget);
         expect(find.text('Hidden twist'), findsNothing);
+        final editions = find.byType(DropdownButton<int>);
+        await tester.ensureVisible(editions.first);
+        await tester.tap(editions.first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('JP/Juniper').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Juniper Deluxe'), findsOneWidget);
+        expect(find.text('Deluxe edition.'), findsOneWidget);
+        expect(find.text('Across the lake.'), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
         await tester.pumpAndSettle();
-        expect(find.text('Across the lake.'), findsNothing);
+        expect(find.text('Deluxe edition.'), findsNothing);
         await tester.enterText(find.byType(TextField), 'Studio');
         await tester.pumpAndSettle();
         expect(find.text('Juniper'), findsNothing);
         expect(find.text('Bright Skies'), findsOneWidget);
+        if (width == 390) {
+          for (final size in [const Size(874, 402), const Size(390, 800)]) {
+            tester.view.physicalSize = size;
+            await tester.pumpAndSettle();
+            final search = tester.widget<TextField>(find.byType(TextField));
+            expect(search.controller!.text, 'Studio');
+            expect(find.text('Juniper'), findsNothing);
+            expect(find.text('Bright Skies'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+          }
+        }
         await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonRight1);
         await tester.pumpAndSettle();
         expect(find.text(japanese ? 'インストール済み' : 'Installed'), findsOneWidget);

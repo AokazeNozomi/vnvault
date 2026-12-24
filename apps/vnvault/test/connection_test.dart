@@ -81,19 +81,27 @@ void main() {
     final hydrated = Completer<void>();
     container.listen(libraryProvider, (_, value) {
       final catalog = value.asData?.value;
+      // A list page can contain the ID before the details RPC completes.
       if (catalog != null &&
-          catalog.novels.any((n) => n.metadata['id'] == 'v3') &&
+          catalog.novels.any(
+            (n) => n.metadata['id'] == 'v3' && n.metadata['original'] == '星空',
+          ) &&
           !hydrated.isCompleted) {
         hydrated.complete();
       }
     });
-    await hydrated.future.timeout(const Duration(seconds: 20));
-    container.dispose();
-    await session.close();
+    try {
+      await hydrated.future.timeout(const Duration(seconds: 20));
+    } finally {
+      container.dispose();
+      await session.close();
+    }
     final cached = await open('');
+    addTearDown(cached.close);
     final offline = ProviderContainer(
       overrides: [connectionProvider.overrideWithValue(cached)],
     );
+    addTearDown(offline.dispose);
     final catalog = await offline.read(libraryProvider.future);
     expect(catalog.stale, isTrue);
     final novel = catalog.novels.single;
@@ -103,8 +111,6 @@ void main() {
     );
     expect(novel.matches('Angel', const Preferences()), isFalse);
     expect(novel.matches('Angel', const Preferences(spoiler: 1)), isTrue);
-    offline.dispose();
-    await cached.close();
   });
   test(
     'Mobile private session leaves no files and releases its own lease',
@@ -144,20 +150,20 @@ void main() {
         const Preferences(webRtc: true),
       );
       await launcher.control('1', 'start');
-      await launcher.control('1', 'resume');
-      await launcher.control('1', 'takeover');
+      await launcher.control('1', 'resume', generation: 'one');
+      await launcher.control('1', 'takeover', generation: 'two');
       await Launcher(
         connection,
         novel,
         const Preferences(),
-      ).control('1', 'resume');
+      ).control('1', 'resume', generation: 'three');
       connection.rememberLease('abc', 1, '1');
       await connection.close();
       expect(calls, [
         'start:webrtc',
-        'resume:webrtc',
-        'takeover:webrtc',
-        'resume',
+        'resume:webrtc:one',
+        'takeover:webrtc:two',
+        'resume:three',
         'detach:abc',
       ]);
       expect(await root.list().toList(), isEmpty);

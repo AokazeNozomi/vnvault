@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,8 +28,9 @@ Future<void> main() async {
 bool get _useFallbackGlass => Platform.isLinux || Platform.isWindows;
 
 class VNVault extends StatefulWidget {
-  const VNVault({required this.support, super.key});
+  const VNVault({required this.support, this.storage, super.key});
   final Directory support;
+  final VaultStorage? storage;
   @override
   State<VNVault> createState() => _VNVaultState();
 }
@@ -43,11 +43,11 @@ class _VNVaultState extends State<VNVault> {
   late final _vault = VaultController(
     runtime: _privateRuntime,
     onBeforeUnmount: _closePrivate,
+    storage: widget.storage,
   );
-  late AppLifecycleListener _lifecycle;
   bool _showUnlock = false;
   Future<void>? _opening;
-  bool _closing = false;
+  ConnectionAttempt? _attempt;
   static const _profileChannel = MethodChannel('dev.vnvault/profile');
   int _epoch = 0;
   int _taps = 0;
@@ -59,36 +59,25 @@ class _VNVaultState extends State<VNVault> {
   void initState() {
     super.initState();
     _vault.addListener(_changed);
-    _lifecycle = AppLifecycleListener(
-      onExitRequested: () async {
-        if (_closing) return AppExitResponse.cancel;
-        _closing = true;
-        try {
-          await _vault.lock();
-          await _standard?.close();
-          return AppExitResponse.exit;
-        } on Object {
-          return AppExitResponse.cancel;
-        } finally {
-          _closing = false;
-        }
-      },
-    );
   }
 
   void _changed() {
-    if (_vault.session == null) _showUnlock = false;
+    if (_vault.cleanupRequired) _showUnlock = false;
     if (mounted) setState(() {});
   }
 
   Future<void> _closePrivate() async {
-    await _opening;
-    final old = _unlocked;
+    _attempt?.cancel();
+    if (_opening case final opening?) {
+      try {
+        await opening;
+      } on Object {
+        // A failed or cancelled connection releases its own resources.
+      }
+    }
+    // Retain the handle on failure so a retry must finish closing it.
+    await _unlocked?.close();
     _unlocked = null;
-    await old?.close();
-    PaintingBinding.instance.imageCache
-      ..clear()
-      ..clearLiveImages();
   }
 
   Future<void> _connect(Uri origin, String key, String profile) async {
@@ -111,8 +100,19 @@ class _VNVaultState extends State<VNVault> {
     if (mounted) setState(() => _standard = connection);
   }
 
-  Future<void> _unlock(Uri? origin, String token, String passphrase) async {
+  Future<void> _unlock(
+    UnlockAction action,
+    Uri? origin,
+    String token,
+    String passphrase,
+  ) async {
+    final attempt = _attempt = ConnectionAttempt();
     if (Platform.isIOS) {
+      if (token.isEmpty ||
+          action == UnlockAction.offline ||
+          action == UnlockAction.changeServer) {
+        throw const FormatException();
+      }
       final epoch = _epoch;
       final address = _iosOrigin ?? origin;
       if (address == null || address.scheme != 'https') {
@@ -125,6 +125,7 @@ class _VNVaultState extends State<VNVault> {
         runtime: _privateRuntime,
         private: true,
         inMemory: true,
+        attempt: attempt,
       );
       try {
         if (!_showUnlock || epoch != _epoch || !mounted) return;
@@ -145,9 +146,20 @@ class _VNVaultState extends State<VNVault> {
       }
       return;
     }
-    final session = origin == null
-        ? await _vault.unlock(passphrase, token: token)
-        : await _vault.initialize(passphrase, server: origin, token: token);
+    final session = await switch (action) {
+      UnlockAction.initialize => _vault.initialize(
+        passphrase,
+        server: origin!,
+        token: token,
+      ),
+      UnlockAction.connect => _vault.unlock(passphrase, token: token),
+      UnlockAction.offline => _vault.unlockOffline(passphrase),
+      UnlockAction.changeServer => _vault.unlock(
+        passphrase,
+        token: token,
+        newServer: origin!,
+      ),
+    };
     if (_vault.session != session) return;
     try {
       await (_opening =
@@ -157,12 +169,17 @@ class _VNVaultState extends State<VNVault> {
             key: session.token,
             runtime: _privateRuntime,
             private: true,
-          ).then((connection) {
+            attempt: attempt,
+          ).then((connection) async {
             _unlocked = connection;
+            if (action == UnlockAction.initialize ||
+                action == UnlockAction.changeServer) {
+              await _vault.saveServer(session);
+            }
           }));
     } on Object {
       _opening = null;
-      await _vault.lock();
+      await _lock();
       rethrow;
     } finally {
       _opening = null;
@@ -176,11 +193,19 @@ class _VNVaultState extends State<VNVault> {
     if (Platform.isIOS && _unlocked != null) {
       _conceal();
     } else if (_vault.session != null) {
-      await _vault.lock();
+      await _lock();
     } else {
       final old = _standard;
       setState(() => _standard = null);
       await old?.close();
+    }
+  }
+
+  Future<void> _lock() async {
+    try {
+      await _vault.lock();
+    } on Object {
+      // The controller keeps the retry screen active until release succeeds.
     }
   }
 
@@ -197,6 +222,8 @@ class _VNVaultState extends State<VNVault> {
 
   void _conceal() {
     ++_epoch;
+    _taps = 0;
+    _attempt?.cancel();
     _iosOrigin = null;
     if (Platform.isIOS && _unlocked != null) {
       final previous = _unlocked!;
@@ -231,8 +258,8 @@ class _VNVaultState extends State<VNVault> {
   @override
   void dispose() {
     ++_epoch;
+    _attempt?.cancel();
     if (Platform.isIOS) unawaited(_unlocked?.close());
-    _lifecycle.dispose();
     _vault.removeListener(_changed);
     unawaited(_standard?.close());
     unawaited(
@@ -243,11 +270,16 @@ class _VNVaultState extends State<VNVault> {
 
   @override
   Widget build(BuildContext context) {
-    final current = Platform.isIOS
+    final cleanup = _vault.cleanupRequired;
+    final current = cleanup
+        ? null
+        : Platform.isIOS
         ? (_unlocked ?? _standard)
         : (_vault.session != null ? _unlocked : _standard);
     final unlock = _showUnlock && _unlocked == null;
-    final body = unlock
+    final body = cleanup
+        ? _ReleaseSession(closing: _vault.closing, retry: _lock)
+        : unlock
         ? UnlockForm(
             configured: _configured,
             onUnlock: _unlock,
@@ -257,7 +289,13 @@ class _VNVaultState extends State<VNVault> {
         ? ConnectForm(last: _last, onConnect: _connect)
         : Home(onDisconnect: _disconnect);
     final nav = MaterialApp(
-      key: ObjectKey(unlock ? this : current),
+      key: ObjectKey(
+        cleanup
+            ? _vault
+            : unlock
+            ? this
+            : current,
+      ),
       title: 'VNVault',
       shortcuts: {
         ...WidgetsApp.defaultShortcuts,
@@ -306,16 +344,9 @@ class _VNVaultState extends State<VNVault> {
     return VaultGuard(
       controller: _vault,
       onLock: _conceal,
-      onUnlock: () async {
-        if (_vault.cleanupRequired) {
-          try {
-            await _vault.lock();
-          } on Object {
-            return;
-          }
-          if (!mounted) return;
-        }
-        if (VaultController.supported &&
+      onExit: () async => _standard?.close(),
+      onUnlock: () {
+        if ((widget.storage != null || VaultController.supported) &&
             _vault.session == null &&
             !_showUnlock) {
           setState(() => _showUnlock = true);
@@ -330,4 +361,45 @@ class _VNVaultState extends State<VNVault> {
           : scoped,
     );
   }
+}
+
+class _ReleaseSession extends StatelessWidget {
+  const _ReleaseSession({required this.closing, required this.retry});
+
+  final bool closing;
+  final VoidCallback retry;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  closing
+                      ? context.t.sessionClosing
+                      : context.t.sessionCleanupFailed,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                if (closing)
+                  const CircularProgressIndicator()
+                else
+                  FilledButton(
+                    autofocus: true,
+                    onPressed: retry,
+                    child: Text(context.t.retry),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

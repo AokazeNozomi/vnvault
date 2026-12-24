@@ -54,6 +54,12 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Settings'
 	String get settings => 'Settings';
 
+	/// en: 'Change server address'
+	String get changeServer => 'Change server address';
+
+	/// en: 'Saved after a successful connection.'
+	String get changeServerHelp => 'Saved after a successful connection.';
+
 	/// en: 'Search titles, tags and characters'
 	String get search => 'Search titles, tags and characters';
 
@@ -204,6 +210,15 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Tags'
 	String get tags => 'Tags';
 
+	/// en: 'Show content tags'
+	String get contentTags => 'Show content tags';
+
+	/// en: 'Editions'
+	String get editions => 'Editions';
+
+	/// en: 'Publishers'
+	String get publishers => 'Publishers';
+
 	/// en: 'Screenshots'
 	String get screenshots => 'Screenshots';
 
@@ -240,8 +255,8 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Save locations'
 	String get saveLocations => 'Save locations';
 
-	/// en: 'To replace automatic save discovery, choose a trusted local Ludusavi manifest and the exact game name it uses. These rules determine which files are synchronized.'
-	String get manifestHelp => 'To replace automatic save discovery, choose a trusted local Ludusavi manifest and the exact game name it uses. These rules determine which files are synchronized.';
+	/// en: 'Optional. Enter a trusted local Ludusavi manifest and its exact game name to replace automatic discovery.'
+	String get manifestHelp => 'Optional. Enter a trusted local Ludusavi manifest and its exact game name to replace automatic discovery.';
 
 	/// en: 'Absolute manifest path'
 	String get manifestPath => 'Absolute manifest path';
@@ -252,11 +267,47 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Use automatic discovery'
 	String get discoverSaves => 'Use automatic discovery';
 
-	/// en: 'Use manifest'
-	String get useManifest => 'Use manifest';
+	/// en: 'Additional save folders'
+	String get extraSaveFolders => 'Additional save folders';
 
-	/// en: 'Ludusavi rules saved.'
-	String get rulesSaved => 'Ludusavi rules saved.';
+	/// en: 'One folder per line, relative to the game executable. Include only dedicated save folders, such as UserData/Slots.'
+	String get extraSaveHelp => 'One folder per line, relative to the game executable. Include only dedicated save folders, such as UserData/Slots.';
+
+	/// en: 'Include named Windows registry values'
+	String get syncRegistry => 'Include named Windows registry values';
+
+	/// en: 'Requires a matching save key in the manifest. Enter one approved value per line, such as HKEY_CURRENT_USER/Software/Studio/Game/Progress. Never include account details.'
+	String get registryHelp => 'Requires a matching save key in the manifest. Enter one approved value per line, such as HKEY_CURRENT_USER/Software/Studio/Game/Progress. Never include account details.';
+
+	/// en: 'Registry values'
+	String get registryValues => 'Registry values';
+
+	/// en: 'Review locations'
+	String get reviewSaves => 'Review locations';
+
+	/// en: 'Save locations for this game'
+	String get confirmSaves => 'Save locations for this game';
+
+	/// en: 'These files and values may be uploaded. Restoring a version can replace or remove local files in the selected locations.'
+	String get reviewSaveHelp => 'These files and values may be uploaded. Restoring a version can replace or remove local files in the selected locations.';
+
+	/// en: 'Automatic discovery'
+	String get automaticSaves => 'Automatic discovery';
+
+	/// en: 'Check the extra folders. Use distinct game-relative paths without links or parent directories.'
+	String get invalidSaveFolder => 'Check the extra folders. Use distinct game-relative paths without links or parent directories.';
+
+	/// en: 'Check the local manifest, exact title and compatible save rules.'
+	String get invalidManifest => 'Check the local manifest, exact title and compatible save rules.';
+
+	/// en: 'Check the registry keys and value names. Only approved game values are allowed.'
+	String get invalidRegistry => 'Check the registry keys and value names. Only approved game values are allowed.';
+
+	/// en: 'Save rules need review. Open Save locations and confirm the current manifest.'
+	String get reviewManifestAgain => 'Save rules need review. Open Save locations and confirm the current manifest.';
+
+	/// en: 'Save locations updated.'
+	String get rulesSaved => 'Save locations updated.';
 
 	/// en: 'Automatic save discovery restored.'
 	String get discoveryRestored => 'Automatic save discovery restored.';
@@ -381,6 +432,12 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Awaiting connection'
 	String get sessionWaiting => 'Awaiting connection';
 
+	/// en: 'Closing session…'
+	String get sessionClosing => 'Closing session…';
+
+	/// en: 'Could not close the session. Files may still be accessible. Close any programs using them, then retry before sharing this device.'
+	String get sessionCleanupFailed => 'Could not close the session. Files may still be accessible. Close any programs using them, then retry before sharing this device.';
+
 	/// en: 'Take over'
 	String get takeOver => 'Take over';
 
@@ -403,6 +460,8 @@ extension on Translations {
 			'installed' => 'Installed',
 			'downloads' => 'Downloads',
 			'settings' => 'Settings',
+			'changeServer' => 'Change server address',
+			'changeServerHelp' => 'Saved after a successful connection.',
 			'search' => 'Search titles, tags and characters',
 			'play' => 'Play',
 			'stream' => 'Stream',
@@ -453,6 +512,9 @@ extension on Translations {
 			'nothingInstalled' => 'No games installed on this device.',
 			'emptyLibrary' => 'Your library is empty.',
 			'tags' => 'Tags',
+			'contentTags' => 'Show content tags',
+			'editions' => 'Editions',
+			'publishers' => 'Publishers',
 			'screenshots' => 'Screenshots',
 			'characters' => 'Characters',
 			'releases' => 'Releases & patches',
@@ -465,12 +527,24 @@ extension on Translations {
 			'rollback' => 'Roll back',
 			'rollbackPrompt' => 'Return to the previous installation?',
 			'saveLocations' => 'Save locations',
-			'manifestHelp' => 'To replace automatic save discovery, choose a trusted local Ludusavi manifest and the exact game name it uses. These rules determine which files are synchronized.',
+			'manifestHelp' => 'Optional. Enter a trusted local Ludusavi manifest and its exact game name to replace automatic discovery.',
 			'manifestPath' => 'Absolute manifest path',
 			'manifestTitle' => 'Game name in manifest',
 			'discoverSaves' => 'Use automatic discovery',
-			'useManifest' => 'Use manifest',
-			'rulesSaved' => 'Ludusavi rules saved.',
+			'extraSaveFolders' => 'Additional save folders',
+			'extraSaveHelp' => 'One folder per line, relative to the game executable. Include only dedicated save folders, such as UserData/Slots.',
+			'syncRegistry' => 'Include named Windows registry values',
+			'registryHelp' => 'Requires a matching save key in the manifest. Enter one approved value per line, such as HKEY_CURRENT_USER/Software/Studio/Game/Progress. Never include account details.',
+			'registryValues' => 'Registry values',
+			'reviewSaves' => 'Review locations',
+			'confirmSaves' => 'Save locations for this game',
+			'reviewSaveHelp' => 'These files and values may be uploaded. Restoring a version can replace or remove local files in the selected locations.',
+			'automaticSaves' => 'Automatic discovery',
+			'invalidSaveFolder' => 'Check the extra folders. Use distinct game-relative paths without links or parent directories.',
+			'invalidManifest' => 'Check the local manifest, exact title and compatible save rules.',
+			'invalidRegistry' => 'Check the registry keys and value names. Only approved game values are allowed.',
+			'reviewManifestAgain' => 'Save rules need review. Open Save locations and confirm the current manifest.',
+			'rulesSaved' => 'Save locations updated.',
 			'discoveryRestored' => 'Automatic save discovery restored.',
 			'keepAndUpload' => 'Keep local version and upload',
 			'keepLocal' => 'Keep local',
@@ -512,6 +586,8 @@ extension on Translations {
 			'sessionSuspended' => 'Suspended',
 			'sessionRunning' => 'Playing now',
 			'sessionWaiting' => 'Awaiting connection',
+			'sessionClosing' => 'Closing session…',
+			'sessionCleanupFailed' => 'Could not close the session. Files may still be accessible. Close any programs using them, then retry before sharing this device.',
 			'takeOver' => 'Take over',
 			'takeOverPrompt' => ({required Object host}) => 'Connecting to ${host} will replace the current connection. Continue?',
 			'sessionChanged' => 'The session has changed. Open Stream to check the host.',

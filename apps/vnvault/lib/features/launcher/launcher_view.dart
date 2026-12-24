@@ -13,6 +13,7 @@ import '../work/work_controller.dart';
 import '../work/work_repository.dart';
 import 'launcher_controller.dart';
 import 'runtime.dart';
+import 'save_locations_view.dart';
 
 /// A read-only snapshot refreshed on entry, user refresh and player return.
 /// Never persist session information in the library or a global provider.
@@ -154,6 +155,8 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       await action(launcher);
     } on SaveConflict {
       if (mounted) _status = context.t.conflict;
+    } on SaveLocationError catch (error) {
+      if (mounted) _status = error.message(context.t);
     } on Object {
       if (mounted) _status = context.t.error;
     } finally {
@@ -217,77 +220,31 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     )) {
       return;
     }
-    await l.server.exclusive(l.id, () => l.server.installer.rollback(l.id));
+    await l.server.exclusive(
+      l.id,
+      () => l.server.installer.rollback(
+        l.id,
+        extraSaveFiles: (release, executable) =>
+            Launcher.extraSaveFiles(l.server, l.id, release, executable),
+      ),
+    );
     if (mounted) await ref.read(libraryProvider.notifier).refresh(local: true);
   }
 
   Future<void> _mapping(Launcher l) async {
-    final current = await l.server.track(
-      () => l.server.database.mapping(l.id, l.novel.folder),
-    );
+    final saved = await l.savedLocations();
     if (!mounted) return;
-    var path = current?.manifestPath ?? '';
-    var title = current?.manifestTitle ?? '';
-    final result = await showDialog<bool>(
+    final review = await showDialog<SaveReview>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.t.saveLocations),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(context.t.manifestHelp),
-              const SizedBox(height: 16),
-              TextFormField(
-                initialValue: path,
-                onChanged: (text) => path = text.trim(),
-                enableSuggestions: false,
-                autocorrect: false,
-                decoration: InputDecoration(labelText: context.t.manifestPath),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                initialValue: title,
-                onChanged: (text) => title = text.trim(),
-                enableSuggestions: false,
-                autocorrect: false,
-                decoration: InputDecoration(labelText: context.t.manifestTitle),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.t.cancel),
-          ),
-          if (current != null)
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(context.t.discoverSaves),
-            ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(context.t.useManifest),
-          ),
-        ],
-      ),
+      builder: (context) =>
+          SaveLocationsDialog(launcher: l, current: saved.locations),
     );
-    if (!mounted || result == null) return;
-    await l.server.exclusive(l.id, () async {
-      if (result) {
-        await l.readRules(path, title, (await l.executable()).parent.path);
-      }
-      await l.server.database.setMapping(
-        l.id,
-        l.novel.folder,
-        result ? path : '',
-        result ? title : '',
-      );
-    });
+    if (review == null || !mounted) return;
+    await l.saveLocations(review);
     if (mounted) {
-      _status = result ? context.t.rulesSaved : context.t.discoveryRestored;
+      _status = review.locations.automatic
+          ? context.t.discoveryRestored
+          : context.t.rulesSaved;
     }
   }
 
@@ -323,9 +280,9 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     await l.server.exclusive(l.id, () async {
       final sync = await l.saves();
       if (upload) {
-        await sync.keepLocal();
+        await sync.keepLocal(reviewedHistory: history);
       } else {
-        await sync.restore(selected);
+        await sync.restore(selected, reviewedHistory: history);
       }
     });
     if (mounted) _status = context.t.savesSynced;
@@ -363,16 +320,16 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     final split = command.indexOf('/');
     final action = command.substring(0, split);
     final host = command.substring(split + 1);
+    final selected = hosts.firstWhere((item) => item.id == host);
     if (action == 'stop') {
       if (await _confirm(context, context.t.stop, context.t.stopPrompt) &&
           mounted &&
           StreamHost.connected(l.server)) {
-        await l.control(host, action);
+        await l.control(host, action, generation: selected.generation);
       }
       return;
     }
 
-    final selected = hosts.firstWhere((item) => item.id == host);
     final status = await _playRemote(context, l, selected);
     if (mounted) _status = status;
   }
@@ -490,6 +447,7 @@ Future<String?> _playRemote(
 ) async {
   if (!StreamHost.connected(l.server)) return null;
   final host = selected.id;
+  var generation = selected.generation;
   var action = selected.state == HostState.idle ? 'start' : 'resume';
   if (action == 'resume') {
     final refreshed = (await l.hosts())
@@ -497,6 +455,7 @@ Future<String?> _playRemote(
         .firstOrNull;
     if (!context.mounted || !StreamHost.connected(l.server)) return null;
     if (refreshed == null) return context.t.sessionChanged;
+    generation = refreshed.generation;
     if (refreshed.needsTakeover) {
       final confirmed = await _confirm(
         context,
@@ -509,7 +468,7 @@ Future<String?> _playRemote(
       action = 'takeover';
     }
   }
-  final result = await l.control(host, action);
+  final result = await l.control(host, action, generation: generation);
   final lease = label(result['lease']);
   if (lease.isEmpty) throw const FormatException();
   l.server.rememberLease(lease, l.id, host);

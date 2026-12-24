@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
+import 'linux_audio.dart';
+
 /// A receive-only peer. It never requests camera or microphone access.
 final class RtcStream {
   final _renderer = RTCVideoRenderer();
+  final _audioProbe = LinuxAudioProbe();
   final _ended = Completer<String>();
   RTCPeerConnection? _peer;
   RTCDataChannel? _channel;
@@ -70,12 +74,20 @@ final class RtcStream {
 
   Future<void> open(
     Uri endpoint, {
+    required SelkiesConnectionAttempt attempt,
     required String token,
     required String username,
     required String password,
     required bool audio,
   }) async {
     _secure = token.isNotEmpty;
+    if (Platform.isLinux && !await _audioProbe.available()) {
+      _finish(
+        'WebRTC requires pactl and a working PulseAudio or PipeWire Pulse service, even when muted.',
+      );
+      return;
+    }
+    if (_closed) return;
     await _renderer.initialize();
     if (_closed) {
       await _renderer.dispose();
@@ -113,6 +125,7 @@ final class RtcStream {
     peer.onDataChannel = _onChannel;
     final signal = await SelkiesSignaling.connect(
       endpoint,
+      attempt: attempt,
       token: token,
       username: username,
       password: password,
@@ -255,6 +268,7 @@ final class RtcStream {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _audioProbe.cancel();
     _finish('Disconnected');
     _signal?.close();
     try {

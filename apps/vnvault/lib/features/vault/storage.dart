@@ -13,9 +13,13 @@ abstract interface class VaultStorage {
   Future<void> unmount();
 }
 
+abstract interface class VaultStorageMonitor implements VaultStorage {
+  Future<bool> attached();
+}
+
 /// gocryptfs on Linux. Windows support requires explicit opt-in with a
 /// trusted cppcryptfsctl binary and a running cppcryptfs desktop process.
-final class DesktopVaultStorage implements VaultStorage {
+final class DesktopVaultStorage implements VaultStorageMonitor {
   static bool get available {
     if (Platform.isLinux) {
       return Platform.environment['XDG_RUNTIME_DIR'] != null &&
@@ -49,7 +53,9 @@ final class DesktopVaultStorage implements VaultStorage {
       : Platform.environment['VNV_CRYPT_CTL']!;
   RandomAccessFile? _lease;
   bool _owned = false;
-  bool _reportedMounted = false;
+  bool _unverifiedMount = false;
+  bool _foreignMount = false;
+  String? _mountIdentity;
 
   @override
   Future<bool> configured() async {
@@ -57,22 +63,29 @@ final class DesktopVaultStorage implements VaultStorage {
     return File(p.join(_cipher.path, 'gocryptfs.conf')).exists();
   }
 
-  static bool mountedLinux(String table, String path) {
+  static bool mountedLinux(String table, String path) =>
+      linuxMountIdentity(table, path) != null;
+
+  static String? linuxMountIdentity(String table, String path) {
     final escaped = path
         .replaceAll('\\', r'\134')
         .replaceAll(' ', r'\040')
         .replaceAll('\t', r'\011')
         .replaceAll('\n', r'\012');
-    return const LineSplitter().convert(table).any((row) {
+    String? identity;
+    for (final row in const LineSplitter().convert(table)) {
       final fields = row.split(' ');
-      return fields.length >= 6 && fields[4] == escaped;
-    });
+      if (fields.length < 6 || fields[4] != escaped) continue;
+      if (identity != null) throw StateError('Ambiguous mount');
+      identity = '${fields[0]}:${fields[2]}';
+    }
+    return identity;
   }
 
-  Future<bool> _mounted() async {
+  Future<String?> _identity() async {
     if (Platform.isLinux) {
       final table = await File('/proc/self/mountinfo').readAsString();
-      return mountedLinux(table, await _point.resolveSymbolicLinks());
+      return linuxMountIdentity(table, p.normalize(_point.absolute.path));
     }
     // Mounted Dokany directory volumes are reparse points. If the OS cannot
     // verify this directory, retain ownership and refuse further use.
@@ -83,9 +96,16 @@ final class DesktopVaultStorage implements VaultStorage {
       if (flags == 0xffffffff) {
         throw StateError('Cannot verify directory mount');
       }
-      return flags & 0x400 != 0;
+      return flags & 0x400 != 0 ? 'reparse' : null;
     });
   }
+
+  @override
+  Future<bool> attached() async =>
+      _owned &&
+      _mountIdentity != null &&
+      await _identity() == _mountIdentity &&
+      await configured();
 
   Future<void> _invoke(
     String program,
@@ -151,10 +171,20 @@ final class DesktopVaultStorage implements VaultStorage {
     }
     _lease = lease;
     try {
+      if ((Platform.isLinux || await _point.exists()) &&
+          await _identity() != null) {
+        // A crashed launcher may have left a live mount. Never adopt or
+        // unmount a volume we did not create. Hold the lease for a retry.
+        _foreignMount = true;
+        throw StateError('Storage directory busy');
+      }
       await _prepare(_cipher);
       await _prepare(_point);
-      if (await _mounted() ||
-          !await _point.list().isEmpty ||
+      if (await _identity() != null) {
+        _foreignMount = true;
+        throw StateError('Storage directory busy');
+      }
+      if (!await _point.list().isEmpty ||
           p.isWithin(_point.path, _cipher.path) ||
           p.isWithin(_cipher.path, _point.path) ||
           p.equals(_point.path, _cipher.path)) {
@@ -182,11 +212,13 @@ final class DesktopVaultStorage implements VaultStorage {
             : ['--mount', _cipher.path, '--drive', _point.path],
         passphrase: passphrase,
       );
-      _reportedMounted = true;
-      if (!await _mounted()) {
+      _unverifiedMount = true;
+      _mountIdentity = await _identity();
+      if (_mountIdentity == null) {
         // Never write settings into the underlying plaintext directory.
         throw StateError('Could not verify mount');
       }
+      _unverifiedMount = false;
       return _point;
     } catch (_) {
       await unmount();
@@ -197,16 +229,26 @@ final class DesktopVaultStorage implements VaultStorage {
   @override
   Future<void> unmount() async {
     if (_lease == null) return;
-    if (_owned && (_reportedMounted || await _mounted())) {
+    final current = _foreignMount || _owned ? await _identity() : null;
+    if (current != null &&
+        (_foreignMount ||
+            (_mountIdentity != null && _mountIdentity != current))) {
+      throw StateError('An existing mount needs to be released manually');
+    }
+    if (_owned && (_unverifiedMount || current != null)) {
       if (Platform.isLinux) {
         await _invoke('/usr/bin/fusermount3', ['-u', _point.path]);
       } else {
         await _invoke(_tool, ['--unmount', _point.path]);
       }
-      _reportedMounted = false;
-      if (await _mounted()) throw StateError('Storage remains mounted');
+      _unverifiedMount = false;
+      if (await _identity() != null) {
+        throw StateError('Storage remains mounted');
+      }
     }
     _owned = false;
+    _mountIdentity = null;
+    _foreignMount = false;
     await _lease!.close();
     _lease = null;
   }

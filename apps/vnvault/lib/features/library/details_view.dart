@@ -20,6 +20,7 @@ class DetailsView extends ConsumerStatefulWidget {
 
 class _DetailsViewState extends ConsumerState<DetailsView> {
   bool _failed = false;
+  late Novel _selection = widget.novel;
   @override
   void initState() {
     super.initState();
@@ -27,11 +28,14 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
   }
 
   Future<void> _load() async {
+    final target = _selection;
     try {
-      await ref.read(libraryProvider.notifier).details(widget.novel);
-      if (mounted && _failed) setState(() => _failed = false);
+      await ref.read(libraryProvider.notifier).details(target);
+      if (mounted && _selection == target && _failed) {
+        setState(() => _failed = false);
+      }
     } on Object {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && _selection == target) setState(() => _failed = true);
     }
   }
 
@@ -39,11 +43,14 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
   Widget build(BuildContext context) {
     final t = context.t;
     final prefs = ref.watch(settingsProvider);
-    final online = ref.watch(connectionProvider).online;
+    final connection = ref.watch(connectionProvider);
+    final online = connection.online;
     final titles = ref.watch(libraryProvider).asData?.value.novels ?? <Novel>[];
     final novel =
-        titles.where((e) => e.id == widget.novel.id).firstOrNull ??
-        widget.novel;
+        titles.where((e) => e.id == _selection.id).firstOrNull ?? _selection;
+    final editions = titles
+        .where((e) => e.editionKey == novel.editionKey)
+        .toList();
     final meta = novel.metadata;
     final owned = {
       for (final n in titles)
@@ -61,6 +68,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
               .toList()
         : <Uri>[];
     final poster = online ? artwork(meta['image'], prefs) : null;
+    final cover = poster == null ? null : connection.artwork.image(poster);
     String description(Object? value) {
       final text = label(value);
       if (prefs.spoiler == 2) return text;
@@ -92,9 +100,21 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
             label(meta['original']),
             style: const TextStyle(color: mist, fontSize: 18),
           ),
+        if (label(meta['romaji']).isNotEmpty &&
+            meta['romaji'] != novel.title &&
+            meta['romaji'] != meta['original'])
+          Text(label(meta['romaji']), style: const TextStyle(color: mist)),
         if (meta['aliases'] case final List<Object?> aliases)
           Text(
-            aliases.whereType<String>().join(' · '),
+            aliases
+                .whereType<String>()
+                .where((name) => name != meta['romaji'])
+                .join(' · '),
+            style: const TextStyle(color: mist),
+          ),
+        if (novel.publishers.isNotEmpty)
+          Text(
+            '${t.publishers} · ${novel.publishers}',
             style: const TextStyle(color: mist),
           ),
         const SizedBox(height: 14),
@@ -102,6 +122,8 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           spacing: 20,
           runSpacing: 8,
           children: [
+            if (label(meta['released']).isNotEmpty)
+              Text(label(meta['released'])),
             if (meta['rating'] case final num score) Text('★  $score / 100'),
             if (meta['length'] case final num length)
               Text(t.durationMinutes(length: length)),
@@ -110,10 +132,34 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           ],
         ),
         const SizedBox(height: 18),
+        if (editions.length > 1)
+          DropdownButton<int>(
+            isExpanded: true,
+            value: novel.id,
+            icon: const Icon(Icons.unfold_more),
+            items: [
+              for (final copy in editions)
+                DropdownMenuItem(
+                  value: copy.id,
+                  child: Text(
+                    '${t.editions} · ${copy.folder}${copy.installed ? ' · ${t.downloaded}' : ''}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (id) {
+              if (id == null || id == novel.id) return;
+              setState(() {
+                _selection = editions.firstWhere((e) => e.id == id);
+                _failed = false;
+              });
+              _load();
+            },
+          ),
         ArtworkControls(
-          cover: poster == null ? null : NetworkImage(poster.toString()),
+          cover: cover,
           solid: prefs.solid,
-          child: LauncherView(novel: novel),
+          child: LauncherView(key: ValueKey(novel.id), novel: novel),
         ),
         if (_failed)
           TextButton(
@@ -134,9 +180,9 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            if (poster != null)
-              Image.network(
-                poster.toString(),
+            if (cover != null)
+              Image(
+                image: cover,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               )
@@ -178,7 +224,10 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                                       height: 274,
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(20),
-                                        child: Cover(id: novel.id, url: poster),
+                                        child: Cover(
+                                          id: novel.id,
+                                          image: cover,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 32),
@@ -221,14 +270,16 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                               separatorBuilder: (_, _) =>
                                   const SizedBox(width: 14),
                               itemBuilder: (context, i) {
-                                final url = screenshots[i].toString();
+                                final image = connection.artwork.image(
+                                  screenshots[i],
+                                );
                                 return InkWell(
                                   onTap: () => showDialog<void>(
                                     context: context,
                                     builder: (context) => Dialog(
                                       child: InteractiveViewer(
-                                        child: Image.network(
-                                          url,
+                                        child: Image(
+                                          image: image,
                                           fit: BoxFit.contain,
                                           errorBuilder: (_, _, _) =>
                                               const Icon(Icons.broken_image),
@@ -238,8 +289,8 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(14),
-                                    child: Image.network(
-                                      url,
+                                    child: Image(
+                                      image: image,
                                       width: 260,
                                       fit: BoxFit.cover,
                                       semanticLabel: t.numberedScreenshot(
@@ -269,12 +320,14 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                                   online &&
                                       artwork(c['image'], prefs, small: true) !=
                                           null
-                                  ? Image.network(
-                                      artwork(
-                                        c['image'],
-                                        prefs,
-                                        small: true,
-                                      ).toString(),
+                                  ? Image(
+                                      image: connection.artwork.image(
+                                        artwork(
+                                          c['image'],
+                                          prefs,
+                                          small: true,
+                                        )!,
+                                      ),
                                       width: 50,
                                       fit: BoxFit.cover,
                                       errorBuilder: (_, _, _) =>

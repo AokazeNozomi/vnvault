@@ -93,17 +93,17 @@ class Dusk extends CustomPainter {
 }
 
 class Cover extends StatelessWidget {
-  const Cover({required this.id, required this.url, super.key});
+  const Cover({required this.id, required this.image, super.key});
   final int id;
-  final Uri? url;
+  final ImageProvider? image;
   @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
       CustomPaint(painter: Dusk(seed: id)),
-      if (url != null)
-        Image.network(
-          url.toString(),
+      if (image != null)
+        Image(
+          image: image!,
           fit: BoxFit.cover,
           excludeFromSemantics: true,
           errorBuilder: (_, _, _) => const SizedBox.shrink(),

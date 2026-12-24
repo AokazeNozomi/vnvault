@@ -27,6 +27,7 @@ export HOME="$root/home" XDG_RUNTIME_DIR="$root/run" GDK_BACKEND=x11
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$root/Deck test"
 cd "$root/Deck test"
 bsdtar -xf "$archive"
+test -x ./vnvault-supervisor
 # Refuse a redirect outside the bundle and do not publish incomplete runtime files.
 ln -s "$root" .deck-runtime
 if ./vnvault-deck --setup; then exit 1; fi

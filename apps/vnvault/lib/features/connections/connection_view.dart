@@ -221,6 +221,8 @@ class _ConnectFormState extends State<ConnectForm> {
   }
 }
 
+enum UnlockAction { initialize, connect, offline, changeServer }
+
 class UnlockForm extends StatefulWidget {
   const UnlockForm({
     required this.configured,
@@ -229,7 +231,7 @@ class UnlockForm extends StatefulWidget {
     super.key,
   });
   final Future<bool> Function() configured;
-  final Future<void> Function(Uri?, String, String) onUnlock;
+  final Future<void> Function(UnlockAction, Uri?, String, String) onUnlock;
   final VoidCallback onCancel;
   @override
   State<UnlockForm> createState() => _UnlockFormState();
@@ -242,6 +244,9 @@ class _UnlockFormState extends State<UnlockForm> {
   bool? _configured;
   bool _busy = false;
   bool _failed = false;
+  bool _changeServer = false;
+  bool get _existingDesktop =>
+      _configured == true && (Platform.isWindows || Platform.isLinux);
   @override
   void initState() {
     super.initState();
@@ -263,21 +268,31 @@ class _UnlockFormState extends State<UnlockForm> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool offline = false}) async {
     if (_busy || _configured == null) return;
+    if (offline && (!_existingDesktop || _changeServer)) return;
     setState(() {
       _busy = true;
       _failed = false;
     });
     try {
-      final address = _configured! ? null : serverOrigin(_server.text);
-      final pass = _pass.text, token = _token.text.trim();
+      final action = !_configured!
+          ? UnlockAction.initialize
+          : _changeServer
+          ? UnlockAction.changeServer
+          : offline
+          ? UnlockAction.offline
+          : UnlockAction.connect;
+      final address = _configured! && !_changeServer
+          ? null
+          : serverOrigin(_server.text);
+      final pass = _pass.text, token = offline ? '' : _token.text.trim();
       _pass.clear();
       _token.clear();
-      if ((!Platform.isIOS && pass.isEmpty) || token.isEmpty) {
+      if ((!Platform.isIOS && pass.isEmpty) || (!offline && token.isEmpty)) {
         throw const FormatException();
       }
-      await widget.onUnlock(address, token, pass);
+      await widget.onUnlock(action, address, token, pass);
     } on Object {
       _failed = true;
     } finally {
@@ -297,14 +312,34 @@ class _UnlockFormState extends State<UnlockForm> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_configured == false) ...[
+                if (_existingDesktop)
+                  CheckboxListTile(
+                    title: Text(context.t.changeServer),
+                    value: _changeServer,
+                    onChanged: _busy
+                        ? null
+                        : (value) {
+                            setState(() {
+                              _changeServer = value ?? false;
+                              _server.clear();
+                              _token.clear();
+                              _failed = false;
+                            });
+                          },
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                if (_configured == false || _changeServer) ...[
                   TextField(
                     controller: _server,
                     enabled: !_busy,
+                    keyboardType: TextInputType.url,
                     autocorrect: false,
                     enableSuggestions: false,
                     decoration: InputDecoration(
                       labelText: context.t.serverAddress,
+                      helperText: _changeServer
+                          ? context.t.changeServerHelp
+                          : null,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -344,6 +379,11 @@ class _UnlockFormState extends State<UnlockForm> {
                   onPressed: _busy || _configured == null ? null : _submit,
                   child: Text(context.t.connect),
                 ),
+                if (_existingDesktop && !_changeServer)
+                  TextButton(
+                    onPressed: _busy ? null : () => _submit(offline: true),
+                    child: Text(context.t.openOffline),
+                  ),
                 TextButton(
                   onPressed: _busy ? null : widget.onCancel,
                   child: Text(context.t.cancel),

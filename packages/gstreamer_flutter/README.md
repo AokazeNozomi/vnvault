@@ -14,6 +14,8 @@ Check `gst-inspect-1.0 h264parse`, `gst-inspect-1.0 opusdec`, `gst-inspect-1.0 a
 
 The desktop WebRTC plugin normally downloads its native SDK during CMake configuration. For parallel builds or offline use, set `FLUTTER_WEBRTC_LIBWEBRTC_DIR` to a verified, extracted SDK matching the plugin's `third_party/libwebrtc_version.ini`. This directory must contain `include/` and `lib/`. Use forward slashes on Windows. Run `flutter pub get` from the consuming app after changing native plugins so Flutter refreshes the platform registrants.
 
+Linux WebRTC also needs `/usr/bin/pactl` and a working PulseAudio server or PipeWire Pulse service in the same user session, even for muted playback. The client checks `pactl info` before initializing the native peer because a failed audio device can abort that runtime. If the check fails, start the audio service and reconnect. WebSocket sessions do not use this check.
+
 ## Packet API
 
 Open one player per Flutter engine. Hardware is the default. Pass `software: true` to explicitly select `avdec_h264` or `audio: false` for video-only sessions.

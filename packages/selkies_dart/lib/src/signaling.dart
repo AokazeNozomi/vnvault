@@ -12,6 +12,7 @@ final class SelkiesSignaling {
     String token = '',
     String username = '',
     String password = '',
+    SelkiesConnectionAttempt? attempt,
   }) async {
     if (token.isNotEmpty && (username.isNotEmpty || password.isNotEmpty)) {
       throw const FormatException('Use a token or a username and password');
@@ -30,7 +31,9 @@ final class SelkiesSignaling {
       token: '',
       username: username,
       password: password,
+      attempt: attempt,
     );
+    attempt?._check(socket);
     socket.pingInterval = const Duration(seconds: 10);
     final hello = jsonEncode({
       'client_type': 'controller',

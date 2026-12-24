@@ -16,7 +16,14 @@ gboolean CopyPixels(FlPixelBufferTexture* texture, const uint8_t** pixels,
   auto* self = reinterpret_cast<StreamTexture*>(texture);
   // The renderer may use these bytes until its next copy_pixels call.
   *self->displayed = self->player->Latest();
-  if (!*self->displayed) return FALSE;
+  if (!*self->displayed) {
+    // A texture may be painted before the first packet or while closing.
+    // Flutter reads GError on FALSE. Waiting for pixels is a normal state.
+    static constexpr uint8_t black[] = {0, 0, 0, 255};
+    *width = *height = 1;
+    *pixels = black;
+    return TRUE;
+  }
   const auto& frame = **self->displayed;
   *width = frame.width;
   *height = frame.height;

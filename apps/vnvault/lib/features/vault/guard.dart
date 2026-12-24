@@ -14,12 +14,14 @@ class VaultGuard extends StatefulWidget {
     required this.controller,
     required this.onUnlock,
     this.onLock,
+    this.onExit,
     required this.child,
     super.key,
   });
   final VaultController controller;
   final VoidCallback onUnlock;
   final VoidCallback? onLock;
+  final Future<void> Function()? onExit;
   final Widget child;
   @override
   State<VaultGuard> createState() => _VaultGuardState();
@@ -42,6 +44,8 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
   DBusClient? _bus;
   StreamSubscription<DBusSignal>? _signals;
   Timer? _timer;
+  bool _checking = false;
+  bool _exiting = false;
   DateTime _lastTick = DateTime.now();
 
   @override
@@ -65,7 +69,7 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
   }
 
   void _changed() {
-    if (widget.controller.session == null) {
+    if (widget.controller.session == null && !widget.controller.opening) {
       _cancelWatch();
       return;
     }
@@ -74,10 +78,20 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
     _lastTick = DateTime.now();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       final now = DateTime.now();
-      if (now.difference(_lastTick).abs() > const Duration(seconds: 5)) _lock();
+      if (now.difference(_lastTick).abs() > const Duration(seconds: 5)) {
+        _lock();
+      } else if (!_checking) {
+        _checking = true;
+        unawaited(
+          widget.controller
+              .checkStorage()
+              .catchError((Object _) {})
+              .whenComplete(() => _checking = false),
+        );
+      }
       _lastTick = now;
     });
-    if (Platform.isLinux) {
+    if (Platform.isLinux && widget.controller.usesDesktopStorage) {
       final bus = _bus = DBusClient.system();
       _signals =
           DBusSignalStream(
@@ -89,10 +103,10 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
             signature: DBusSignature('b'),
           ).listen(
             (signal) {
-              if (signal.values.first.asBoolean()) _lock();
+              if (_bus == bus && signal.values.first.asBoolean()) _lock();
             },
             onError: (Object _) {
-              _lock();
+              if (_bus == bus) _lock();
             },
           );
     }
@@ -118,6 +132,8 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
 
   void _lock() {
     if (!mounted) return;
+    _matched = 0;
+    _lastKey = null;
     try {
       widget.onLock?.call();
     } finally {
@@ -135,7 +151,12 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
         return true;
       }
       if (key == LogicalKeyboardKey.f9) {
-        if (widget.controller.session == null) widget.onUnlock();
+        if (!_exiting &&
+            widget.controller.session == null &&
+            !widget.controller.opening &&
+            !widget.controller.cleanupRequired) {
+          widget.onUnlock();
+        }
         return true;
       }
     }
@@ -152,7 +173,10 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
         : 0;
     if (_matched != sequence.length) return false;
     _matched = 0;
-    if (widget.controller.session == null) {
+    if (_exiting) return true;
+    if (widget.controller.session == null &&
+        !widget.controller.opening &&
+        !widget.controller.cleanupRequired) {
       widget.onUnlock();
     } else {
       _lock();
@@ -172,12 +196,17 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
+    if (_exiting) return AppExitResponse.cancel;
+    _exiting = true;
     try {
       widget.onLock?.call();
       await widget.controller.lock();
+      await widget.onExit?.call();
       return AppExitResponse.exit;
     } catch (_) {
       return AppExitResponse.cancel;
+    } finally {
+      _exiting = false;
     }
   }
 

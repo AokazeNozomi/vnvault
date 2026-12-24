@@ -58,6 +58,11 @@ class SettingsView extends ConsumerWidget {
           (v) => update((current) => current.copyWith(solid: v)),
         ),
         toggle(
+          context.t.contentTags,
+          p.content,
+          (v) => update((current) => current.copyWith(content: v)),
+        ),
+        toggle(
           context.t.technicalTags,
           p.technical,
           (v) => update((current) => current.copyWith(technical: v)),

@@ -71,6 +71,13 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
     opt: true,
     def: 0,
   );
+  static bool _$content(Preferences v) => v.content;
+  static const Field<Preferences, bool> _f$content = Field(
+    'content',
+    _$content,
+    opt: true,
+    def: true,
+  );
   static bool _$technical(Preferences v) => v.technical;
   static const Field<Preferences, bool> _f$technical = Field(
     'technical',
@@ -137,6 +144,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
     #spoiler: _f$spoiler,
     #sexual: _f$sexual,
     #violence: _f$violence,
+    #content: _f$content,
     #technical: _f$technical,
     #sensitive: _f$sensitive,
     #wine: _f$wine,
@@ -156,6 +164,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
       spoiler: data.dec(_f$spoiler),
       sexual: data.dec(_f$sexual),
       violence: data.dec(_f$violence),
+      content: data.dec(_f$content),
       technical: data.dec(_f$technical),
       sensitive: data.dec(_f$sensitive),
       wine: data.dec(_f$wine),
@@ -235,6 +244,7 @@ abstract class PreferencesCopyWith<$R, $In extends Preferences, $Out>
     int? spoiler,
     int? sexual,
     int? violence,
+    bool? content,
     bool? technical,
     bool? sensitive,
     bool? wine,
@@ -264,6 +274,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
     int? spoiler,
     int? sexual,
     int? violence,
+    bool? content,
     bool? technical,
     bool? sensitive,
     bool? wine,
@@ -281,6 +292,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
       if (spoiler != null) #spoiler: spoiler,
       if (sexual != null) #sexual: sexual,
       if (violence != null) #violence: violence,
+      if (content != null) #content: content,
       if (technical != null) #technical: technical,
       if (sensitive != null) #sensitive: sensitive,
       if (wine != null) #wine: wine,
@@ -300,6 +312,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
     spoiler: data.get(#spoiler, or: $value.spoiler),
     sexual: data.get(#sexual, or: $value.sexual),
     violence: data.get(#violence, or: $value.violence),
+    content: data.get(#content, or: $value.content),
     technical: data.get(#technical, or: $value.technical),
     sensitive: data.get(#sensitive, or: $value.sensitive),
     wine: data.get(#wine, or: $value.wine),

@@ -1,5 +1,34 @@
 part of '../selkies_dart.dart';
 
+/// A one-shot handle for aborting a pending WebSocket or signaling upgrade.
+/// After attachment, close the returned session to release control.
+final class SelkiesConnectionAttempt {
+  HttpClient? _pending;
+  bool _started = false;
+  bool _cancelled = false;
+
+  void cancel() {
+    _cancelled = true;
+    _pending?.close(force: true);
+    _pending = null;
+  }
+
+  void _start(HttpClient client) {
+    if (_cancelled) throw const WebSocketException('Connection cancelled');
+    if (_started) throw StateError('Use a new connection attempt');
+    _started = true;
+    _pending = client;
+  }
+
+  // Cancellation can win the race after the HTTP connection has been
+  // detached. Never send SETTINGS, audio commands or HELLO in that case.
+  void _check(WebSocket socket) {
+    if (!_cancelled) return;
+    unawaited(socket.close().catchError((Object _) {}));
+    throw const WebSocketException('Connection cancelled');
+  }
+}
+
 /// A WebSocket upgrade must never forward credentials to a redirect target.
 final class _UpgradeClient implements HttpClient {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
@@ -60,6 +89,7 @@ final class SelkiesSession {
     String password = '',
     bool audio = true,
     Duration keyframeTimeout = const Duration(seconds: 15),
+    SelkiesConnectionAttempt? attempt,
   }) async {
     if (keyframeTimeout <= Duration.zero) {
       throw ArgumentError.value(keyframeTimeout, 'keyframeTimeout');
@@ -69,7 +99,9 @@ final class SelkiesSession {
       token: token,
       username: username,
       password: password,
+      attempt: attempt,
     );
+    attempt?._check(socket);
     return SelkiesSession._(
       socket,
       accept,
@@ -227,6 +259,7 @@ Future<WebSocket> _upgrade(
   required String token,
   required String username,
   required String password,
+  required SelkiesConnectionAttempt? attempt,
 }) async {
   const local = {'127.0.0.1', '::1'};
   if (!(endpoint.scheme == 'wss' ||
@@ -246,6 +279,7 @@ Future<WebSocket> _upgrade(
   }
   final client = _UpgradeClient();
   try {
+    attempt?._start(client.client);
     final socket = await WebSocket.connect(
       endpoint.toString(),
       customClient: client,
@@ -269,6 +303,9 @@ Future<WebSocket> _upgrade(
     }
     return socket;
   } finally {
+    if (attempt != null && identical(attempt._pending, client.client)) {
+      attempt._pending = null;
+    }
     client.client.close(force: true);
   }
 }

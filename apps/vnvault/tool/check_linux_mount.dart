@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -32,6 +33,11 @@ Future<void> main() async {
     if (DesktopVaultStorage.mountedLinux(info, path) != expected) {
       throw StateError('Unexpected mount state');
     }
+  }
+
+  Future<void> externalUnmount() async {
+    final result = await Process.run('/usr/bin/fusermount3', ['-u', path]);
+    if (result.exitCode != 0) throw StateError('External unmount failed');
   }
 
   try {
@@ -72,9 +78,54 @@ Future<void> main() async {
     await storage.mount(key, initialize: false);
     await expectMounted(true);
     if (await probe.readAsString() != marker) throw StateError('Lost data');
+    if (!await storage.attached()) throw StateError('Mount not detected');
+    await externalUnmount();
+    if (await storage.attached()) throw StateError('Removal not detected');
+    await storage.unmount();
+
+    // Simulate a launcher crash leaving a live mount behind. A new process
+    // must never adopt or unmount a volume it did not create.
+    final other = await Process.start('/usr/bin/gocryptfs', [
+      '-q',
+      '-nosyslog',
+      cipher,
+      path,
+    ]);
+    unawaited(other.stdout.drain<void>());
+    unawaited(other.stderr.drain<void>());
+    other.stdin.writeln(key);
+    await other.stdin.close();
+    if (await other.exitCode != 0) throw StateError('Fixture mount failed');
+    try {
+      await expectMounted(true);
+      var adopted = true;
+      try {
+        await storage.mount(key, initialize: false);
+      } on StateError {
+        adopted = false;
+      }
+      if (adopted || await storage.attached()) {
+        throw StateError('Adopted foreign storage');
+      }
+      var released = true;
+      try {
+        await storage.unmount();
+      } on StateError {
+        released = false;
+      }
+      if (released) throw StateError('Reported foreign storage as released');
+      await expectMounted(true);
+    } finally {
+      await externalUnmount();
+    }
+    await storage.unmount();
+    await storage.mount(key, initialize: false);
+    if (await probe.readAsString() != marker) throw StateError('Lost data');
   } finally {
     await storage.unmount();
   }
   await expectMounted(false);
-  stdout.writeln('Linux mount, busy retry, wrong password and reopen passed.');
+  stdout.writeln(
+    'Linux mount, busy retry, wrong password, removal, stale mount and reopen passed.',
+  );
 }

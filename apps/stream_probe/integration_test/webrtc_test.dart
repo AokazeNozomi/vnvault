@@ -14,7 +14,8 @@ void main() {
   ) async {
     String? ended;
     var status = '';
-    final recording = ProbeRecording.fromEnvironment(audio: true);
+    final audio = Platform.environment['VNVAULT_TEST_NO_AUDIO'] != '1';
+    final recording = ProbeRecording.fromEnvironment(audio: audio);
     var samples = 0;
     await tester.pumpWidget(
       Directionality(
@@ -25,6 +26,7 @@ void main() {
           password: Platform.environment['SELKIES_PASSWORD'] ?? '',
           token: Platform.environment['SELKIES_TOKEN'] ?? '',
           webRtc: true,
+          audio: audio,
           onStatus: (value) => status = value,
           onSample: (sample) {
             expect(sample.webRtc, isTrue);

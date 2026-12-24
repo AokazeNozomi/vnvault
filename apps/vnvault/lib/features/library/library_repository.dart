@@ -28,6 +28,9 @@ class SaveMappings extends Table {
   TextColumn get folder => text()();
   TextColumn get manifestPath => text()();
   TextColumn get manifestTitle => text()();
+  TextColumn get manifestDigest => text().withDefault(const Constant(''))();
+  TextColumn get extraDirectories => text().withDefault(const Constant(''))();
+  TextColumn get registryValues => text().withDefault(const Constant(''))();
   @override
   Set<Column> get primaryKey => {entry};
 }
@@ -37,11 +40,17 @@ class LibraryDatabase extends _$LibraryDatabase {
   LibraryDatabase(File file) : super(NativeDatabase(file));
   LibraryDatabase.memory() : super(NativeDatabase.memory());
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
-      if (from < 2) await m.createTable(saveMappings);
+      if (from < 2) {
+        await m.createTable(saveMappings);
+      } else if (from < 3) {
+        await m.addColumn(saveMappings, saveMappings.manifestDigest);
+        await m.addColumn(saveMappings, saveMappings.extraDirectories);
+        await m.addColumn(saveMappings, saveMappings.registryValues);
+      }
     },
   );
   Future<SaveMapping?> mapping(int id, String folder) =>
@@ -52,9 +61,12 @@ class LibraryDatabase extends _$LibraryDatabase {
     int id,
     String folder,
     String path,
-    String title,
-  ) async {
-    if (path.isEmpty) {
+    String title, {
+    String manifestDigest = '',
+    String extraDirectories = '',
+    String registryValues = '',
+  }) async {
+    if (path.isEmpty && extraDirectories.isEmpty) {
       await (delete(saveMappings)..where((r) => r.entry.equals(id))).go();
     } else {
       await into(saveMappings).insertOnConflictUpdate(
@@ -63,6 +75,9 @@ class LibraryDatabase extends _$LibraryDatabase {
           folder: folder,
           manifestPath: path,
           manifestTitle: title,
+          manifestDigest: manifestDigest,
+          extraDirectories: extraDirectories,
+          registryValues: registryValues,
         ),
       );
     }
@@ -84,6 +99,8 @@ class LibraryDatabase extends _$LibraryDatabase {
   });
   Future<List<Title>> all() =>
       (select(titles)..orderBy([(row) => OrderingTerm.asc(row.name)])).get();
+  Future<Title?> title(int id) =>
+      (select(titles)..where((row) => row.entry.equals(id))).getSingleOrNull();
   Future<void> updateMetadata(int id, String json) =>
       (update(titles)..where((row) => row.entry.equals(id))).write(
         TitlesCompanion(metadata: Value(json)),

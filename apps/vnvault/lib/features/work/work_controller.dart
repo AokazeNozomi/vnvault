@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../connections/connection_controller.dart';
+import '../launcher/launcher_controller.dart';
 import '../library/library_controller.dart';
 import 'work_repository.dart';
 
@@ -93,6 +94,10 @@ class TransfersController extends _$TransfersController {
               if (cancelled()) return;
               await server.installer.install(
                 manifest,
+                expectedId: id,
+                expectedPatch: task.patch,
+                extraSaveFiles: (release, executable) =>
+                    Launcher.extraSaveFiles(server, id, release, executable),
                 cancelled: cancelled,
                 onProgress: (done, total) {
                   if (!cancelled()) {

@@ -41,6 +41,10 @@ class _HomeState extends ConsumerState<Home> {
       2 => const WorkView(),
       _ => SettingsView(onDisconnect: widget.onDisconnect),
     };
+    final availableHeight = MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).vertical -
+        MediaQuery.viewInsetsOf(context).vertical;
+    final fullSidebar = spec.usesSidebar && availableHeight >= 218 + tabs.length * 54;
     final navigation = GlassContainer(
       tintColor: const Color(0xb7131d31),
       padding: const EdgeInsets.all(8),
@@ -48,7 +52,7 @@ class _HomeState extends ConsumerState<Home> {
         mainAxisSize: MainAxisSize.min,
         direction: spec.usesSidebar ? Axis.vertical : Axis.horizontal,
         children: [
-          if (spec.usesSidebar) ...[
+          if (fullSidebar) ...[
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Icon(Icons.auto_stories_rounded, size: 34, color: accent),
@@ -74,7 +78,7 @@ class _HomeState extends ConsumerState<Home> {
                 ),
               ),
             ),
-          if (spec.usesSidebar) ...[
+          if (fullSidebar) ...[
             const Spacer(),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
@@ -117,21 +121,19 @@ class _HomeState extends ConsumerState<Home> {
             child: SafeArea(
               child: Padding(
                 padding: EdgeInsets.all(spec.usesSidebar ? 24 : 12),
-                child: spec.usesSidebar
-                    ? Row(
-                        children: [
-                          navigation,
-                          const SizedBox(width: 26),
-                          Expanded(child: content),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          Expanded(child: content),
-                          const SizedBox(height: 10),
-                          navigation,
-                        ],
-                      ),
+                // Retain the same element and child positions when rotating.
+                // Replacing Row with Column discards search, focus and scroll.
+                child: Flex(
+                  direction: spec.usesSidebar ? Axis.horizontal : Axis.vertical,
+                  verticalDirection: spec.usesSidebar
+                      ? VerticalDirection.down
+                      : VerticalDirection.up,
+                  children: [
+                    navigation,
+                    const SizedBox(width: 26, height: 10),
+                    Expanded(child: content),
+                  ],
+                ),
               ),
             ),
           ),

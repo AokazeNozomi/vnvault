@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -87,7 +88,11 @@ class Library extends _$Library {
                   entry: id,
                   name: item.title,
                   folder: item.folder,
-                  metadata: metadata,
+                  metadata:
+                      metadata ??
+                      (item.vndbId == null
+                          ? null
+                          : jsonEncode({'id': item.vndbId})),
                 ),
               );
             }

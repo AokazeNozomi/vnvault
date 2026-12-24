@@ -19,12 +19,25 @@ host as trusted. A hidden gesture only reduces accidental discovery.
 3. With VNVault focused, use **Ctrl+Shift+F9**. Alternatively map the D-pad
    to arrow keys and a button to Enter in Steam Input. Press **↑ ↑ ↓ ↓ ← → ← → Enter**
    with less than two seconds between presses. Supply an HTTPS server URL
-   at setup and a scoped API token on each unlock. Plain HTTP is accepted
+   at setup and a scoped API token on each online unlock. Plain HTTP is accepted
    only for loopback development addresses. Avoid clipboard history.
 4. Save before locking. Press **Ctrl+Shift+F12** in the launcher or repeat
    the D-pad sequence to lock. A local game can lose unsaved progress.
    Use hosted play for a live game that should outlast the client connection.
    A local process cannot be restored from the encrypted files alone.
+
+After a successful connection, enter the passphrase and choose **Open offline**
+on the desktop unlock screen to play an installed game. The launcher ignores
+the token field, reads the local catalog and skips network requests, including
+artwork, downloads, hosted sessions and save sync. Lock and reconnect online
+to sync on the next launch. A game's own network behavior remains independent.
+
+To correct a mistyped address or recover from an interrupted setup, select
+**Change server address** on the desktop unlock screen. Enter the new HTTPS
+address, a token for that server and the volume passphrase. The address is
+saved inside the mounted volume only after a successful login. Existing
+installs and saves stay separate by server address. To return to them, switch
+back to the original address.
 
 ### Linux and SteamOS
 
@@ -34,8 +47,10 @@ FUSE access, a private `XDG_RUNTIME_DIR` and access to the system login1
 bus. The default ciphertext path is `$XDG_DATA_HOME/vnvault/data`
 or `$HOME/.local/share/vnvault/data`. The mount point is
 `$XDG_RUNTIME_DIR/vnvault/run`. The launcher checks the exact mount point
-in `/proc/self/mountinfo` before writing settings. Unmount is normal,
-without lazy detachment.
+in `/proc/self/mountinfo` before writing settings. It monitors the mount ID
+and device while the session is active. If the mount disappears, changes
+identity or cannot be verified, the launcher starts locking. Unmount is
+normal, without lazy detachment.
 
 For local Windows games, install [umu-run](https://github.com/Open-Wine-Components/umu-launcher)
 and a compatible GE-Proton build, or select Wine in the launch profile.
@@ -43,9 +58,23 @@ Use a separate prefix per install. Ensure the requested Japanese locale,
 fonts and optional Gamescope executable are available. The DXVK switch
 selects WineD3D for Proton when disabled. Tests with an individual game
 are still required for codecs, runtime dependencies and save locations.
-The launcher uses `setsid` and tracks the process group across ordinary
-bootstrapper exits. A helper that starts a separate session can escape
-that group and keep a mount busy.
+For private play the game receives a home directory, temporary directory,
+XDG data, configuration, caches and state under the encrypted mount. Choose
+an absolute Proton path if the runtime cannot find an existing installation
+from that home directory. Allow storage space for additional runtime data.
+On Linux x86-64 the launcher requires the bundled `vnvault-supervisor`
+beside its executable, a working procfs and kernel process descriptor support.
+This supervisor adopts orphaned helpers, including games that detach into a
+separate session. It stops them when the launcher closes its control pipe
+or exits. If the supervisor itself crashes, VNVault blocks normal release.
+Check for surviving game processes and release the mount manually before
+restarting. For a local Flutter debug build, run the following command from
+`apps/vnvault` after building the Linux bundle.
+
+```sh
+dart compile exe ../vnvault_host/bin/local_game.dart \
+  -o build/linux/x64/debug/bundle/vnvault-supervisor
+```
 
 ### Windows
 
@@ -59,32 +88,55 @@ The launcher checks for a directory reparse point after mounting. A driver
 without that signal cannot be used. Disable driver options that remember
 passwords or auto-mount volumes.
 
+With that setup, run `dart run tool/check_windows_mount.dart` from
+`apps/vnvault` on an NTFS temporary volume. The check runs with a
+disposable profile and verifies a real mount, busy unmount refusal, retry,
+wrong password rejection and successful reopen. Exit code 2 indicates a
+missing prerequisite. The test leaves its disposable directory for inspection
+after a failure. Verify release before removing it.
+
 Local Windows games launch suspended and enter a kill-on-close
 [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
 before their first thread resumes. The launcher waits for the job to
-empty, including children left behind by the original process.
+empty, including children left behind by the original process. Private
+launches redirect the profile, AppData and temporary environment variables
+into a per-game directory on the mounted volume.
 Always test a game's save paths before using sensitive data. Windows
 applications can persist data in known folders or registry keys outside
 the volume.
 
 ## Lock and recovery
 
-On Linux, run `bash tool/test-linux-mount.sh` from the repository root after resolving dependencies. It requires a working FUSE device, gocryptfs, fusermount3 and mountpoint. The check creates a disposable encrypted directory, holds a file open during an unmount attempt, retries after closing it, rejects an incorrect password and verifies the original contents after remount. It leaves the test directory in place if the mount is still active.
+On Linux, run `bash tool/test-linux-mount.sh` from the repository root after
+resolving dependencies. It requires a working FUSE device, gocryptfs,
+fusermount3 and mountpoint. The check creates a disposable encrypted
+directory, holds a file open during an unmount attempt, retries after closing
+it, rejects an incorrect password and verifies the contents after remount.
+It also detects an externally removed mount and checks that a new launcher
+refuses to adopt or release a leftover mount. It leaves the test directory
+in place if the mount is still active.
 
 The passphrase is sent over standard input. The server address is in
 `connection.json` inside the mounted volume. The session token is held
 in memory. The controller removes its session and drops the token reference
-immediately on lock. It stops tracked games, requests application cleanup,
-clears Flutter's image cache, and verifies unmount. If cleanup fails, the
-UI can be hidden while the volume remains readable. Close other programs
-using it and retry lock before handing off the machine. If the launcher
-crashes, check for a stale mount and close it using the filesystem tool.
-The launcher refuses to adopt a pre-existing mount.
+immediately on lock. It cancels pending authentication, stops tracked games,
+rejects new transfers, drains writes, clears Flutter's image cache and verifies
+unmount. The closing screen replaces the library until cleanup succeeds.
+
+**If the closing screen offers Retry, files may still be accessible.** Close
+other programs using the volume and choose Retry. Wait for the standard
+launcher to return before handing off the machine. A normal exit request
+is cancelled if cleanup fails. After a crash, inspect the mount directly
+and release a leftover volume with the filesystem tool. VNVault refuses
+to adopt or release a pre-existing mount. Retry after removing it.
 
 Sleep handling uses Linux login1 signals plus a fallback that locks on
 a long scheduling gap. Desktop lifecycle events also trigger cleanup.
-There is no guarantee of a completed unmount before sleep, a forced exit,
-or a crash. Keyboard shortcuts require launcher focus. Confirm a successful
+The mount check runs periodically during use. It cannot prevent a write
+between manual removal and detection. Never unmount a live volume externally
+or remove its storage media. There is no guarantee of a completed unmount
+before sleep, a forced exit or a crash. Keyboard shortcuts require launcher
+focus. Confirm a successful
 lock before sleeping a shared device. File encryption cannot conceal the
 existence or size of a volume, erase immutable Dart strings on demand,
 or control OS history, screenshots, paging, hibernation, network logs,
@@ -116,8 +168,9 @@ visibility, achievement and activity reporting, and teardown after host
 failure. Verify the ordinary client sees no library or artwork changes.
 Separate local files alone cannot prevent account-side activity reporting.
 
-The automated tests use temporary storage doubles and a Windows loopback
-process. They do not qualify a real driver, a game, Steam, or hardware.
+The Flutter tests use temporary storage doubles, a Windows loopback process
+and a detached Linux helper. They do not qualify a real driver, a game,
+Steam or hardware.
 For each supported device, test a disposable volume with incorrect and
 correct passphrases, an interrupted unlock, normal and busy unmount,
 sleep and resume, exit, controller focus changes, and a launcher that

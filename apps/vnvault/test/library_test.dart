@@ -54,6 +54,57 @@ void main() {
       isTrue,
     );
     expect(novel.matches('Science', prefs.copyWith(technical: false)), isFalse);
+    expect(novel.matches('River', prefs.copyWith(content: false)), isFalse);
+    expect(novel.matches('Science', prefs.copyWith(content: false)), isTrue);
+    expect(PreferencesMapper.fromJson('{"technical":false}').content, isTrue);
+  });
+  test(
+    'group matched editions only after filtering and keep episodes separate',
+    () {
+      final novels = [
+        Novel(1, 'Juniper', 'English/Juniper', false, {'id': 'v17'}),
+        Novel(2, 'Juniper', 'JP/Juniper', true, {'id': 'v17'}),
+        Novel(3, 'Episode 1', 'English/Juniper/Episode 1', true, {'id': 'v17'}),
+        Novel(4, '第二話', 'JP/Juniper/第二話', true, {'id': 'v17'}),
+        Novel(5, 'Mystery', 'Edition A', false, {}),
+        Novel(6, 'Mystery', 'Edition B', false, {}),
+      ];
+      expect(Novel.forShelf(novels).map((n) => n.id), [2, 3, 4, 5, 6]);
+      final english = novels.where(
+        (n) => n.matches('english', const Preferences()),
+      );
+      expect(Novel.forShelf(english).map((n) => n.id), [1, 3]);
+    },
+  );
+  test('search includes localizations, store names and visible publishers', () {
+    final novel = Novel(1, 'Juniper', 'Games/Juniper', false, {
+      'romaji': 'Asa',
+      'links': [
+        {'name': 'itch.io'},
+      ],
+      'titles': [
+        {'title': '朝', 'lang': 'ja'},
+      ],
+      'releases': [
+        {
+          'languages': [
+            {'lang': 'fr'},
+          ],
+          'producers': [
+            {'name': 'Imprint', 'publisher': true},
+            {'name': 'Developer', 'publisher': false},
+          ],
+        },
+      ],
+      'publishers': [
+        {'name': 'Imprint'},
+      ],
+    });
+    expect(
+      novel.matches('asa 朝 itch.io fr imprint', const Preferences()),
+      isTrue,
+    );
+    expect(novel.publishers, 'Imprint');
   });
   test('Unrated, unsupported and above-threshold artwork stays hidden', () {
     const prefs = Preferences();
@@ -64,6 +115,8 @@ void main() {
     };
     expect(artwork(image, prefs)?.path, '/1');
     expect(artwork({...image, 'sexual': null}, prefs), isNull);
+    expect(artwork({...image, 'votecount': 0}, prefs), isNull);
+    expect(artwork({...image, 'sexual': double.nan}, prefs), isNull);
     expect(artwork({...image, 'violence': .01}, prefs), isNull);
     expect(artwork({...image, 'url': 'file:///secret'}, prefs), isNull);
     expect(

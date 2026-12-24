@@ -22,6 +22,16 @@ void main() {
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), endpoint!);
     await tester.enterText(fields.at(1), Platform.environment['SELKIES_USER']!);
+    if (Platform.environment['VNVAULT_TEST_NO_AUDIO'] == '1') {
+      await tester.ensureVisible(find.text('Audio'));
+      await tester.tap(find.text('Audio'));
+      await tester.pumpAndSettle();
+    }
+    String? status() {
+      final label = find.byKey(const ValueKey('playback-status'));
+      return label.evaluate().isEmpty ? null : tester.widget<Text>(label).data;
+    }
+
     for (var i = 0; i < 2; i++) {
       await tester.enterText(
         fields.at(2),
@@ -37,17 +47,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
         if (find.text('Connect').evaluate().isNotEmpty) break;
       }
-      expect(find.byType(PacketVideo), findsOneWidget);
+      expect(find.byType(PacketVideo), findsOneWidget, reason: status());
       final end = DateTime.now().add(const Duration(seconds: 20));
+      var lastStatus = '';
       while (DateTime.now().isBefore(end)) {
         await tester.pump(const Duration(milliseconds: 200));
-        if (find.byType(PacketVideo).evaluate().isNotEmpty) {
-          final player = tester
-              .widget<PacketVideo>(find.byType(PacketVideo))
-              .player;
-          if (await player.decodedFrames >= 3) break;
+        final message = status();
+        if (message != null && message != lastStatus) {
+          debugPrint('Host ${i + 1} · $message');
+          lastStatus = message;
         }
+        if (find.byType(PacketVideo).evaluate().isEmpty) break;
+        final player = tester
+            .widget<PacketVideo>(find.byType(PacketVideo))
+            .player;
+        if (await player.decodedFrames >= 3) break;
       }
+      expect(find.byType(PacketVideo), findsOneWidget, reason: status());
       final video = tester.widget<PacketVideo>(find.byType(PacketVideo));
       expect(await video.player.decodedFrames, greaterThanOrEqualTo(3));
       final session = tester

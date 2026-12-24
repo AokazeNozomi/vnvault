@@ -550,12 +550,51 @@ class $SaveMappingsTable extends SaveMappings
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _manifestDigestMeta = const VerificationMeta(
+    'manifestDigest',
+  );
+  @override
+  late final GeneratedColumn<String> manifestDigest = GeneratedColumn<String>(
+    'manifest_digest',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _extraDirectoriesMeta = const VerificationMeta(
+    'extraDirectories',
+  );
+  @override
+  late final GeneratedColumn<String> extraDirectories = GeneratedColumn<String>(
+    'extra_directories',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _registryValuesMeta = const VerificationMeta(
+    'registryValues',
+  );
+  @override
+  late final GeneratedColumn<String> registryValues = GeneratedColumn<String>(
+    'registry_values',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     entry,
     folder,
     manifestPath,
     manifestTitle,
+    manifestDigest,
+    extraDirectories,
+    registryValues,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -605,6 +644,33 @@ class $SaveMappingsTable extends SaveMappings
     } else if (isInserting) {
       context.missing(_manifestTitleMeta);
     }
+    if (data.containsKey('manifest_digest')) {
+      context.handle(
+        _manifestDigestMeta,
+        manifestDigest.isAcceptableOrUnknown(
+          data['manifest_digest']!,
+          _manifestDigestMeta,
+        ),
+      );
+    }
+    if (data.containsKey('extra_directories')) {
+      context.handle(
+        _extraDirectoriesMeta,
+        extraDirectories.isAcceptableOrUnknown(
+          data['extra_directories']!,
+          _extraDirectoriesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('registry_values')) {
+      context.handle(
+        _registryValuesMeta,
+        registryValues.isAcceptableOrUnknown(
+          data['registry_values']!,
+          _registryValuesMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -630,6 +696,18 @@ class $SaveMappingsTable extends SaveMappings
         DriftSqlType.string,
         data['${effectivePrefix}manifest_title'],
       )!,
+      manifestDigest: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}manifest_digest'],
+      )!,
+      extraDirectories: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}extra_directories'],
+      )!,
+      registryValues: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}registry_values'],
+      )!,
     );
   }
 
@@ -644,11 +722,17 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
   final String folder;
   final String manifestPath;
   final String manifestTitle;
+  final String manifestDigest;
+  final String extraDirectories;
+  final String registryValues;
   const SaveMapping({
     required this.entry,
     required this.folder,
     required this.manifestPath,
     required this.manifestTitle,
+    required this.manifestDigest,
+    required this.extraDirectories,
+    required this.registryValues,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -657,6 +741,9 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
     map['folder'] = Variable<String>(folder);
     map['manifest_path'] = Variable<String>(manifestPath);
     map['manifest_title'] = Variable<String>(manifestTitle);
+    map['manifest_digest'] = Variable<String>(manifestDigest);
+    map['extra_directories'] = Variable<String>(extraDirectories);
+    map['registry_values'] = Variable<String>(registryValues);
     return map;
   }
 
@@ -666,6 +753,9 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
       folder: Value(folder),
       manifestPath: Value(manifestPath),
       manifestTitle: Value(manifestTitle),
+      manifestDigest: Value(manifestDigest),
+      extraDirectories: Value(extraDirectories),
+      registryValues: Value(registryValues),
     );
   }
 
@@ -679,6 +769,9 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
       folder: serializer.fromJson<String>(json['folder']),
       manifestPath: serializer.fromJson<String>(json['manifestPath']),
       manifestTitle: serializer.fromJson<String>(json['manifestTitle']),
+      manifestDigest: serializer.fromJson<String>(json['manifestDigest']),
+      extraDirectories: serializer.fromJson<String>(json['extraDirectories']),
+      registryValues: serializer.fromJson<String>(json['registryValues']),
     );
   }
   @override
@@ -689,6 +782,9 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
       'folder': serializer.toJson<String>(folder),
       'manifestPath': serializer.toJson<String>(manifestPath),
       'manifestTitle': serializer.toJson<String>(manifestTitle),
+      'manifestDigest': serializer.toJson<String>(manifestDigest),
+      'extraDirectories': serializer.toJson<String>(extraDirectories),
+      'registryValues': serializer.toJson<String>(registryValues),
     };
   }
 
@@ -697,11 +793,17 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
     String? folder,
     String? manifestPath,
     String? manifestTitle,
+    String? manifestDigest,
+    String? extraDirectories,
+    String? registryValues,
   }) => SaveMapping(
     entry: entry ?? this.entry,
     folder: folder ?? this.folder,
     manifestPath: manifestPath ?? this.manifestPath,
     manifestTitle: manifestTitle ?? this.manifestTitle,
+    manifestDigest: manifestDigest ?? this.manifestDigest,
+    extraDirectories: extraDirectories ?? this.extraDirectories,
+    registryValues: registryValues ?? this.registryValues,
   );
   SaveMapping copyWithCompanion(SaveMappingsCompanion data) {
     return SaveMapping(
@@ -713,6 +815,15 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
       manifestTitle: data.manifestTitle.present
           ? data.manifestTitle.value
           : this.manifestTitle,
+      manifestDigest: data.manifestDigest.present
+          ? data.manifestDigest.value
+          : this.manifestDigest,
+      extraDirectories: data.extraDirectories.present
+          ? data.extraDirectories.value
+          : this.extraDirectories,
+      registryValues: data.registryValues.present
+          ? data.registryValues.value
+          : this.registryValues,
     );
   }
 
@@ -722,13 +833,24 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
           ..write('entry: $entry, ')
           ..write('folder: $folder, ')
           ..write('manifestPath: $manifestPath, ')
-          ..write('manifestTitle: $manifestTitle')
+          ..write('manifestTitle: $manifestTitle, ')
+          ..write('manifestDigest: $manifestDigest, ')
+          ..write('extraDirectories: $extraDirectories, ')
+          ..write('registryValues: $registryValues')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(entry, folder, manifestPath, manifestTitle);
+  int get hashCode => Object.hash(
+    entry,
+    folder,
+    manifestPath,
+    manifestTitle,
+    manifestDigest,
+    extraDirectories,
+    registryValues,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -736,7 +858,10 @@ class SaveMapping extends DataClass implements Insertable<SaveMapping> {
           other.entry == this.entry &&
           other.folder == this.folder &&
           other.manifestPath == this.manifestPath &&
-          other.manifestTitle == this.manifestTitle);
+          other.manifestTitle == this.manifestTitle &&
+          other.manifestDigest == this.manifestDigest &&
+          other.extraDirectories == this.extraDirectories &&
+          other.registryValues == this.registryValues);
 }
 
 class SaveMappingsCompanion extends UpdateCompanion<SaveMapping> {
@@ -744,17 +869,26 @@ class SaveMappingsCompanion extends UpdateCompanion<SaveMapping> {
   final Value<String> folder;
   final Value<String> manifestPath;
   final Value<String> manifestTitle;
+  final Value<String> manifestDigest;
+  final Value<String> extraDirectories;
+  final Value<String> registryValues;
   const SaveMappingsCompanion({
     this.entry = const Value.absent(),
     this.folder = const Value.absent(),
     this.manifestPath = const Value.absent(),
     this.manifestTitle = const Value.absent(),
+    this.manifestDigest = const Value.absent(),
+    this.extraDirectories = const Value.absent(),
+    this.registryValues = const Value.absent(),
   });
   SaveMappingsCompanion.insert({
     this.entry = const Value.absent(),
     required String folder,
     required String manifestPath,
     required String manifestTitle,
+    this.manifestDigest = const Value.absent(),
+    this.extraDirectories = const Value.absent(),
+    this.registryValues = const Value.absent(),
   }) : folder = Value(folder),
        manifestPath = Value(manifestPath),
        manifestTitle = Value(manifestTitle);
@@ -763,12 +897,18 @@ class SaveMappingsCompanion extends UpdateCompanion<SaveMapping> {
     Expression<String>? folder,
     Expression<String>? manifestPath,
     Expression<String>? manifestTitle,
+    Expression<String>? manifestDigest,
+    Expression<String>? extraDirectories,
+    Expression<String>? registryValues,
   }) {
     return RawValuesInsertable({
       if (entry != null) 'entry': entry,
       if (folder != null) 'folder': folder,
       if (manifestPath != null) 'manifest_path': manifestPath,
       if (manifestTitle != null) 'manifest_title': manifestTitle,
+      if (manifestDigest != null) 'manifest_digest': manifestDigest,
+      if (extraDirectories != null) 'extra_directories': extraDirectories,
+      if (registryValues != null) 'registry_values': registryValues,
     });
   }
 
@@ -777,12 +917,18 @@ class SaveMappingsCompanion extends UpdateCompanion<SaveMapping> {
     Value<String>? folder,
     Value<String>? manifestPath,
     Value<String>? manifestTitle,
+    Value<String>? manifestDigest,
+    Value<String>? extraDirectories,
+    Value<String>? registryValues,
   }) {
     return SaveMappingsCompanion(
       entry: entry ?? this.entry,
       folder: folder ?? this.folder,
       manifestPath: manifestPath ?? this.manifestPath,
       manifestTitle: manifestTitle ?? this.manifestTitle,
+      manifestDigest: manifestDigest ?? this.manifestDigest,
+      extraDirectories: extraDirectories ?? this.extraDirectories,
+      registryValues: registryValues ?? this.registryValues,
     );
   }
 
@@ -801,6 +947,15 @@ class SaveMappingsCompanion extends UpdateCompanion<SaveMapping> {
     if (manifestTitle.present) {
       map['manifest_title'] = Variable<String>(manifestTitle.value);
     }
+    if (manifestDigest.present) {
+      map['manifest_digest'] = Variable<String>(manifestDigest.value);
+    }
+    if (extraDirectories.present) {
+      map['extra_directories'] = Variable<String>(extraDirectories.value);
+    }
+    if (registryValues.present) {
+      map['registry_values'] = Variable<String>(registryValues.value);
+    }
     return map;
   }
 
@@ -810,7 +965,10 @@ class SaveMappingsCompanion extends UpdateCompanion<SaveMapping> {
           ..write('entry: $entry, ')
           ..write('folder: $folder, ')
           ..write('manifestPath: $manifestPath, ')
-          ..write('manifestTitle: $manifestTitle')
+          ..write('manifestTitle: $manifestTitle, ')
+          ..write('manifestDigest: $manifestDigest, ')
+          ..write('extraDirectories: $extraDirectories, ')
+          ..write('registryValues: $registryValues')
           ..write(')'))
         .toString();
   }
@@ -1165,6 +1323,9 @@ typedef $$SaveMappingsTableCreateCompanionBuilder =
       required String folder,
       required String manifestPath,
       required String manifestTitle,
+      Value<String> manifestDigest,
+      Value<String> extraDirectories,
+      Value<String> registryValues,
     });
 typedef $$SaveMappingsTableUpdateCompanionBuilder =
     SaveMappingsCompanion Function({
@@ -1172,6 +1333,9 @@ typedef $$SaveMappingsTableUpdateCompanionBuilder =
       Value<String> folder,
       Value<String> manifestPath,
       Value<String> manifestTitle,
+      Value<String> manifestDigest,
+      Value<String> extraDirectories,
+      Value<String> registryValues,
     });
 
 class $$SaveMappingsTableFilterComposer
@@ -1200,6 +1364,21 @@ class $$SaveMappingsTableFilterComposer
 
   ColumnFilters<String> get manifestTitle => $composableBuilder(
     column: $table.manifestTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get manifestDigest => $composableBuilder(
+    column: $table.manifestDigest,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get extraDirectories => $composableBuilder(
+    column: $table.extraDirectories,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get registryValues => $composableBuilder(
+    column: $table.registryValues,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -1232,6 +1411,21 @@ class $$SaveMappingsTableOrderingComposer
     column: $table.manifestTitle,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get manifestDigest => $composableBuilder(
+    column: $table.manifestDigest,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get extraDirectories => $composableBuilder(
+    column: $table.extraDirectories,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get registryValues => $composableBuilder(
+    column: $table.registryValues,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SaveMappingsTableAnnotationComposer
@@ -1256,6 +1450,21 @@ class $$SaveMappingsTableAnnotationComposer
 
   GeneratedColumn<String> get manifestTitle => $composableBuilder(
     column: $table.manifestTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get manifestDigest => $composableBuilder(
+    column: $table.manifestDigest,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get extraDirectories => $composableBuilder(
+    column: $table.extraDirectories,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get registryValues => $composableBuilder(
+    column: $table.registryValues,
     builder: (column) => column,
   );
 }
@@ -1297,11 +1506,17 @@ class $$SaveMappingsTableTableManager
                 Value<String> folder = const Value.absent(),
                 Value<String> manifestPath = const Value.absent(),
                 Value<String> manifestTitle = const Value.absent(),
+                Value<String> manifestDigest = const Value.absent(),
+                Value<String> extraDirectories = const Value.absent(),
+                Value<String> registryValues = const Value.absent(),
               }) => SaveMappingsCompanion(
                 entry: entry,
                 folder: folder,
                 manifestPath: manifestPath,
                 manifestTitle: manifestTitle,
+                manifestDigest: manifestDigest,
+                extraDirectories: extraDirectories,
+                registryValues: registryValues,
               ),
           createCompanionCallback:
               ({
@@ -1309,11 +1524,17 @@ class $$SaveMappingsTableTableManager
                 required String folder,
                 required String manifestPath,
                 required String manifestTitle,
+                Value<String> manifestDigest = const Value.absent(),
+                Value<String> extraDirectories = const Value.absent(),
+                Value<String> registryValues = const Value.absent(),
               }) => SaveMappingsCompanion.insert(
                 entry: entry,
                 folder: folder,
                 manifestPath: manifestPath,
                 manifestTitle: manifestTitle,
+                manifestDigest: manifestDigest,
+                extraDirectories: extraDirectories,
+                registryValues: registryValues,
               ),
           withReferenceMapper: (p0) => p0
               .map(

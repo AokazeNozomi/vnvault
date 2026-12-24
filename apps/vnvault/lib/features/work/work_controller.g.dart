@@ -42,7 +42,7 @@ final class TransfersControllerProvider
 }
 
 String _$transfersControllerHash() =>
-    r'e8fb0a63d8d003707e046dfae6ebee57bd3d965c';
+    r'81750d7b9fa105d069356160a382db30f17ab3be';
 
 abstract class _$TransfersController extends $Notifier<Transfers> {
   Transfers build();

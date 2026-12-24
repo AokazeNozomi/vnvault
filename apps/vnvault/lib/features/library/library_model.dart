@@ -19,6 +19,7 @@ bool permitted(Fields item, Preferences prefs) {
   final spoiler = item['spoiler'];
   if (spoiler is! num || spoiler > prefs.spoiler || spoiler < 0) return false;
   return switch (item['category']) {
+    'cont' => prefs.content,
     'ero' => prefs.sensitive,
     'tech' => prefs.technical,
     _ => true,
@@ -28,8 +29,11 @@ bool permitted(Fields item, Preferences prefs) {
 Uri? artwork(Object? value, Preferences prefs, {bool small = false}) {
   if (value is! Fields) return null;
   final sex = value['sexual'], violence = value['violence'];
-  if (sex is! num ||
+  if (value['votecount'] == 0 ||
+      sex is! num ||
       violence is! num ||
+      !sex.isFinite ||
+      !violence.isFinite ||
       sex < 0 ||
       violence < 0 ||
       sex > prefs.sexual ||
@@ -66,6 +70,45 @@ class Novel {
   }
 
   String get developer => names(metadata['developers']);
+  String get publishers => {
+    for (final publisher in objects(metadata['publishers']))
+      if (label(publisher['name']).isNotEmpty) label(publisher['name']),
+    for (final release in objects(metadata['releases']))
+      for (final producer in objects(release['producers']))
+        if (producer['publisher'] == true && label(producer['name']).isNotEmpty)
+          label(producer['name']),
+  }.join(', ');
+
+  // A match groups copies for browsing only. Installs and saves always use
+  // the folder's own database ID. Named episodes retain independent cards.
+  static final _vndb = RegExp(r'^v[1-9][0-9]{0,9}$');
+  static final _episode = RegExp(
+    r'(?:^|[ /._-])(?:ep(?:isode)?|chapter|part|vol(?:ume)?)[ ._-]*[0-9]+'
+    r'|第[0-9０-９一二三四五六七八九十]+[話章巻]',
+    caseSensitive: false,
+  );
+  (String, int?) get editionKey {
+    final id = label(metadata['id']);
+    if (!_vndb.hasMatch(id) ||
+        _episode.hasMatch(folder) ||
+        _episode.hasMatch(title)) {
+      return ('', this.id);
+    }
+    return (id, null);
+  }
+
+  static List<Novel> forShelf(Iterable<Novel> matches) {
+    final groups = <(String, int?), Novel>{};
+    for (final novel in matches) {
+      final key = novel.editionKey;
+      final current = groups[key];
+      if (current == null || (!current.installed && novel.installed)) {
+        groups[key] = novel;
+      }
+    }
+    return groups.values.toList();
+  }
+
   List<Fields> tags(Preferences prefs) =>
       objects(metadata['tags']).where((tag) => permitted(tag, prefs)).toList();
   List<Fields> characters(Preferences prefs) =>
@@ -85,8 +128,19 @@ class Novel {
       metadata['id'],
       metadata['aliases'],
       metadata['original'],
+      metadata['romaji'],
+      names(metadata['publishers']),
+      for (final name in objects(metadata['titles'])) ...[
+        name['title'],
+        name['latin'],
+        name['lang'],
+      ],
       metadata['languages'],
       metadata['store'],
+      for (final link in objects(metadata['links'])) ...[
+        link['label'],
+        link['name'],
+      ],
       developer,
       names(tags(prefs)),
       for (final character in characters(prefs)) ...[
@@ -101,7 +155,9 @@ class Novel {
       ],
       for (final release in objects(metadata['releases'])) ...[
         release['title'],
-        release['languages'],
+        for (final language in objects(release['languages'])) language['lang'],
+        if (release['languages'] case final List<Object?> languages)
+          ...languages.whereType<String>(),
         release['platforms'],
         names(release['producers']),
       ],

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:gstreamer_flutter/gstreamer_flutter.dart';
@@ -7,8 +8,11 @@ import 'package:selkies_dart/selkies_dart.dart';
 
 import 'remote_view.dart';
 
-void main() => runApp(
-  const MaterialApp(debugShowCheckedModeBanner: false, home: StreamProbe()),
+void main([List<String> arguments = const []]) => runApp(
+  MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: StreamProbe(checkSoftware: arguments.contains('--check-software')),
+  ),
 );
 
 /// Replays a synthetic key frame as Selkies 2.3.1 binary messages.
@@ -28,7 +32,8 @@ Future<int> probe(PacketPlayer player) async {
 }
 
 class StreamProbe extends StatefulWidget {
-  const StreamProbe({super.key});
+  const StreamProbe({super.key, this.checkSoftware = false});
+  final bool checkSoftware;
   @override
   State<StreamProbe> createState() => _StreamProbeState();
 }
@@ -37,6 +42,16 @@ class _StreamProbeState extends State<StreamProbe> {
   PacketPlayer? _player;
   bool _busy = false;
   String _status = 'Select a decoder to start.';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.checkSoftware) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_run(true));
+      });
+    }
+  }
 
   Future<void> _remote() async {
     final previous = _player;
@@ -71,10 +86,18 @@ class _StreamProbeState extends State<StreamProbe> {
         return;
       }
       setState(() => _player = player);
+      if (widget.checkSoftware) {
+        // A remote peer can take a while to send the first keyframe. Exercise
+        // the empty native texture before submitting any data in package CI.
+        await WidgetsBinding.instance.endOfFrame;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
       final count = await probe(player);
       _status = '${player.decoder} · $count frames decoded';
+      if (widget.checkSoftware) stdout.writeln(_status);
     } on Object catch (e) {
       _status = e.toString();
+      if (widget.checkSoftware) stderr.writeln(_status);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

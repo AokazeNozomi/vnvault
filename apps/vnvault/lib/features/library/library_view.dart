@@ -39,15 +39,14 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
     final online = server.online;
     final value = ref.watch(libraryProvider);
     final catalog = value.asData?.value;
-    final entries =
-        catalog?.novels
-            .where(
-              (n) =>
-                  (!widget.installed || n.installed) &&
-                  n.matches(_search.text, prefs),
-            )
-            .toList() ??
-        <Novel>[];
+    final entries = Novel.forShelf(
+      catalog?.novels.where(
+            (n) =>
+                (!widget.installed || n.installed) &&
+                n.matches(_search.text, prefs),
+          ) ??
+          const <Novel>[],
+    );
     final t = context.t;
     void changeLayout() => ref
         .read(settingsProvider.notifier)
@@ -183,17 +182,20 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                     builder: (context, box) {
                       Widget card(BuildContext context, int i) {
                         final novel = entries[i];
+                        final poster = online
+                            ? artwork(
+                                novel.metadata['image'],
+                                prefs,
+                                small: grid,
+                              )
+                            : null;
                         return _Tile(
                           key: ValueKey(novel.id),
                           novel: novel,
                           autofocus: i == 0,
-                          url: online
-                              ? artwork(
-                                  novel.metadata['image'],
-                                  prefs,
-                                  small: grid,
-                                )
-                              : null,
+                          image: poster == null
+                              ? null
+                              : server.artwork.image(poster),
                           onPressed: () async {
                             await Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -253,12 +255,12 @@ class _Tile extends StatefulWidget {
     super.key,
     required this.novel,
     required this.autofocus,
-    required this.url,
+    required this.image,
     required this.onPressed,
   });
   final Novel novel;
   final bool autofocus;
-  final Uri? url;
+  final ImageProvider? image;
   final VoidCallback onPressed;
   @override
   State<_Tile> createState() => _TileState();
@@ -283,7 +285,7 @@ class _TileState extends State<_Tile> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Cover(id: n.id, url: widget.url),
+            Cover(id: n.id, image: widget.image),
             if (n.installed)
               Positioned(
                 top: 12,

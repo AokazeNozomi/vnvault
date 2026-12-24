@@ -47,6 +47,7 @@ class SelkiesPlayer extends StatefulWidget {
 
 class _SelkiesPlayerState extends State<SelkiesPlayer>
     with WidgetsBindingObserver {
+  final _attempt = SelkiesConnectionAttempt();
   SelkiesSession? _session;
   PacketPlayer? _decoder;
   RtcStream? _rtc;
@@ -82,6 +83,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
         _rtc = rtc;
         await rtc.open(
           widget.endpoint,
+          attempt: _attempt,
           token: widget.token,
           username: widget.username,
           password: widget.password,
@@ -107,6 +109,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
       _decoder = decoder;
       final stream = await SelkiesSession.connect(
         widget.endpoint,
+        attempt: _attempt,
         token: widget.token,
         username: widget.username,
         password: widget.password,
@@ -238,11 +241,15 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
     if (_stopped) return;
     _stopped = true;
     _stats?.cancel();
+    _attempt.cancel();
     _session?.close();
     if (mounted && reason != null) setState(() {});
     try {
-      await _decoder?.close();
-      await _rtc?.close();
+      if (_rtc != null) {
+        await _rtc!.close();
+      } else {
+        await _decoder?.close();
+      }
     } finally {
       if (mounted && reason != null) widget.onDisconnected(reason);
     }
