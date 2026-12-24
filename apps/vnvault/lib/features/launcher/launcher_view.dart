@@ -105,21 +105,21 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
             paused: false,
           ),
         );
-    if (mounted) _status = 'Added to downloads.';
+    if (mounted) _status = context.t.addedToDownloads;
   }
 
   Future<void> _patch(Launcher l) async {
     final options = await l.server.client.build.patches(l.id);
     if (!mounted) return;
     final patch = await _choose(context.t.patches, {
-      '': 'Original build',
+      '': context.t.originalBuild,
       for (final option in options) option: option,
     });
     if (patch != null && mounted) await _install(l, patch);
   }
 
   Future<void> _rollback(Launcher l) async {
-    if (!await _confirm('Roll back', 'Return to the previous installation?')) {
+    if (!await _confirm(context.t.rollback, context.t.rollbackPrompt)) {
       return;
     }
     await l.server.exclusive(l.id, () => l.server.installer.rollback(l.id));
@@ -136,24 +136,20 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Save locations'),
+        title: Text(context.t.saveLocations),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'To replace automatic save discovery, choose a trusted local Ludusavi manifest and the exact game name it uses. These rules determine which files are synchronized.',
-              ),
+              Text(context.t.manifestHelp),
               const SizedBox(height: 16),
               TextFormField(
                 initialValue: path,
                 onChanged: (text) => path = text.trim(),
                 enableSuggestions: false,
                 autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: 'Absolute manifest path',
-                ),
+                decoration: InputDecoration(labelText: context.t.manifestPath),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -161,9 +157,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
                 onChanged: (text) => title = text.trim(),
                 enableSuggestions: false,
                 autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: 'Game name in manifest',
-                ),
+                decoration: InputDecoration(labelText: context.t.manifestTitle),
               ),
             ],
           ),
@@ -176,11 +170,11 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
           if (current != null)
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Use automatic discovery'),
+              child: Text(context.t.discoverSaves),
             ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Use manifest'),
+            child: Text(context.t.useManifest),
           ),
         ],
       ),
@@ -198,9 +192,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       );
     });
     if (mounted) {
-      _status = result
-          ? 'Ludusavi rules saved.'
-          : 'Automatic save discovery restored.';
+      _status = result ? context.t.rulesSaved : context.t.discoveryRestored;
     }
   }
 
@@ -211,20 +203,24 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     );
     if (!mounted) return;
     final selected = await _choose(context.t.saves, {
-      'local': 'Keep local version and upload',
+      'local': context.t.keepAndUpload,
       for (final item in history)
-        item.id:
-            '${item.current
-                ? "Current · "
-                : item.conflict
-                ? "Conflict · "
-                : ""}${item.createdAt.toLocal()}\n${item.files} files · ${item.bytes} bytes',
+        item.id: context.t.saveDescription(
+          heading: item.current
+              ? context.t.currentSave
+              : item.conflict
+              ? context.t.conflictingSave
+              : '',
+          date: item.createdAt.toLocal(),
+          files: item.files,
+          bytes: item.bytes,
+        ),
     });
     if (selected == null || !mounted) return;
     final upload = selected == 'local';
     if (!await _confirm(
-      upload ? 'Keep local' : 'Restore saves',
-      upload ? 'Make local saves the current version for other devices?' : 'Replace local saves with this version and make it current on the server?',
+      upload ? context.t.keepLocal : context.t.restoreSaves,
+      upload ? context.t.uploadPrompt : context.t.restorePrompt,
     )) {
       return;
     }
@@ -236,7 +232,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
         await sync.restore(selected);
       }
     });
-    if (mounted) _status = 'Saves synchronized.';
+    if (mounted) _status = context.t.savesSynced;
   }
 
   Future<void> _remote(Launcher l) async {
@@ -255,7 +251,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       }
     }
     if (options.isEmpty) {
-      _status = 'No available hosts. Check host status and access.';
+      _status = context.t.noHosts;
       return;
     }
     final command = await _choose(context.t.stream, options);
@@ -264,10 +260,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     final action = command.substring(0, split);
     final host = command.substring(split + 1);
     if (action == 'stop') {
-      if (await _confirm(
-        context.t.stop,
-        'Close the hosted game? Unsaved progress may be lost.',
-      )) {
+      if (await _confirm(context.t.stop, context.t.stopPrompt)) {
         await l.control(host, action);
       }
       return;
@@ -301,7 +294,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
         ),
       );
       if (mounted && lost == true) {
-        _status = 'Stream disconnected. Choose Stream to reconnect.';
+        _status = context.t.streamLost;
       }
     } finally {
       await l.server.detach(lease);
@@ -353,7 +346,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
             if (desktop && n.installed)
               OutlinedButton(
                 onPressed: disabled ? null : () => _run(_mapping),
-                child: const Text('Save locations'),
+                child: Text(context.t.saveLocations),
               ),
             if (desktop && online)
               OutlinedButton(
@@ -363,12 +356,12 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
             if (desktop && n.installed && online)
               OutlinedButton(
                 onPressed: disabled ? null : () => _run(_install),
-                child: const Text('Update or repair'),
+                child: Text(context.t.repair),
               ),
             if (desktop && n.installed)
               OutlinedButton(
                 onPressed: disabled ? null : () => _run(_rollback),
-                child: const Text('Roll back'),
+                child: Text(context.t.rollback),
               ),
           ],
         ),
@@ -430,7 +423,7 @@ class _Player extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(8),
                   child: IconButton.filledTonal(
-                    tooltip: 'Disconnect and keep playing later',
+                    tooltip: context.t.detach,
                     onPressed: exit,
                     icon: const Icon(Icons.close_rounded),
                   ),

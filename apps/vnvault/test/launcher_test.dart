@@ -43,96 +43,137 @@ void main() {
       );
     }
   });
-  for (final width in [390, 1280]) {
-    testWidgets('Browse, search, open details and navigate at width $width', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = Size(width.toDouble(), 800);
-      addTearDown(tester.view.reset);
-      late LibraryConnection connection;
-      late Directory root;
-      await tester.runAsync(() async {
-        root = await Directory.systemTemp.createTemp('vnvault-ui');
-        connection = await LibraryConnection.open(
-          origin: Uri.parse('https://books.example'),
-          root: root,
-          key: '',
-          runtime: GameRuntime(),
-        );
-      });
-      addTearDown(() async {
-        await connection.close();
-        await root.delete(recursive: true);
-      });
-      final items = [
-        Novel(1, 'Juniper', 'Juniper', false, {
-          'description': 'Across the lake.',
-          'tags': [
-            {'name': 'Hidden twist', 'spoiler': 1},
-          ],
-        }),
-        Novel(2, 'Bright Skies', 'Skies', true, {
-          'developers': [
-            {'name': 'Test Studio'},
-          ],
-        }),
-      ];
-      await tester.pumpWidget(
-        TranslationProvider(
-          child: ProviderScope(
-            overrides: [
-              connectionProvider.overrideWithValue(connection),
-              libraryProvider.overrideWithBuild(
-                (ref, controller) async =>
-                    (novels: items, refreshing: false, stale: false),
-              ),
-              settingsProvider.overrideWithBuild(
-                (ref, controller) => const Preferences(solid: true),
-              ),
+  testWidgets('Japanese connection form and validation', (tester) async {
+    await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.ja));
+    addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    final root = Directory.systemTemp.createTempSync('vnvault-ja');
+    addTearDown(() => root.deleteSync(recursive: true));
+    await tester.pumpWidget(TranslationProvider(child: VNVault(support: root)));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('サーバーアドレス'), findsOneWidget);
+    expect(find.text('オフラインで開く'), findsOneWidget);
+    await tester.ensureVisible(find.text('接続'));
+    await tester.tap(find.text('接続'));
+    await tester.pump();
+    expect(find.text('プロフィールとアクセストークンを入力するか、オフラインで開いてください。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  for (final (width, language) in [
+    (390, AppLocale.en),
+    (1280, AppLocale.en),
+    (1280, AppLocale.ja),
+  ]) {
+    testWidgets(
+      'Browse, search, open details and navigate at width $width in ${language.name}',
+      (tester) async {
+        await tester.runAsync(() => LocaleSettings.setLocale(language));
+        addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
+        final japanese = language == AppLocale.ja;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width.toDouble(), 800);
+        addTearDown(tester.view.reset);
+        late LibraryConnection connection;
+        late Directory root;
+        await tester.runAsync(() async {
+          root = await Directory.systemTemp.createTemp('vnvault-ui');
+          connection = await LibraryConnection.open(
+            origin: Uri.parse('https://books.example'),
+            root: root,
+            key: '',
+            runtime: GameRuntime(),
+          );
+        });
+        addTearDown(() async {
+          await connection.close();
+          await root.delete(recursive: true);
+        });
+        final items = [
+          Novel(1, 'Juniper', 'Juniper', false, {
+            'description': 'Across the lake.',
+            'length': 75,
+            'tags': [
+              {'name': 'Hidden twist', 'spoiler': 1},
             ],
-            child: MaterialApp(
-              theme: ThemeData.dark(),
-              debugShowCheckedModeBanner: false,
-              home: GlassTheme(
-                data: const GlassThemeData(),
-                child: Home(onDisconnect: () async {}),
+          }),
+          Novel(2, 'Bright Skies', 'Skies', true, {
+            'developers': [
+              {'name': 'Test Studio'},
+            ],
+          }),
+        ];
+        await tester.pumpWidget(
+          TranslationProvider(
+            child: ProviderScope(
+              overrides: [
+                connectionProvider.overrideWithValue(connection),
+                libraryProvider.overrideWithBuild(
+                  (ref, controller) async =>
+                      (novels: items, refreshing: false, stale: false),
+                ),
+                settingsProvider.overrideWithBuild(
+                  (ref, controller) => const Preferences(solid: true),
+                ),
+              ],
+              child: MaterialApp(
+                theme: ThemeData.dark(),
+                debugShowCheckedModeBanner: false,
+                home: GlassTheme(
+                  data: const GlassThemeData(),
+                  child: Home(onDisconnect: () async {}),
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Juniper'), findsOneWidget);
-      expect(find.text('Bright Skies'), findsOneWidget);
-      expect(find.textContaining('Private'), findsNothing);
-      expect(tester.takeException(), isNull);
-      // Flutter's test font shadows rasterize differently on Linux. Keep
-      // exact pixel comparisons per engine target instead of a tolerance.
-      final platform = Platform.isLinux ? 'linux/' : '';
-      await expectLater(
-        find.byType(Home),
-        matchesGoldenFile('goldens/${platform}library_$width.png'),
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.text('Across the lake.'), findsOneWidget);
-      expect(find.text('Hidden twist'), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-      await tester.pumpAndSettle();
-      expect(find.text('Across the lake.'), findsNothing);
-      await tester.enterText(find.byType(TextField), 'Studio');
-      await tester.pumpAndSettle();
-      expect(find.text('Juniper'), findsNothing);
-      expect(find.text('Bright Skies'), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonRight1);
-      await tester.pumpAndSettle();
-      expect(find.text('Installed'), findsOneWidget);
-      await tester.tap(find.byTooltip('Settings'));
-      await tester.pumpAndSettle();
-      expect(find.text('Settings'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Juniper'), findsOneWidget);
+        expect(find.text('Bright Skies'), findsOneWidget);
+        expect(find.textContaining('Private'), findsNothing);
+        expect(tester.takeException(), isNull);
+        // Flutter's test font shadows rasterize differently on Linux. Keep
+        // exact pixel comparisons per engine target instead of a tolerance.
+        final platform = Platform.isLinux ? 'linux/' : '';
+        if (!japanese) {
+          await expectLater(
+            find.byType(Home),
+            matchesGoldenFile('goldens/${platform}library_$width.png'),
+          );
+        } else {
+          expect(find.text('ライブラリ'), findsOneWidget);
+          expect(find.byTooltip('カルーセル'), findsOneWidget);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Across the lake.'), findsOneWidget);
+        expect(find.text(japanese ? '75分' : '75 min'), findsOneWidget);
+        expect(find.text('Hidden twist'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+        await tester.pumpAndSettle();
+        expect(find.text('Across the lake.'), findsNothing);
+        await tester.enterText(find.byType(TextField), 'Studio');
+        await tester.pumpAndSettle();
+        expect(find.text('Juniper'), findsNothing);
+        expect(find.text('Bright Skies'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonRight1);
+        await tester.pumpAndSettle();
+        expect(find.text(japanese ? 'インストール済み' : 'Installed'), findsOneWidget);
+        if (japanese) {
+          await tester.tap(find.byTooltip('ダウンロード'));
+          await tester.pumpAndSettle();
+          expect(find.text('ダウンロード待ちの項目はありません'), findsOneWidget);
+        }
+        await tester.tap(find.byTooltip(japanese ? '設定' : 'Settings'));
+        await tester.pumpAndSettle();
+        expect(find.text(japanese ? '設定' : 'Settings'), findsOneWidget);
+        if (japanese) expect(find.text('透明度を下げる'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   }
 }

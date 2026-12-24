@@ -123,6 +123,69 @@ class Translations$console$en {
 
 	/// en: 'Import matches'
 	String get importMatches => 'Import matches';
+
+	/// en: 'Mirror purchases'
+	String get mirror => 'Mirror purchases';
+
+	/// en: 'Select this page'
+	String get selectPage => 'Select this page';
+
+	/// en: 'Selected · $count'
+	String selected({required Object count}) => 'Selected · ${count}';
+
+	/// en: 'Review selection'
+	String get review => 'Review selection';
+
+	/// en: 'Change selection'
+	String get changeSelection => 'Change selection';
+
+	/// en: 'Download these files from $store to the server inbox, one at a time? Keep this window open. A failed download stops the batch.'
+	String stagingNotice({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time? Keep this window open. A failed download stops the batch.';
+
+	/// en: 'Download selected'
+	String get startMirror => 'Download selected';
+
+	/// en: 'Stop after this file'
+	String get stopAfter => 'Stop after this file';
+
+	/// en: 'Stopping after this file'
+	String get stopping => 'Stopping after this file';
+
+	/// en: 'Downloading $current of $total'
+	String mirrorProgress({required Object current, required Object total}) => 'Downloading ${current} of ${total}';
+
+	/// en: 'Staged in the server inbox · $count'
+	String stagedCount({required Object count}) => 'Staged in the server inbox · ${count}';
+
+	/// en: 'Download unconfirmed for $title. Check Jobs and the server inbox before retrying. No more downloads were started.'
+	String mirrorFailed({required Object title}) => 'Download unconfirmed for ${title}. Check Jobs and the server inbox before retrying. No more downloads were started.';
+
+	/// en: 'Stopped. Remaining files were skipped.'
+	String get mirrorStopped => 'Stopped. Remaining files were skipped.';
+
+	/// en: 'Review remaining files'
+	String get reviewRemaining => 'Review remaining files';
+
+	/// en: 'Staged'
+	String get staged => 'Staged';
+
+	/// en: 'Unconfirmed'
+	String get unconfirmed => 'Unconfirmed';
+
+	/// en: 'Skipped'
+	String get skipped => 'Skipped';
+
+	/// en: 'This catalog changed. Close this window and refresh your purchases.'
+	String get catalogChanged => 'This catalog changed. Close this window and refresh your purchases.';
+
+	/// en: 'Previous page'
+	String get previousPage => 'Previous page';
+
+	/// en: 'Next page'
+	String get nextPage => 'Next page';
+
+	/// en: 'Page $page'
+	String pageNumber({required Object page}) => 'Page ${page}';
 }
 
 /// The flat map containing all translations for locale <en>.
@@ -159,6 +222,27 @@ extension on Translations {
 			'console.edit' => 'Edit title',
 			'console.patch' => 'Patches',
 			'console.importMatches' => 'Import matches',
+			'console.mirror' => 'Mirror purchases',
+			'console.selectPage' => 'Select this page',
+			'console.selected' => ({required Object count}) => 'Selected · ${count}',
+			'console.review' => 'Review selection',
+			'console.changeSelection' => 'Change selection',
+			'console.stagingNotice' => ({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time? Keep this window open. A failed download stops the batch.',
+			'console.startMirror' => 'Download selected',
+			'console.stopAfter' => 'Stop after this file',
+			'console.stopping' => 'Stopping after this file',
+			'console.mirrorProgress' => ({required Object current, required Object total}) => 'Downloading ${current} of ${total}',
+			'console.stagedCount' => ({required Object count}) => 'Staged in the server inbox · ${count}',
+			'console.mirrorFailed' => ({required Object title}) => 'Download unconfirmed for ${title}. Check Jobs and the server inbox before retrying. No more downloads were started.',
+			'console.mirrorStopped' => 'Stopped. Remaining files were skipped.',
+			'console.reviewRemaining' => 'Review remaining files',
+			'console.staged' => 'Staged',
+			'console.unconfirmed' => 'Unconfirmed',
+			'console.skipped' => 'Skipped',
+			'console.catalogChanged' => 'This catalog changed. Close this window and refresh your purchases.',
+			'console.previousPage' => 'Previous page',
+			'console.nextPage' => 'Next page',
+			'console.pageNumber' => ({required Object page}) => 'Page ${page}',
 			_ => null,
 		};
 	}

@@ -20,7 +20,7 @@ class WorkView extends ConsumerWidget {
         const SizedBox(height: 22),
         Expanded(
           child: state.queue.isEmpty
-              ? const Center(child: Text('No pending downloads'))
+              ? Center(child: Text(context.t.noDownloads))
               : ListView(
                   children: [
                     for (final task in state.queue)
@@ -31,15 +31,17 @@ class WorkView extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                task.patch.isEmpty ? 'Base game' : task.patch,
+                                task.patch.isEmpty
+                                    ? context.t.baseGame
+                                    : task.patch,
                               ),
                               if (task.entry == state.active)
                                 LinearProgressIndicator(value: state.progress)
                               else
                                 Text(
                                   task.paused
-                                      ? 'Paused after an error'
-                                      : 'Queued',
+                                      ? context.t.pausedAfterError
+                                      : context.t.queued,
                                 ),
                             ],
                           ),

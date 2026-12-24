@@ -20,7 +20,9 @@ import 'i18n/strings.g.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LocaleSettings.useDeviceLocale();
-  await LiquidGlass.precache();
+  // Linux release embedders expose shader filters without enabling Flutter
+  // GPU. Avoid warming up a geometry pipeline that cannot be created.
+  if (!Platform.isLinux) await LiquidGlass.precache();
   final support = await getApplicationSupportDirectory();
   runApp(TranslationProvider(child: VNVault(support: support)));
 }
@@ -287,7 +289,9 @@ class _VNVaultState extends State<VNVault> {
       ),
       builder: (context, child) => GlassTheme(
         data: const GlassThemeData(accentColor: accent),
-        child: child!,
+        child: Platform.isLinux
+            ? GlassLayer(fake: true, child: child!)
+            : child!,
       ),
       home: body,
     );

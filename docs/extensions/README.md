@@ -70,6 +70,17 @@ Only the redacted catalog reaches the purchase-export script. The host resolves 
 
 `STORE_SYNC_MINUTES` opts in to refreshing all enabled stores with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot.
 
+### Mirror selected purchases
+
+Set `STORE_INBOX` to an absolute, private, writable server directory. In **Stores**, import a purchase export and choose **Sync**, then **Mirror purchases**. This action appears for configured purchase-export stores with a populated catalog.
+
+1. Select individual products or use **Select this page**. Your selections carry across pages in the same catalog. If the catalog changes while paging, close the dialog and refresh.
+2. Choose **Review selection**, check the store and titles, then confirm with **Download selected**. No file transfer starts before confirmation.
+3. Keep the console open. The server stages and verifies one file at a time. **Stop after this file** skips the remaining purchases and lets the current request finish.
+4. If a download is unconfirmed, check **Jobs** and the inbox first. A timed-out request can still finish on the server. **Review remaining files** excludes confirmed downloads. Use **Change selection** to remove any others you already have before confirming again.
+
+The selection lasts only for the open dialog. Closing the browser stops new requests. Staged files stay in the inbox for review and installation.
+
 ## Test locally on Linux
 
 From the repository root after resolving the Dart workspace, run the following commands.

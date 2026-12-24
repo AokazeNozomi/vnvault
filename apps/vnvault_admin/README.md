@@ -26,8 +26,9 @@ The server checks authorization for every operation.
   one to install or update an extension. Review the source before approving.
 - **Stores** connects store credentials. Select Sync to refresh the server
   catalog or Browse to view cached purchases. Steam, itch.io and GOG have
-  catalog access only. Purchase exports support downloads into the
-  configured inbox. See the [extension guide](../../docs/extensions/README.md)
+  catalog access only. For a purchase export, choose **Mirror purchases**
+  to select and review multiple files for sequential download into the
+  server inbox. See the [extension guide](../../docs/extensions/README.md)
   for supported credential formats.
 - **Hosts & sessions** displays configured hosts. Detach a controller to
   leave the game running. Stopping a session may discard unsaved progress.

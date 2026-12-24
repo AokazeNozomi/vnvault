@@ -88,7 +88,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                   GameRuntime.supported &&
                   !server.runtime.private)
                 IconButton(
-                  tooltip: 'Open installed Steam games',
+                  tooltip: context.t.openSteam,
                   icon: const Icon(Icons.videogame_asset_rounded),
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -97,7 +97,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                   ),
                 ),
               IconButton(
-                tooltip: grid ? 'Carousel' : 'Grid',
+                tooltip: grid ? context.t.carousel : context.t.gridView,
                 icon: Icon(
                   grid ? Icons.view_carousel_rounded : Icons.grid_view_rounded,
                 ),
@@ -134,9 +134,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                online
-                    ? 'Refresh failed. Showing the last synced library.'
-                    : 'Offline · Showing downloaded library data',
+                online ? context.t.refreshFailed : context.t.offlineLibrary,
                 style: const TextStyle(color: mist),
               ),
             ),
@@ -160,12 +158,12 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 ? Center(
                     child: Text(
                       catalog.refreshing
-                          ? 'Syncing library…'
+                          ? context.t.syncingLibrary
                           : _search.text.isNotEmpty
-                          ? 'No matches'
+                          ? context.t.noMatches
                           : widget.installed
-                          ? 'No games installed on this device.'
-                          : 'Your library is empty.',
+                          ? context.t.nothingInstalled
+                          : context.t.emptyLibrary,
                       style: const TextStyle(color: mist),
                     ),
                   )

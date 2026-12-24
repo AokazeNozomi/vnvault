@@ -79,7 +79,9 @@ class _HomeState extends ConsumerState<Home> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Tooltip(
-                message: current.online ? 'Connected' : 'Offline',
+                message: current.online
+                    ? context.t.connected
+                    : context.t.offline,
                 child: Icon(
                   current.online
                       ? Icons.cloud_done_outlined

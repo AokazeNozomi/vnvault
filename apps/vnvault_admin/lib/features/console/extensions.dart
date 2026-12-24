@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/admin.dart';
+import '../../core/translations.g.dart';
 import 'console_controller.dart';
+import 'purchases.dart';
 import 'widgets.dart';
 
 class ExtensionView extends ConsumerStatefulWidget {
@@ -324,11 +326,36 @@ class _StoreState extends ConsumerState<StoreView> {
                   () => ref.invalidate(storeProvider(id, page)),
                   (result) {
                     final items = result.rows('items');
+                    final canMirror =
+                        selectedStore?['repository'] == 'bundled' &&
+                        selectedStore?['authHost'] == null &&
+                        selectedStore?['configured'] == true &&
+                        items.isNotEmpty;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (result['syncedAt'] != null)
                           Text('Last sync · ${result.field("syncedAt")}'),
+                        if (canMirror)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: () => showDialog<void>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (_) => PurchaseDialog(
+                                  storeId: id,
+                                  storeName: selectedStore!.field('name', id),
+                                  initialPage: page,
+                                  syncedAt: result.field('syncedAt'),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.download_for_offline_outlined,
+                              ),
+                              label: Text(t.console.mirror),
+                            ),
+                          ),
                         if (items.isEmpty)
                           const Text(
                             'No purchases on this page. Sync to refresh the catalog.',

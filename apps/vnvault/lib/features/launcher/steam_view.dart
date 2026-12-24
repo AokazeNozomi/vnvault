@@ -37,8 +37,8 @@ class _SteamLibraryState extends State<SteamLibrary> {
               autofocus: true,
               onChanged: (value) =>
                   setState(() => _filter = value.toLowerCase()),
-              decoration: const InputDecoration(
-                hintText: 'Search installed Steam games',
+              decoration: InputDecoration(
+                hintText: context.t.searchSteam,
                 prefixIcon: Icon(Icons.search_rounded),
               ),
             ),
@@ -57,9 +57,7 @@ class _SteamLibraryState extends State<SteamLibrary> {
                     .where((g) => g.name.toLowerCase().contains(_filter))
                     .toList();
                 if (matches.isEmpty) {
-                  return const Center(
-                    child: Text('No installed Steam games found.'),
-                  );
+                  return Center(child: Text(context.t.noSteam));
                 }
                 return ListView.builder(
                   itemCount: matches.length,

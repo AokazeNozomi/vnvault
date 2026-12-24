@@ -52,9 +52,7 @@ class _ConnectFormState extends State<ConnectForm> {
     if (_busy) return;
     if (_profile.text.trim().isEmpty ||
         (_token.text.trim().isEmpty && !offline)) {
-      setState(
-        () => _error = 'Enter a profile and access token, or open offline.',
-      );
+      setState(() => _error = context.t.profileRequired);
       return;
     }
     setState(() {
@@ -67,7 +65,7 @@ class _ConnectFormState extends State<ConnectForm> {
       _token.clear();
       await widget.onConnect(uri, token, _profile.text.trim());
     } on FormatException {
-      _error = 'Use an HTTPS server address without query parameters.';
+      if (mounted) _error = context.t.invalidServer;
     } on Object {
       if (mounted) _error = context.t.error;
     } finally {
@@ -98,7 +96,7 @@ class _ConnectFormState extends State<ConnectForm> {
         ),
         SizedBox(height: compact ? 22 : 124),
         Text(
-          'Your visual novel\nlibrary',
+          context.t.welcomeHeading,
           style: TextStyle(
             fontSize: compact ? 35 : 52,
             height: 1.05,
@@ -107,8 +105,8 @@ class _ConnectFormState extends State<ConnectForm> {
           ),
         ),
         const SizedBox(height: 14),
-        const Text(
-          'Install on this device or stream from your host.',
+        Text(
+          context.t.welcomeBody,
           style: TextStyle(fontSize: 16, height: 1.5),
         ),
       ],
@@ -121,7 +119,7 @@ class _ConnectFormState extends State<ConnectForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Open a library',
+            context.t.openLibrary,
             style: Theme.of(context).textTheme.headlineSmall
                 ?.copyWith(fontWeight: FontWeight.w600),
           ),
@@ -134,8 +132,8 @@ class _ConnectFormState extends State<ConnectForm> {
             autocorrect: false,
             enableSuggestions: false,
             textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Server address',
+            decoration: InputDecoration(
+              labelText: context.t.serverAddress,
               hintText: 'https://library.example.org',
             ),
           ),
@@ -144,9 +142,9 @@ class _ConnectFormState extends State<ConnectForm> {
             controller: _profile,
             enabled: !_busy,
             textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Local profile',
-              helperText: 'Use a separate profile for each account.',
+            decoration: InputDecoration(
+              labelText: context.t.profileName,
+              helperText: context.t.profileHelp,
             ),
           ),
           const SizedBox(height: 14),
@@ -157,9 +155,9 @@ class _ConnectFormState extends State<ConnectForm> {
             autocorrect: false,
             enableSuggestions: false,
             onSubmitted: (_) => _submit(false),
-            decoration: const InputDecoration(
-              labelText: 'Access token',
-              helperText: 'Kept in memory for this session.',
+            decoration: InputDecoration(
+              labelText: context.t.accessToken,
+              helperText: context.t.tokenHelp,
             ),
           ),
           if (_error != null)
@@ -178,7 +176,7 @@ class _ConnectFormState extends State<ConnectForm> {
           ),
           TextButton(
             onPressed: _busy ? null : () => _submit(true),
-            child: const Text('Open offline'),
+            child: Text(context.t.openOffline),
           ),
         ],
       ),
@@ -305,8 +303,8 @@ class _UnlockFormState extends State<UnlockForm> {
                     enabled: !_busy,
                     autocorrect: false,
                     enableSuggestions: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Server address',
+                    decoration: InputDecoration(
+                      labelText: context.t.serverAddress,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -319,7 +317,7 @@ class _UnlockFormState extends State<UnlockForm> {
                   obscureText: true,
                   enableSuggestions: false,
                   onSubmitted: Platform.isIOS ? (_) => _submit() : null,
-                  decoration: const InputDecoration(labelText: 'Access token'),
+                  decoration: InputDecoration(labelText: context.t.accessToken),
                 ),
                 if (!Platform.isIOS) ...[
                   const SizedBox(height: 16),
@@ -331,16 +329,16 @@ class _UnlockFormState extends State<UnlockForm> {
                     enableSuggestions: false,
                     onSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
-                      labelText: 'Passphrase',
+                      labelText: context.t.passphrase,
                       helperText: _configured == false
                           ? (Platform.isWindows
-                                ? 'At least 12 printable ASCII characters'
-                                : 'At least 12 characters')
+                                ? context.t.asciiMinimum
+                                : context.t.lengthMinimum)
                           : null,
                     ),
                   ),
                 ],
-                if (_failed) const Text('Unable to open library.'),
+                if (_failed) Text(context.t.openFailure),
                 const SizedBox(height: 20),
                 FilledButton(
                   onPressed: _busy || _configured == null ? null : _submit,

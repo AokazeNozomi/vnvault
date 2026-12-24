@@ -53,9 +53,14 @@ good, bad and libav plugins. Run the script from the repository root.
 
 ```sh
 bash tool/package-linux.sh
+bash tool/test-linux-package.sh
 cd apps/vnvault/build/packages
 sha256sum -c vnvault-linux-x64.tar.gz.sha256
 ```
+
+The startup check uses Xvfb, Xauth, D-Bus, xwininfo and software OpenGL.
+It checks the archive digest and waits for the first Flutter frame in an
+isolated home directory. It does not need a library or account.
 
 Extract the archive in an empty directory, preserving permissions, and run
 `./vnvault`. The target system needs compatible GTK and GStreamer shared

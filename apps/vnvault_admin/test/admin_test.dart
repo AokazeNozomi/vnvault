@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,12 @@ class Harness {
   Json? issued;
   bool enabled = true;
   bool expired = false;
+  bool includeStore = false;
+  bool catalogOnly = false;
+  String snapshot = 'snapshot';
+  final downloads = <Json>[];
+  String? reject;
+  Completer<void>? pending;
   late final api = Admin(
     origin,
     httpClient: MockClient(handle),
@@ -73,6 +80,13 @@ class Harness {
         issued = null;
         return response({'ok': true});
       case '/api/rpc/admin/execute':
+        if (params['action'] == 'download') {
+          final product = jsonDecode(params['payload'] as String) as Json;
+          downloads.add(product);
+          await pending?.future;
+          if (product['productId'] == reject) return http.Response('', 403);
+          return rpc({'message': 'Verified'});
+        }
         return rpc({
           'storage': {'bytes': 1048576, 'freeBytes': 524288},
           'jobs': [
@@ -82,10 +96,32 @@ class Harness {
       case '/api/rpc/extension/configure':
         enabled = params['action'] == 'enable';
         return rpc({});
+      case '/api/rpc/extension/invoke':
+        final input = jsonDecode(params['input'] as String) as Json;
+        final first = input['page'] == 1;
+        return rpc({
+          'items': [
+            for (final n in first ? [1, 2, 3] : [4])
+              {'id': 'product-$n', 'title': 'Game $n'},
+          ],
+          'more': first,
+          'syncedAt': snapshot,
+        });
       case '/api/rpc/extension/catalog':
         return rpc({
           'repositories': ['bundled'],
           'extensions': [
+            if (includeStore)
+              {
+                'id': 'store-test',
+                'name': 'Example store',
+                'version': '1.0.0',
+                'repository': 'bundled',
+                if (catalogOnly) 'authHost': 'example.org',
+                'configured': true,
+                'enabled': true,
+                'kind': 'store',
+              },
             {
               'id': 'metadata-vndb',
               'name': 'VNDB',
@@ -124,6 +160,32 @@ Future<void> tap(WidgetTester tester, Finder target) async {
   await tester.tap(target);
   await tester.pumpAndSettle();
 }
+
+Future<Harness> purchases(
+  WidgetTester tester, {
+  double width = 1280,
+  bool catalogOnly = false,
+}) async {
+  final server = Harness()
+    ..includeStore = true
+    ..catalogOnly = catalogOnly;
+  await server.open(tester, width: width);
+  if (find.byType(DrawerButton).evaluate().isNotEmpty) {
+    await tap(tester, find.byType(DrawerButton));
+    await tap(
+      tester,
+      find.descendant(of: find.byType(Drawer), matching: find.text('Stores')),
+    );
+  } else {
+    await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+  }
+  await tap(tester, find.text('Browse'));
+  if (!catalogOnly) await tap(tester, find.text('Mirror purchases'));
+  return server;
+}
+
+Finder inDialog(Finder target) =>
+    find.descendant(of: find.byType(AlertDialog), matching: target);
 
 void main() {
   test('Playnite import validates each mapping and strips extra fields', () {
@@ -212,6 +274,111 @@ void main() {
     await tap(tester, find.text('Disable'));
     expect(server.enabled, isFalse);
     expect(find.text('Enable'), findsOneWidget);
+  });
+
+  testWidgets('mirroring requires selection and explicit confirmation', (
+    tester,
+  ) async {
+    final server = await purchases(tester, width: 390);
+    await tap(tester, find.text('Review selection'));
+    expect(find.text('Download selected'), findsNothing);
+    await tap(tester, inDialog(find.text('Game 2')));
+    await tap(tester, find.text('Review selection'));
+    expect(inDialog(find.text('Game 2')), findsOneWidget);
+    expect(inDialog(find.text('Game 1')), findsNothing);
+    await tap(tester, find.text('Cancel'));
+    expect(server.downloads, isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('only selected products across pages download, one at a time', (
+    tester,
+  ) async {
+    final server = await purchases(tester);
+    final pending = server.pending = Completer<void>();
+    await tap(tester, inDialog(find.text('Game 3')));
+    await tap(tester, inDialog(find.byTooltip('Next page')));
+    await tap(tester, inDialog(find.text('Game 4')));
+    expect(find.text('Selected · 2'), findsOneWidget);
+    await tap(tester, find.text('Review selection'));
+    expect(server.downloads, isEmpty);
+    await tap(tester, find.text('Download selected'));
+    expect(find.text('Downloading 1 of 2'), findsOneWidget);
+    expect(server.downloads, [
+      {'id': 'store-test', 'productId': 'product-3'},
+    ]);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(server.downloads, [
+      {'id': 'store-test', 'productId': 'product-3'},
+      {'id': 'store-test', 'productId': 'product-4'},
+    ]);
+    expect(find.text('Staged in the server inbox · 2'), findsOneWidget);
+    await tap(tester, find.text('Close'));
+  });
+
+  testWidgets('a failure pauses the batch and retry excludes staged files', (
+    tester,
+  ) async {
+    final server = await purchases(tester);
+    server.reject = 'product-2';
+    await tap(tester, find.text('Select this page'));
+    await tap(tester, find.text('Review selection'));
+    await tap(tester, find.text('Download selected'));
+    expect(find.text('product-2 · Unconfirmed'), findsOneWidget);
+    expect(find.text('product-3 · Skipped'), findsOneWidget);
+    expect(server.downloads, hasLength(2));
+    server.reject = null;
+    await tap(tester, find.text('Review remaining files'));
+    expect(inDialog(find.text('Game 1')), findsNothing);
+    expect(server.downloads, hasLength(2));
+    await tap(tester, find.text('Download selected'));
+    expect(server.downloads.map((row) => row['productId']), [
+      'product-1',
+      'product-2',
+      'product-2',
+      'product-3',
+    ]);
+    await tap(tester, find.text('Close'));
+  });
+
+  testWidgets(
+    'stop leaves the current request intact and skips remaining files',
+    (tester) async {
+      final server = await purchases(tester);
+      final pending = server.pending = Completer<void>();
+      await tap(tester, find.text('Select this page'));
+      await tap(tester, find.text('Review selection'));
+      await tap(tester, find.text('Download selected'));
+      await tap(tester, find.text('Stop after this file'));
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(server.downloads, hasLength(1));
+      expect(
+        find.text('Stopped. Remaining files were skipped.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('a new catalog snapshot cannot silently change the selection', (
+    tester,
+  ) async {
+    final server = await purchases(tester);
+    await tap(tester, find.text('Select this page'));
+    server.snapshot = 'new';
+    await tap(tester, inDialog(find.byTooltip('Next page')));
+    expect(find.textContaining('This catalog changed.'), findsOneWidget);
+    await tap(tester, find.text('Review selection'));
+    expect(find.text('Download selected'), findsNothing);
+    expect(server.downloads, isEmpty);
+  });
+
+  testWidgets('catalog-only stores do not expose downloads', (tester) async {
+    final server = await purchases(tester, catalogOnly: true);
+    expect(find.text('Mirror purchases'), findsNothing);
+    expect(find.text('Download'), findsNothing);
+    expect(server.downloads, isEmpty);
   });
 
   testWidgets(

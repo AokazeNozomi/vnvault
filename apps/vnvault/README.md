@@ -4,6 +4,8 @@ Use Flutter 3.50.4 or compatible and the [native GStreamer requirements](../../p
 
 ## Open a library
 
+The launcher uses Japanese when the device language is Japanese and English otherwise. Profile names, including the default `Player`, identify local data and stay the same across languages. Game titles, descriptions, provider metadata and host names appear as supplied by the server.
+
 Enter the HTTPS server origin, a local profile and an API token with `library.read` and scopes for the actions you use. The server needs a working reverse proxy for `/api/rpc/` and `/api/v1/files/`. For development only, `http://127.0.0.1:8080/` connects directly to RPC and uses port 8082 for file downloads. The last standard server and profile are remembered locally. Tokens last only for this session.
 
 Use a different profile for each account. Profiles separate settings, games, prefixes, saves and queued downloads on disk. Anyone with access to the OS account can open a standard profile offline. Offline play skips cloud sync. Reconnect before playing again to reconcile changes. Conflicts require an explicit decision in Saves.

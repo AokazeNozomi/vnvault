@@ -66,7 +66,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
       final spoiler = text.toLowerCase().indexOf('[spoiler');
       return spoiler < 0
           ? text
-          : '${text.substring(0, spoiler)} [Spoiler hidden]';
+          : '${text.substring(0, spoiler)} ${t.spoilerHidden}';
     }
 
     Widget section(String title) => Padding(
@@ -102,7 +102,8 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           runSpacing: 8,
           children: [
             if (meta['rating'] case final num score) Text('★  $score / 100'),
-            if (meta['length'] case final num length) Text('$length min'),
+            if (meta['length'] case final num length)
+              Text(t.durationMinutes(length: length)),
             if (novel.installed)
               Text(t.downloaded, style: const TextStyle(color: accent)),
           ],
@@ -112,7 +113,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
         if (_failed)
           TextButton(
             onPressed: _load,
-            child: Text('Metadata unavailable · ${t.retry}'),
+            child: Text('${t.metadataMissing} · ${t.retry}'),
           ),
       ],
     );
@@ -188,7 +189,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                           ),
                         ],
                         if (tags.isNotEmpty) ...[
-                          section('Tags'),
+                          section(context.t.tags),
                           Wrap(
                             spacing: 8,
                             runSpacing: 4,
@@ -206,7 +207,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                           ),
                         ],
                         if (screenshots.isNotEmpty) ...[
-                          section('Screenshots'),
+                          section(context.t.screenshots),
                           SizedBox(
                             height: 160,
                             child: ListView.separated(
@@ -236,7 +237,9 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                                       url,
                                       width: 260,
                                       fit: BoxFit.cover,
-                                      semanticLabel: 'Screenshot ${i + 1}',
+                                      semanticLabel: t.numberedScreenshot(
+                                        number: i + 1,
+                                      ),
                                       errorBuilder: (_, _, _) =>
                                           const Icon(Icons.broken_image),
                                     ),
@@ -247,7 +250,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                           ),
                         ],
                         if (characters.isNotEmpty) ...[
-                          section('Characters'),
+                          section(context.t.characters),
                           for (final c in characters)
                             ExpansionTile(
                               title: Text(label(c['name'])),
@@ -290,7 +293,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                             ),
                         ],
                         if (releases.isNotEmpty) ...[
-                          section('Releases & patches'),
+                          section(context.t.releases),
                           for (final r in releases)
                             ListTile(
                               leading: Icon(
@@ -308,7 +311,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                             ),
                         ],
                         if (relations.isNotEmpty) ...[
-                          section('Related titles'),
+                          section(context.t.relations),
                           for (final relation in relations)
                             ListTile(
                               title: Text(label(relation['title'])),
@@ -328,7 +331,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                             ),
                         ],
                         if (links.isNotEmpty) ...[
-                          section('Links'),
+                          section(context.t.links),
                           for (final link in links)
                             ListTile(
                               title: Text(label(link['label'])),

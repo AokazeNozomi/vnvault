@@ -1,0 +1,269 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/admin.dart';
+import '../../core/translations.g.dart';
+import 'console_controller.dart';
+import 'widgets.dart';
+
+enum _Stage { choose, review, downloading, finished }
+
+typedef _Purchase = ({String id, String title});
+
+/// The dialog owns the selection. Dismissing it never leaves a background
+/// queue, and a session change prevents subsequent requests.
+class PurchaseDialog extends ConsumerStatefulWidget {
+  const PurchaseDialog({
+    required this.storeId,
+    required this.storeName,
+    required this.initialPage,
+    required this.syncedAt,
+    super.key,
+  });
+
+  final String storeId;
+  final String storeName;
+  final int initialPage;
+  final String syncedAt;
+
+  @override
+  ConsumerState<PurchaseDialog> createState() => _PurchaseDialogState();
+}
+
+class _PurchaseDialogState extends ConsumerState<PurchaseDialog> {
+  late int page = widget.initialPage;
+  final selected = <String, _Purchase>{};
+  List<_Purchase> batch = const [];
+  _Stage stage = _Stage.choose;
+  int staged = 0;
+  bool failed = false;
+  bool stopping = false;
+
+  void review() {
+    setState(() {
+      batch = selected.values.toList(growable: false);
+      stage = _Stage.review;
+      staged = 0;
+      failed = false;
+      stopping = false;
+    });
+  }
+
+  Future<void> download() async {
+    if (stage != _Stage.review || batch.isEmpty) return;
+    setState(() => stage = _Stage.downloading);
+    for (final product in batch) {
+      if (!mounted || stopping) break;
+      try {
+        await ref.read(backendProvider).execute(Operation.download, {
+          'id': widget.storeId,
+          'productId': product.id,
+        });
+      } on Object {
+        // A timed-out request may still complete on the server. Never retry
+        // automatically or advance to a potentially overlapping download.
+        failed = true;
+        break;
+      }
+      if (!mounted) return;
+      setState(() {
+        selected.remove(product.id);
+        staged++;
+      });
+    }
+    if (!mounted) return;
+    ref.invalidate(overviewProvider);
+    if (staged > 0) ref.invalidate(gamesProvider);
+    setState(() => stage = _Stage.finished);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = t.console;
+    final running = stage == _Stage.downloading;
+    final choosing = stage == _Stage.choose;
+    final finished = stage == _Stage.finished;
+    final catalog = choosing
+        ? ref.watch(storeProvider(widget.storeId, page))
+        : null;
+    final current = catalog?.asData?.value.field('syncedAt') == widget.syncedAt;
+    return PopScope(
+      canPop: !running,
+      child: AlertDialog(
+        title: Text(text.mirror),
+        content: SizedBox(
+          width: 520,
+          height: MediaQuery.sizeOf(context).height * .48,
+          child: choosing
+              ? Fetch(
+                  catalog!,
+                  () => ref.invalidate(storeProvider(widget.storeId, page)),
+                  (data) => current
+                      ? choices(data)
+                      : Text(
+                          text.catalogChanged,
+                          style: const TextStyle(color: fault),
+                        ),
+                )
+              : summary(),
+        ),
+        actions: [
+          if (!running)
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(finished ? text.close : text.cancel),
+            ),
+          if (choosing)
+            FilledButton(
+              onPressed: selected.isEmpty || !current ? null : review,
+              child: Text(text.review),
+            ),
+          if (stage == _Stage.review) ...[
+            TextButton(
+              onPressed: () => setState(() => stage = _Stage.choose),
+              child: Text(text.changeSelection),
+            ),
+            FilledButton(onPressed: download, child: Text(text.startMirror)),
+          ],
+          if (running)
+            OutlinedButton(
+              onPressed: stopping || staged + 1 >= batch.length
+                  ? null
+                  : () => setState(() => stopping = true),
+              child: Text(stopping ? text.stopping : text.stopAfter),
+            ),
+          if (finished && selected.isNotEmpty)
+            FilledButton(onPressed: review, child: Text(text.reviewRemaining)),
+        ],
+      ),
+    );
+  }
+
+  Widget choices(Json data) {
+    final text = t.console;
+    final products = [
+      for (final item in data.rows('items'))
+        if (item.field('id').isNotEmpty)
+          (id: item.field('id'), title: item.field('title')),
+    ];
+    final all =
+        products.isNotEmpty &&
+        products.every((p) => selected.containsKey(p.id));
+    return Column(
+      children: [
+        CheckboxListTile(
+          title: Text(text.selectPage),
+          subtitle: Text(text.selected(count: selected.length)),
+          value: all,
+          onChanged: products.isEmpty
+              ? null
+              : (checked) => setState(() {
+                  for (final product in products) {
+                    if (checked == true) {
+                      selected[product.id] = product;
+                    } else {
+                      selected.remove(product.id);
+                    }
+                  }
+                }),
+        ),
+        Expanded(
+          child: ListView.builder(
+            key: ValueKey(page),
+            itemCount: products.length,
+            itemBuilder: (_, index) {
+              final product = products[index];
+              return CheckboxListTile(
+                title: Text(product.title),
+                subtitle: Text(product.id),
+                value: selected.containsKey(product.id),
+                onChanged: (checked) => setState(() {
+                  if (checked == true) {
+                    selected[product.id] = product;
+                  } else {
+                    selected.remove(product.id);
+                  }
+                }),
+              );
+            },
+          ),
+        ),
+        Row(
+          children: [
+            Expanded(child: Text(text.pageNumber(page: page))),
+            IconButton(
+              tooltip: text.previousPage,
+              onPressed: page > 1 ? () => setState(() => page--) : null,
+              icon: const Icon(Icons.chevron_left),
+            ),
+            IconButton(
+              tooltip: text.nextPage,
+              onPressed: data['more'] == true
+                  ? () => setState(() => page++)
+                  : null,
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget summary() {
+    final text = t.console;
+    final running = stage == _Stage.downloading;
+    final finished = stage == _Stage.finished;
+    return ListView.builder(
+      key: ValueKey(stage),
+      itemCount: batch.length + 1,
+      itemBuilder: (_, index) {
+        if (index == 0) {
+          return Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (stage == _Stage.review)
+                  Text(text.stagingNotice(store: widget.storeName)),
+                if (running) ...[
+                  LinearProgressIndicator(value: staged / batch.length),
+                  const SizedBox(height: 10),
+                  Text(
+                    text.mirrorProgress(
+                      current: staged + 1,
+                      total: batch.length,
+                    ),
+                  ),
+                  Text(batch[staged].title),
+                ],
+                if (finished) ...[
+                  Text(text.stagedCount(count: staged)),
+                  if (failed)
+                    Text(
+                      text.mirrorFailed(title: batch[staged].title),
+                      style: const TextStyle(color: fault),
+                    )
+                  else if (staged < batch.length)
+                    Text(text.mirrorStopped),
+                ],
+                const SizedBox(height: 8),
+              ],
+            ),
+          );
+        }
+        final product = batch[index - 1];
+        final status = index <= staged
+            ? text.staged
+            : !finished
+            ? null
+            : failed && index == staged + 1
+            ? text.unconfirmed
+            : text.skipped;
+        return ListTile(
+          title: Text(product.title),
+          subtitle: Text([product.id, ?status].join(' · ')),
+        );
+      },
+    );
+  }
+}

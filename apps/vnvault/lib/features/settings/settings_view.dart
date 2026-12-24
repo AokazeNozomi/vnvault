@@ -28,10 +28,10 @@ class SettingsView extends ConsumerWidget {
           trailing: DropdownButton<int>(
             value: value,
             onChanged: (level) => update(level!),
-            items: const [
-              DropdownMenuItem(value: 0, child: Text('None')),
-              DropdownMenuItem(value: 1, child: Text('Mild')),
-              DropdownMenuItem(value: 2, child: Text('All')),
+            items: [
+              DropdownMenuItem(value: 0, child: Text(context.t.none)),
+              DropdownMenuItem(value: 1, child: Text(context.t.mild)),
+              DropdownMenuItem(value: 2, child: Text(context.t.all)),
             ],
           ),
         );
@@ -43,63 +43,69 @@ class SettingsView extends ConsumerWidget {
         ),
         ListTile(
           title: Text(server.origin.host),
-          subtitle: Text(server.online ? 'Connected' : 'Offline'),
+          subtitle: Text(
+            server.online ? context.t.connected : context.t.offline,
+          ),
           trailing: TextButton(
             onPressed: onDisconnect,
             child: Text(context.t.disconnect),
           ),
         ),
-        heading('Library'),
+        heading(context.t.library),
         toggle(
-          'Reduce transparency',
+          context.t.reduceTransparency,
           p.solid,
           (v) => save(p.copyWith(solid: v)),
         ),
         toggle(
-          'Show technical tags',
+          context.t.technicalTags,
           p.technical,
           (v) => save(p.copyWith(technical: v)),
         ),
         toggle(
-          'Show sexual tags',
+          context.t.sexualTags,
           p.sensitive,
           (v) => save(p.copyWith(sensitive: v)),
         ),
-        level('Spoilers', p.spoiler, (v) => save(p.copyWith(spoiler: v))),
-        level('Sexual imagery', p.sexual, (v) => save(p.copyWith(sexual: v))),
         level(
-          'Violent imagery',
+          context.t.spoilers,
+          p.spoiler,
+          (v) => save(p.copyWith(spoiler: v)),
+        ),
+        level(
+          context.t.sexualImages,
+          p.sexual,
+          (v) => save(p.copyWith(sexual: v)),
+        ),
+        level(
+          context.t.violentImages,
           p.violence,
           (v) => save(p.copyWith(violence: v)),
         ),
-        heading('Remote play'),
+        heading(context.t.remotePlay),
         toggle(
-          'Use WebRTC instead of WebSockets',
+          context.t.preferWebRtc,
           p.webRtc,
           (v) => save(p.copyWith(webRtc: v)),
         ),
         if (!p.webRtc)
           toggle(
-            'Use software decoding',
+            context.t.softwareDecode,
             p.software,
             (v) => save(p.copyWith(software: v)),
           ),
         if (Platform.isLinux || Platform.isWindows) ...[
-          heading('Local play'),
+          heading(context.t.localPlay),
           toggle(
-            'Synchronize saves on launch and exit',
+            context.t.syncAutomatically,
             p.sync,
             (v) => save(p.copyWith(sync: v)),
           ),
         ],
         if (Platform.isLinux) ...[
+          toggle(context.t.useWine, p.wine, (v) => save(p.copyWith(wine: v))),
           toggle(
-            'Use Wine instead of UMU',
-            p.wine,
-            (v) => save(p.copyWith(wine: v)),
-          ),
-          toggle(
-            'Japanese locale',
+            context.t.japaneseLocale,
             p.japanese,
             (v) => save(p.copyWith(japanese: v)),
           ),
@@ -112,7 +118,7 @@ class SettingsView extends ConsumerWidget {
           if (!p.wine)
             TextFormField(
               initialValue: p.protonPath,
-              decoration: const InputDecoration(labelText: 'Proton directory'),
+              decoration: InputDecoration(labelText: context.t.protonPath),
               onChanged: (path) => save(p.copyWith(protonPath: path.trim())),
             ),
         ],
