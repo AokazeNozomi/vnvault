@@ -11,8 +11,9 @@ VNVault is a self-hosted visual novel library and gamepad-first launcher. A play
 | [selkies_dart](../packages/selkies_dart/README.md) | Selkies 2.3.1 Basic authentication, live H.264, frame acknowledgments, keyboard and pointer input, reconnects | Additional image modes, gamepads and network impairment |
 | [gstreamer_flutter](../packages/gstreamer_flutter/README.md) | Windows Direct3D 11 and software H.264 decoding, Flutter texture lifecycle and silent Opus packet submission | Audible playback, synchronization, latency, GPU texture sharing and device compatibility |
 | [stream_probe](../apps/stream_probe/lib/main.dart) | Local test pattern and live 1280×800 X11 desktop on Windows with Direct3D 11 | Real game compatibility, Steam Deck Gaming Mode and Wi-Fi behaviour |
+| [vnvault_host](../apps/vnvault_host/README.md) | Linux process group pause, resume, token rotation and revocation on a dedicated Selkies 2.3.1 display with xclock | Wine and Proton process trees, graphics and audio, authenticated device handoff, isolation and recovery |
 
-The initial verification run passed four parser tests, two Flutter tests and three Windows integration tests. Linux passed a C++ syntax check under WSL. The iOS adapter is experimental and has no device validation. The [README](../README.md) describes how to run the probe.
+The initial prototype passed nine tests. The live streaming and host suites extend this to 23 with the optional integrations enabled. The Linux Flutter adapter passed a C++ syntax check under WSL. The Linux supervisor ran as an AOT executable in a disposable container. The iOS adapter is experimental and has no device validation. The [README](../README.md) describes how to run the probe.
 
 ## Player experience
 

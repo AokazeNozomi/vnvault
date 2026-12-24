@@ -11,6 +11,7 @@ This Dart workspace builds a desktop probe for live Selkies WebSocket sessions a
 | [selkies_dart](packages/selkies_dart/) | Dart WebSocket client, media parser and input forwarding |
 | [gstreamer_flutter](packages/gstreamer_flutter/) | Native packet playback and Flutter texture registration |
 | [stream_probe](apps/stream_probe/) | Desktop diagnostics and integration tests |
+| [vnvault_host](apps/vnvault_host/) | Linux process suspension and controller handoff on a dedicated Selkies instance |
 
 Use Flutter 3.50 or later with Dart 3.14 and the [native GStreamer prerequisites](packages/gstreamer_flutter/README.md#native-prerequisites). Run from the repository root.
 
@@ -34,7 +35,9 @@ cd packages/selkies_dart
 dart test
 cd ../gstreamer_flutter
 flutter test
-cd ../../apps/stream_probe
+cd ../../apps/vnvault_host
+dart test
+cd ../stream_probe
 flutter test integration_test/playback_test.dart -d windows
 ```
 

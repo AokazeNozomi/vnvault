@@ -1,0 +1,61 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'session.dart';
+
+/// Control-plane requests never leave loopback or follow redirects.
+final class SelkiesDisplay implements Display {
+  SelkiesDisplay(this._port, this._master) {
+    if (_master.isEmpty || _port < 1 || _port > 65535) {
+      throw ArgumentError('Invalid host configuration');
+    }
+  }
+  final int _port;
+  final String _master;
+  final _http = HttpClient()..findProxy = (_) => 'DIRECT';
+
+  Future<String> _send(String path, [Object? body]) async {
+    final url = Uri.http('127.0.0.1:$_port', '/api/$path');
+    final request = await _http.openUrl(body == null ? 'GET' : 'POST', url);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_master');
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+    final response = await request.close();
+    final result = await response.transform(utf8.decoder).join();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException(
+        'Selkies control request returned ${response.statusCode}',
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<void> replaceToken(String? token) async {
+    await _send('tokens', {
+      ?token: {'role': 'controller', 'slot': null, 'mk_control': true},
+    }).timeout(const Duration(seconds: 3));
+  }
+
+  @override
+  Future<List<String>> controllers() async {
+    final data = jsonDecode(
+      await _send('sessions').timeout(const Duration(seconds: 3)),
+    ) as Map<String, dynamic>;
+    final clients = (data['sessions'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    return clients.map((entry) {
+      final id = entry['id'];
+      if (entry['role'] != 'controller' || id == null) {
+        throw StateError('Unexpected session');
+      }
+      return id.toString();
+    }).toList();
+  }
+
+  void close() => _http.close(force: true);
+}
