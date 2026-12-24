@@ -21,6 +21,7 @@ abstract class LibraryEntry
     required this.folder,
     required this.executable,
     required this.title,
+    this.vndbId,
   });
 
   factory LibraryEntry({
@@ -28,6 +29,7 @@ abstract class LibraryEntry
     required String folder,
     required String executable,
     required String title,
+    String? vndbId,
   }) = _LibraryEntryImpl;
 
   factory LibraryEntry.fromJson(Map<String, dynamic> jsonSerialization) {
@@ -36,6 +38,7 @@ abstract class LibraryEntry
       folder: jsonSerialization['folder'] as String,
       executable: jsonSerialization['executable'] as String,
       title: jsonSerialization['title'] as String,
+      vndbId: jsonSerialization['vndbId'] as String?,
     );
   }
 
@@ -52,6 +55,8 @@ abstract class LibraryEntry
 
   String title;
 
+  String? vndbId;
+
   @override
   _is.Table<int?> get table => t;
 
@@ -63,6 +68,7 @@ abstract class LibraryEntry
     String? folder,
     String? executable,
     String? title,
+    String? vndbId,
   });
   @override
   Map<String, dynamic> toJson() {
@@ -72,6 +78,7 @@ abstract class LibraryEntry
       'folder': folder,
       'executable': executable,
       'title': title,
+      if (vndbId != null) 'vndbId': vndbId,
     };
   }
 
@@ -83,6 +90,7 @@ abstract class LibraryEntry
       'folder': folder,
       'executable': executable,
       'title': title,
+      if (vndbId != null) 'vndbId': vndbId,
     };
   }
 
@@ -122,7 +130,14 @@ class _LibraryEntryImpl extends LibraryEntry {
     required String folder,
     required String executable,
     required String title,
-  }) : super._(id: id, folder: folder, executable: executable, title: title);
+    String? vndbId,
+  }) : super._(
+         id: id,
+         folder: folder,
+         executable: executable,
+         title: title,
+         vndbId: vndbId,
+       );
 
   /// Returns a shallow copy of this [LibraryEntry]
   /// with some or all fields replaced by the given arguments.
@@ -133,12 +148,14 @@ class _LibraryEntryImpl extends LibraryEntry {
     String? folder,
     String? executable,
     String? title,
+    Object? vndbId = _Undefined,
   }) {
     return LibraryEntry(
       id: id is int? ? id : this.id,
       folder: folder ?? this.folder,
       executable: executable ?? this.executable,
       title: title ?? this.title,
+      vndbId: vndbId is String? ? vndbId : this.vndbId,
     );
   }
 }
@@ -154,6 +171,9 @@ class LibraryEntryUpdateTable extends _is.UpdateTable<LibraryEntryTable> {
 
   _is.ColumnValue<String, String> title(String value) =>
       _is.ColumnValue(table.title, value);
+
+  _is.ColumnValue<String, String> vndbId(String? value) =>
+      _is.ColumnValue(table.vndbId, value);
 }
 
 class LibraryEntryTable extends _is.Table<int?> {
@@ -162,6 +182,7 @@ class LibraryEntryTable extends _is.Table<int?> {
     folder = _is.ColumnString('folder', this);
     executable = _is.ColumnString('executable', this);
     title = _is.ColumnString('title', this);
+    vndbId = _is.ColumnString('vndbId', this);
   }
 
   late final LibraryEntryUpdateTable updateTable;
@@ -172,8 +193,10 @@ class LibraryEntryTable extends _is.Table<int?> {
 
   late final _is.ColumnString title;
 
+  late final _is.ColumnString vndbId;
+
   @override
-  List<_is.Column> get columns => [id, folder, executable, title];
+  List<_is.Column> get columns => [id, folder, executable, title, vndbId];
 }
 
 class LibraryEntryInclude extends _is.IncludeObject {

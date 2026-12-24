@@ -1,0 +1,30 @@
+# Site block for an existing Caddy instance on the private proxy network.
+{$VNV_SITE} {
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Strict-Transport-Security "max-age=31536000"
+    }
+    @setupDenied {
+        path /auth/setup
+        not remote_ip {$VNV_SETUP_FROM:127.0.0.1}
+    }
+    route {
+        respond @setupDenied 403
+        request_header -Remote-User
+        request_header -Remote-Groups
+        request_header -Remote-Email
+        request_header -Remote-Name
+        handle_path /api/rpc/* {
+            reverse_proxy {$VNV_BACKEND}:8080
+        }
+        handle /api/v1/files/* {
+            reverse_proxy {$VNV_BACKEND}:8082
+        }
+        handle {
+            header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+            reverse_proxy {$VNV_BACKEND}:8082
+        }
+    }
+}

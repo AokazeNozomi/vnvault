@@ -83,6 +83,13 @@ final class PacketPlayer {
     return (await _channel.invokeMethod<int>('frames', _id))!;
   }
 
+  /// Compressed packet counts waiting at the appsrc stage, before decoding.
+  Future<({int video, int audio})> get queueDepth async {
+    _checkOpen();
+    final counts = await _channel.invokeMapMethod<String, int>('queued', _id);
+    return (video: counts!['video']!, audio: counts['audio']!);
+  }
+
   void _checkOpen() {
     if (_closed) throw StateError('Player closed');
   }

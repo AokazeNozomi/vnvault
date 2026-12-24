@@ -17,7 +17,13 @@ import 'package:vnvault_server/src/generated/library/library_entry.dart'
     as _i8pk34by;
 
 import 'library/library_entry.dart' as _i891q35h;
+import 'library/metadata_record.dart' as _ikuhngv7;
+import 'saves/save_block.dart' as _ig8rkw42;
+import 'saves/save_record.dart' as _i3z1if7k;
 export 'library/library_entry.dart';
+export 'library/metadata_record.dart';
+export 'saves/save_block.dart';
+export 'saves/save_record.dart';
 
 class Protocol extends _is.DatabaseSerializationManager
     implements _is.DatabaseProtocolDeserializationProvider {
@@ -33,11 +39,23 @@ class Protocol extends _is.DatabaseSerializationManager
         this,
         types: const [
           _is.getType<_i891q35h.LibraryEntry>,
+          _is.getType<_ikuhngv7.MetadataRecord>,
+          _is.getType<_ig8rkw42.SaveBlock>,
+          _is.getType<_i3z1if7k.SaveRecord>,
           _is.getType<_i891q35h.LibraryEntry?>,
+          _is.getType<_ikuhngv7.MetadataRecord?>,
+          _is.getType<_ig8rkw42.SaveBlock?>,
+          _is.getType<_i3z1if7k.SaveRecord?>,
+          _is.getType<List<String>>,
           _is.getType<List<_i8pk34by.LibraryEntry>>,
         ],
         modules: const [_isp.Protocol.new],
-        classNames: const ['LibraryEntry'],
+        classNames: const [
+          'LibraryEntry',
+          'MetadataRecord',
+          'SaveBlock',
+          'SaveRecord',
+        ],
       );
 
   static List<_isp.TableDefinition> get targetTableDefinitions => [
@@ -77,6 +95,12 @@ class Protocol extends _is.DatabaseSerializationManager
           isNullable: false,
           dartType: 'String',
         ),
+        _isp.ColumnDefinition(
+          name: 'vndbId',
+          columnType: _isp.ColumnType.text,
+          isNullable: true,
+          dartType: 'String?',
+        ),
       ],
       foreignKeys: [],
       indexes: [
@@ -91,6 +115,211 @@ class Protocol extends _is.DatabaseSerializationManager
           ],
           type: 'btree',
           isUnique: true,
+          isPrimary: false,
+        ),
+      ],
+      managed: true,
+    ),
+    _isp.TableDefinition(
+      name: 'metadata_record',
+      dartName: 'MetadataRecord',
+      schema: 'public',
+      module: 'vnvault',
+      columns: [
+        _isp.ColumnDefinition(
+          name: 'id',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int?',
+          columnDefault: 'serial',
+        ),
+        _isp.ColumnDefinition(
+          name: 'vndbId',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+        _isp.ColumnDefinition(
+          name: 'payload',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+        _isp.ColumnDefinition(
+          name: 'refreshed',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: false,
+          dartType: 'DateTime',
+        ),
+      ],
+      foreignKeys: [],
+      indexes: [
+        _isp.IndexDefinition(
+          indexName: 'metadata_record_key',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'vndbId',
+            ),
+          ],
+          type: 'btree',
+          isUnique: true,
+          isPrimary: false,
+        ),
+      ],
+      managed: true,
+    ),
+    _isp.TableDefinition(
+      name: 'save_block',
+      dartName: 'SaveBlock',
+      schema: 'public',
+      module: 'vnvault',
+      columns: [
+        _isp.ColumnDefinition(
+          name: 'id',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int?',
+          columnDefault: 'serial',
+        ),
+        _isp.ColumnDefinition(
+          name: 'revision',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+        _isp.ColumnDefinition(
+          name: 'blockNumber',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+        ),
+        _isp.ColumnDefinition(
+          name: 'payload',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+      ],
+      foreignKeys: [],
+      indexes: [
+        _isp.IndexDefinition(
+          indexName: 'save_part',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'revision',
+            ),
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'blockNumber',
+            ),
+          ],
+          type: 'btree',
+          isUnique: true,
+          isPrimary: false,
+        ),
+      ],
+      managed: true,
+    ),
+    _isp.TableDefinition(
+      name: 'save_record',
+      dartName: 'SaveRecord',
+      schema: 'public',
+      module: 'vnvault',
+      columns: [
+        _isp.ColumnDefinition(
+          name: 'id',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int?',
+          columnDefault: 'serial',
+        ),
+        _isp.ColumnDefinition(
+          name: 'ownerKey',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+        _isp.ColumnDefinition(
+          name: 'revision',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+        _isp.ColumnDefinition(
+          name: 'parent',
+          columnType: _isp.ColumnType.text,
+          isNullable: true,
+          dartType: 'String?',
+        ),
+        _isp.ColumnDefinition(
+          name: 'digest',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+        _isp.ColumnDefinition(
+          name: 'createdAt',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: false,
+          dartType: 'DateTime',
+        ),
+        _isp.ColumnDefinition(
+          name: 'byteCount',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+        ),
+        _isp.ColumnDefinition(
+          name: 'fileCount',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+        ),
+        _isp.ColumnDefinition(
+          name: 'status',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+        ),
+      ],
+      foreignKeys: [],
+      indexes: [
+        _isp.IndexDefinition(
+          indexName: 'save_revision',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'revision',
+            ),
+          ],
+          type: 'btree',
+          isUnique: true,
+          isPrimary: false,
+        ),
+        _isp.IndexDefinition(
+          indexName: 'save_history',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'ownerKey',
+            ),
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'status',
+            ),
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'createdAt',
+            ),
+          ],
+          type: 'btree',
+          isUnique: false,
           isPrimary: false,
         ),
       ],
@@ -122,8 +351,30 @@ class Protocol extends _is.DatabaseSerializationManager
     if (t == _i891q35h.LibraryEntry) {
       return _i891q35h.LibraryEntry.fromJson(data) as T;
     }
+    if (t == _ikuhngv7.MetadataRecord) {
+      return _ikuhngv7.MetadataRecord.fromJson(data) as T;
+    }
+    if (t == _ig8rkw42.SaveBlock) {
+      return _ig8rkw42.SaveBlock.fromJson(data) as T;
+    }
+    if (t == _i3z1if7k.SaveRecord) {
+      return _i3z1if7k.SaveRecord.fromJson(data) as T;
+    }
     if (t == _is.getType<_i891q35h.LibraryEntry?>()) {
       return (data != null ? _i891q35h.LibraryEntry.fromJson(data) : null) as T;
+    }
+    if (t == _is.getType<_ikuhngv7.MetadataRecord?>()) {
+      return (data != null ? _ikuhngv7.MetadataRecord.fromJson(data) : null)
+          as T;
+    }
+    if (t == _is.getType<_ig8rkw42.SaveBlock?>()) {
+      return (data != null ? _ig8rkw42.SaveBlock.fromJson(data) : null) as T;
+    }
+    if (t == _is.getType<_i3z1if7k.SaveRecord?>()) {
+      return (data != null ? _i3z1if7k.SaveRecord.fromJson(data) : null) as T;
+    }
+    if (t == List<String>) {
+      return (data as List).map((e) => deserialize<String>(e)).toList() as T;
     }
     if (t == List<_i8pk34by.LibraryEntry>) {
       return (data as List)
@@ -147,6 +398,9 @@ class Protocol extends _is.DatabaseSerializationManager
   static String? getClassNameForType(Type type) {
     return switch (type) {
       _i891q35h.LibraryEntry => 'LibraryEntry',
+      _ikuhngv7.MetadataRecord => 'MetadataRecord',
+      _ig8rkw42.SaveBlock => 'SaveBlock',
+      _i3z1if7k.SaveRecord => 'SaveRecord',
       _ => null,
     };
   }
@@ -163,6 +417,12 @@ class Protocol extends _is.DatabaseSerializationManager
     switch (data) {
       case _i891q35h.LibraryEntry():
         return 'LibraryEntry';
+      case _ikuhngv7.MetadataRecord():
+        return 'MetadataRecord';
+      case _ig8rkw42.SaveBlock():
+        return 'SaveBlock';
+      case _i3z1if7k.SaveRecord():
+        return 'SaveRecord';
     }
     className = _isp.Protocol().getClassNameForObject(data);
     if (className != null) {
@@ -179,6 +439,15 @@ class Protocol extends _is.DatabaseSerializationManager
     }
     if (dataClassName == 'LibraryEntry') {
       return deserialize<_i891q35h.LibraryEntry>(data['data']);
+    }
+    if (dataClassName == 'MetadataRecord') {
+      return deserialize<_ikuhngv7.MetadataRecord>(data['data']);
+    }
+    if (dataClassName == 'SaveBlock') {
+      return deserialize<_ig8rkw42.SaveBlock>(data['data']);
+    }
+    if (dataClassName == 'SaveRecord') {
+      return deserialize<_i3z1if7k.SaveRecord>(data['data']);
     }
     if (dataClassName.startsWith('serverpod.')) {
       return _isp.Protocol().deserializeByClassName({
@@ -200,6 +469,12 @@ class Protocol extends _is.DatabaseSerializationManager
     switch (t) {
       case _i891q35h.LibraryEntry:
         return _i891q35h.LibraryEntry.t;
+      case _ikuhngv7.MetadataRecord:
+        return _ikuhngv7.MetadataRecord.t;
+      case _ig8rkw42.SaveBlock:
+        return _ig8rkw42.SaveBlock.t;
+      case _i3z1if7k.SaveRecord:
+        return _i3z1if7k.SaveRecord.t;
     }
     return null;
   }

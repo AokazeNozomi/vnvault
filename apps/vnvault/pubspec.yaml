@@ -1,0 +1,51 @@
+name: vnvault
+description: Gamepad-first visual novel library and launcher.
+publish_to: none
+resolution: workspace
+version: 0.1.0+1
+environment:
+  sdk: ^3.14.3
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.11.0
+  liquid_glass_suite:
+    git:
+      url: https://github.com/AokazeNozomi/liquid_glass_suite.git
+      path: packages/liquid_glass_suite
+      ref: 142881bd3d378413a8b48088c3a47db263eaf5ca
+  adaptive_fold_kit:
+    git:
+      url: https://github.com/AokazeNozomi/liquid_glass_suite.git
+      path: packages/adaptive_fold_kit
+      ref: 142881bd3d378413a8b48088c3a47db263eaf5ca
+  vnvault_client: ^0.1.0
+  gstreamer_flutter: ^0.1.0
+  selkies_dart: ^0.1.0
+  path: ^1.9.1
+  ffi: ^2.1.4
+  dbus: ^0.8.1
+  win32: ^6.4.0
+  crypto: ^3.0.6
+  cryptography: ^2.9.0
+  http: ^1.5.0
+  path_provider: ^2.1.5
+  drift: ^2.35.3
+  dart_mappable: ^4.11.0
+  flutter_riverpod: ^3.4.3
+  riverpod_annotation: ^4.0.7
+  slang: ^4.19.0
+  slang_flutter: ^4.19.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  build_runner: ^2.16.2
+  dart_mappable_builder: ^4.11.0
+  drift_dev: ^2.35.2
+  riverpod_generator: ^4.0.9
+flutter:
+  uses-material-design: true

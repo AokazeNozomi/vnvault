@@ -8,6 +8,10 @@ environment:
 
 dependencies:
   serverpod: 4.2.0
+  html: ^0.15.6
+  archive: ^4.8.0
+  jose: ^0.3.5+2
+  cryptography: ^2.9.0
   crypto: ^3.0.6
   path: ^1.9.1
 

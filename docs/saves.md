@@ -1,0 +1,77 @@
+# Save synchronization
+
+Save history lets a player continue from a game save after the running process exits. Quick Resume requires a separate live host session. Save synchronization alone cannot preserve unsaved scenes.
+
+## Calling the client
+
+Import `package:vnvault_client/saves.dart`. Use one `SaveSync` instance per play session. Give each player and server separate local storage. Select a state directory that survives updates and keep private saves and their state inside encrypted storage.
+
+```dart
+final saves = SaveSync(
+  client,
+  entryId,
+  installation.path,
+  stateDirectory: saveState.path,
+  profile: accountId,
+);
+await saves.beforeLaunch();
+// Start the configured game, then wait until all writers have exited.
+await saves.afterExit();
+```
+
+- `beforeLaunch` compares local save bytes with the last successful sync and the server's current snapshot. A fresh device with no saves receives the current snapshot. Existing local progress is uploaded if the starting revision still matches. Identical content needs no upload.
+- `afterExit` uploads changes against the exact revision recorded at launch. An empty save set never erases server history. Only call it after a successful `beforeLaunch`.
+- `SaveConflict` means another device or an independent local installation already has progress. The server retains the incoming bytes on a separate branch and leaves the current version unchanged. Keep the files on the device until the player chooses how to resolve the difference.
+- `history()` shows the newest snapshots first. Show which snapshot is current, its creation time, file count and byte count. Use `restore(id)` to select a version or `keepLocal()` to deliberately publish local progress. Selecting an older snapshot creates a new version. The previous version remains available.
+- If the network fails, leave local files alone and retry before playing. An interrupted upload is invisible to readers. A subsequent sync begins a new upload. A snapshot already committed before a network interruption is recognized by its content hash.
+
+## Save discovery
+
+The default locations are game-relative `Saves`, `Save` and `savedata`, ignoring case. `extraDirectories` accepts additional relative directory names. `locations` maps stable labels to trusted absolute directories on the client. Review those locations before enabling them. They must contain only files that the player intends to synchronize. A restore replaces the files inside the selected save directories, including removal of files absent in the selected version.
+
+A trusted `title` can select matching directories under roaming or local AppData, LocalLow and Documents. For Wine, supply `prefix` and the appropriate `wineUser`, which defaults to `steamuser`. On native Windows, review AppData and Documents paths before enabling them. Never use unchecked server-provided names to select arbitrary local folders. Links, including Wine profile symlinks to host directories, are rejected.
+
+For a game that needs different locations, choose a trusted local [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest) and its exact title in the launcher. Review the matching entries first. The rules replace automatic directory discovery. Changes to the chosen file can change what gets uploaded.
+
+`ludusaviRules` supports entries tagged `save` with the `<base>`, `<winAppData>`, `<winLocalAppData>`, `<winLocalAppDataLow>` and `<winDocuments>` anchors. Use exact file names, extensionless directory names, or case-sensitive file globs with `*`, `?` and `**`. For example, `<base>/Saves/slot?.sav` includes `slot1.sav` and excludes `slot10.sav`. Windows profile globs require a literal first directory. Matching OS conditions are supported. Store conditions, parent traversal, character classes and brace expansions are skipped. If no compatible rules remain, the client stops. The older `ludusaviSaveDirectories` helper resolves literal directories only.
+
+### Windows registry
+
+Registry access is off by default. The Dart API requires a separate list of approved value names under a matching manifest key. For example, to include two reviewed values for a game whose exact manifest title is `Example`, pass these rules to `SaveSync(..., rules: rules)`.
+
+```dart
+final rules = ludusaviRules(
+  manifest,
+  'Example',
+  installation.path,
+  registryValues: const {
+    'HKEY_CURRENT_USER/Software/TestStudio/Example': ['Progress', 'Score'],
+  },
+);
+```
+
+The native Windows adapter invokes Windows PowerShell without loading a profile. It accepts keys under `HKEY_CURRENT_USER/Software` ending in the exact game title, with at most one publisher component. The game must create the key first. Only named string, binary and DWORD values up to 64 KiB are supported, with at most 16 values per game. A restore cannot change a value's type. Missing values in a snapshot leave existing settings alone. Do not approve credentials or application settings outside the game. Never import arbitrary registry exports.
+
+The desktop manifest picker enables filesystem rules only. Registry selection requires the Dart API and is unavailable for Wine prefixes. A device without matching approved rules cannot restore a snapshot containing registry values.
+
+## Protocol and storage
+
+The generated Serverpod client exposes `client.save.sync(entryId, jsonRequest)` for players. This endpoint requires `saves.write`. The server derives the owner namespace from the authenticated identity and library entry. A local profile only separates client state. It cannot change server ownership. Use separate authenticated identities for different players.
+
+The dedicated host calls `client.hostAgent.sync(host, secret, entryId, jsonRequest)` using a separate `host.agent` credential. The broker checks the host secret and game assignment and chooses the player identity. Both endpoints use the same revision history and conflict checks. Keep host credentials off player devices.
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `history` | No additional fields | Completed revisions |
+| `begin` | Starting `parent` revision or null, SHA-256 `digest`, `files` and `bytes` | Random pending revision ID |
+| `write` | Revision `id`, zero-based `part`, Base64 `payload` | Acknowledgment |
+| `commit` | Revision `id` | Verified snapshot, either current or a conflict |
+| `read` | Completed revision `id` and `part` | Base64 block |
+
+PostgreSQL stores both the version records and their 8 KiB blocks. No game-supplied path is opened by the server. An owner-specific transaction lock serializes promotion and chunk writes. The client verifies the downloaded hash, rejects unknown roots and unsafe names, stages files in the destination tree and attempts rollback on an I/O error. Interrupting the client during filesystem replacement can leave temporary files. Close the game and keep a separate backup before restoring.
+
+A snapshot contains up to 4,096 files and 32 MiB of encoded data. Each player and game has a 1 GiB and 1,024-record cap including pending uploads. Eight simultaneous pending uploads are permitted. New uploads prune pending data older than one day. Completed history is retained until an operator intervenes. Back up PostgreSQL and protect database files, backups and transport as sensitive player data.
+
+## Tests
+
+Run `dart test test/saves_test.dart` in `packages/vnvault_client` for isolated temporary-file tests. The optional `test/saves_live_test.dart` expects a disposable fresh PostgreSQL library with entry 1, loopback RPC on port 8080, `VNVAULT_TEST_SAVES=1` and an `API_KEY` granting `saves.write`. It submits two simultaneous saves, restores both histories and rejects stale mutation. Never run this test against a player's real library.

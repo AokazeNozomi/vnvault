@@ -20,6 +20,7 @@ void main() {
       return switch (call.method) {
         'open' => {'id': 4, 'texture': 8, 'decoder': 'vah264dec'},
         'frames' => 10,
+        'queued' => {'video': 1, 'audio': 2},
         'close' => null,
         _ => throw MissingPluginException(),
       };
@@ -29,6 +30,7 @@ void main() {
     await tester.pumpWidget(PacketVideo(player: player));
     expect(tester.widget<Texture>(find.byType(Texture)).textureId, 8);
     expect(await player.decodedFrames, 10);
+    expect(await player.queueDepth, (video: 1, audio: 2));
     expect(() => player.pushVideo(Uint8List(0)), throwsArgumentError);
     expect(
       () =>
@@ -38,7 +40,7 @@ void main() {
     await player.close();
     await player.close();
     expect(calls.last.arguments, 4);
-    expect(calls.map((c) => c.method), ['open', 'frames', 'close']);
+    expect(calls.map((c) => c.method), ['open', 'frames', 'queued', 'close']);
     expect(() => player.pushVideo(Uint8List(1)), throwsStateError);
     await expectLater(player.decodedFrames, throwsStateError);
   });

@@ -1,5 +1,4 @@
 #include "player.h"
-#include <gst/video/video.h>
 #include <atomic>
 #include <cstring>
 #include <unordered_map>
@@ -15,6 +14,17 @@ std::string TakeError(GError* error) {
   std::string message(error->message);
   g_error_free(error);
   return message;
+}
+
+void ConfigureAudioSink(GstChildProxy*, GObject* sink, gchar*, gpointer) {
+  // Let autoaudiosink fall back if WASAPI2 is installed but unavailable.
+  auto* prop = g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "low-latency");
+  if (prop && G_IS_PARAM_SPEC_BOOLEAN(prop) && (prop->flags & G_PARAM_WRITABLE)) {
+    g_object_set(sink, "low-latency", TRUE, nullptr);
+  }
+  if (g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "async")) {
+    g_object_set(sink, "async", FALSE, nullptr);
+  }
 }
 }  // namespace
 
@@ -46,11 +56,15 @@ std::string Player::Start(bool audio, bool software, std::function<void()> notif
 #else
       "RGBA"
 #endif
-      " ! appsink name=frames max-buffers=1 drop=true async=false sync=false";
+      " ! appsink name=frames max-buffers=1 drop=true async=false "
+      "enable-last-sample=false processing-deadline=0";
+  // The low-latency path uses one pipeline clock for audio and video.
+  // Without an audio device, present video as soon as it is decoded.
+  launch += audio ? " sync=true" : " sync=false";
   if (audio) {
     launch += " appsrc name=audio is-live=true format=time do-timestamp=true "
               "caps=audio/x-opus,rate=48000,channels=2,channel-mapping-family=0 "
-              "! opusdec ! audioconvert ! audioresample ! autoaudiosink";
+              "! opusdec ! audioconvert ! audioresample ! autoaudiosink name=output";
   }
   pipeline_ = gst_parse_launch_full(launch.c_str(), nullptr,
                                     GST_PARSE_FLAG_FATAL_ERRORS, &error);
@@ -59,7 +73,12 @@ std::string Player::Start(bool audio, bool software, std::function<void()> notif
     return TakeError(error);
   }
   video_ = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline_), "video"));
-  if (audio) audio_ = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline_), "audio"));
+  if (audio) {
+    audio_ = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline_), "audio"));
+    auto* output = gst_bin_get_by_name(GST_BIN(pipeline_), "output");
+    g_signal_connect(output, "child-added", G_CALLBACK(ConfigureAudioSink), nullptr);
+    gst_object_unref(output);
+  }
   sink_ = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipeline_), "frames"));
   notify_ = std::move(notify);
   GstAppSinkCallbacks callbacks{};
@@ -123,23 +142,31 @@ GstFlowReturn Player::OnSample(GstAppSink* sink, gpointer context) {
   GstSample* sample = gst_app_sink_pull_sample(sink);
   if (!sample) return GST_FLOW_EOS;
   GstVideoInfo info{};
-  GstVideoFrame mapped{};
+  auto frame = std::make_shared<Frame>();
   if (!gst_video_info_from_caps(&info, gst_sample_get_caps(sample)) ||
       info.width <= 0 || info.height <= 0 || info.width > 4096 || info.height > 4096 ||
-      !gst_video_frame_map(&mapped, &info, gst_sample_get_buffer(sample), GST_MAP_READ)) {
+      !gst_video_frame_map(&frame->video, &info, gst_sample_get_buffer(sample), GST_MAP_READ)) {
     gst_sample_unref(sample);
     return GST_FLOW_ERROR;
   }
-  auto frame = std::make_shared<Frame>();
+  frame->mapped = true;
   frame->width = info.width;
   frame->height = info.height;
   const auto row = static_cast<size_t>(info.width) * 4;
-  frame->pixels.resize(row * info.height);
-  const auto* source = static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&mapped, 0));
-  for (int y = 0; y < info.height; ++y) {
-    std::memcpy(frame->pixels.data() + y * row, source + y * GST_VIDEO_FRAME_PLANE_STRIDE(&mapped, 0), row);
+  const auto* source = static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&frame->video, 0));
+  const auto stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame->video, 0);
+  if (stride == info.width * 4) {
+    // Keep the GstBuffer mapped until Flutter releases its last snapshot.
+    frame->pixels = source;
+  } else {
+    frame->packed.resize(row * info.height);
+    for (int y = 0; y < info.height; ++y) {
+      std::memcpy(frame->packed.data() + y * row, source + static_cast<int64_t>(y) * stride, row);
+    }
+    frame->pixels = frame->packed.data();
+    gst_video_frame_unmap(&frame->video);
+    frame->mapped = false;
   }
-  gst_video_frame_unmap(&mapped);
   gst_sample_unref(sample);
   {
     std::lock_guard<std::mutex> lock(player->frame_lock_);

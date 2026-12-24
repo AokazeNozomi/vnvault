@@ -1,0 +1,241 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:selkies_dart/selkies_dart.dart';
+
+/// A receive-only peer. It never requests camera or microphone access.
+final class RtcStream {
+  final _renderer = RTCVideoRenderer();
+  final _ended = Completer<String>();
+  RTCPeerConnection? _peer;
+  RTCDataChannel? _channel;
+  SelkiesSignaling? _signal;
+  Timer? _heartbeat;
+  Timer? _deadline;
+  bool _closed = false;
+  bool _secure = false;
+  bool initialized = false;
+  bool get hasVideo => _renderer.videoWidth > 0 && _renderer.videoHeight > 0;
+  Future<({int bytes, int? dropped, int? concealed})?> statistics() async {
+    final peer = _peer;
+    if (peer == null || _closed) return null;
+    try {
+      var bytes = 0;
+      int? dropped, concealed;
+      for (final report in await peer.getStats()) {
+        if (report.type != 'inbound-rtp') continue;
+        int? count(String key) => int.tryParse('${report.values[key]}');
+        bytes += count('bytesReceived') ?? 0;
+        if (count('framesDropped') case final int value) {
+          dropped = (dropped ?? 0) + value;
+        }
+        if (count('concealedSamples') case final int value) {
+          concealed = (concealed ?? 0) + value;
+        }
+      }
+      return (bytes: bytes, dropped: dropped, concealed: concealed);
+    } on Object {
+      // Some native peers omit counters. Playback does not depend on them.
+      return null;
+    }
+  }
+
+  late final controls = SelkiesControls(_send);
+  Widget get video => RTCVideoView(_renderer);
+  Future<String> get done => _ended.future;
+
+  Future<void> open(
+    Uri endpoint, {
+    required String token,
+    required String username,
+    required String password,
+    required bool audio,
+  }) async {
+    _secure = token.isNotEmpty;
+    await _renderer.initialize();
+    if (_closed) {
+      await _renderer.dispose();
+      return;
+    }
+    initialized = true;
+    final peer = await createPeerConnection({
+      'sdpSemantics': 'unified-plan',
+      'iceServers': <Map<String, dynamic>>[],
+    });
+    if (_closed) {
+      await peer.dispose();
+      return;
+    }
+    _peer = peer;
+    peer.onConnectionState = (state) {
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
+          state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+        _finish('WebRTC transport failed.');
+      }
+    };
+    peer.onIceCandidate = (candidate) {
+      if (!_closed && candidate.candidate?.isNotEmpty == true) {
+        _signal?.send({'ice': candidate.toMap()});
+      }
+    };
+    peer.onTrack = (event) {
+      if (_closed) return;
+      if (event.track.kind == 'audio') event.track.enabled = audio;
+      if (event.track.kind == 'video' && event.streams.isNotEmpty) {
+        _renderer.srcObject = event.streams.first;
+      }
+    };
+    peer.onDataChannel = _onChannel;
+    final signal = await SelkiesSignaling.connect(
+      endpoint,
+      token: token,
+      username: username,
+      password: password,
+    );
+    if (_closed) {
+      signal.close();
+      return;
+    }
+    _signal = signal;
+    _deadline = Timer(
+      const Duration(seconds: 20),
+      () => _finish('Timed out waiting for WebRTC video.'),
+    );
+    _heartbeat = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => controls.heartbeat(),
+    );
+    unawaited(_negotiate(signal, peer));
+  }
+
+  Future<void> _negotiate(
+    SelkiesSignaling signal,
+    RTCPeerConnection peer,
+  ) async {
+    try {
+      final candidates = <RTCIceCandidate>[];
+      var offered = false;
+      await for (final message in signal.messages) {
+        if (_closed) return;
+        final sdp = message['sdp'];
+        final ice = message['ice'];
+        if (sdp is Map<String, dynamic> && sdp['type'] == 'offer') {
+          await peer.setRemoteDescription(
+            RTCSessionDescription(sdp['sdp'] as String, 'offer'),
+          );
+          if (_closed) return;
+          final answer = await peer.createAnswer();
+          await peer.setLocalDescription(answer);
+          signal.send({'sdp': answer.toMap()});
+          offered = true;
+          for (final candidate in candidates) {
+            await peer.addCandidate(candidate);
+          }
+          candidates.clear();
+        } else if (ice is Map<String, dynamic>) {
+          final candidate = RTCIceCandidate(
+            ice['candidate'] as String?,
+            ice['sdpMid'] as String?,
+            ice['sdpMLineIndex'] as int?,
+          );
+          if (offered) {
+            await peer.addCandidate(candidate);
+          } else if (candidates.length < 128) {
+            candidates.add(candidate);
+          }
+        }
+      }
+      _finish('WebRTC signaling disconnected.');
+    } on Object {
+      _finish('WebRTC negotiation failed.');
+    }
+  }
+
+  void _onChannel(RTCDataChannel channel) {
+    // Selkies also opens an unordered channel for optional pointer updates.
+    // All button releases and keyboard changes need the reliable channel.
+    if (_closed || channel.label == 'pointer') return;
+    _channel = channel;
+    var opened = false;
+    void onState(RTCDataChannelState state) {
+      if (state == RTCDataChannelState.RTCDataChannelOpen && !opened) {
+        opened = true;
+        if (!_secure) controls.grant(true);
+        _send('SETTINGS,{"displayId":"primary","framerate":30}');
+        _send('r,1280x800');
+        _send('START_VIDEO');
+      } else if (state == RTCDataChannelState.RTCDataChannelClosed) {
+        _finish('WebRTC input channel closed.');
+      }
+    }
+
+    channel.onMessage = (message) {
+      if (_closed || message.isBinary || message.text.length > 1024 * 1024) {
+        return;
+      }
+      try {
+        final decoded = jsonDecode(message.text);
+        if (decoded is! Map<String, dynamic>) return;
+        if (decoded['type'] == 'ping') {
+          _send('pong,${DateTime.now().millisecondsSinceEpoch / 1000}');
+        }
+        final data = decoded['data'];
+        if (decoded['type'] == 'system' && data is Map<String, dynamic>) {
+          final action = data['action'];
+          if (action is String && action.startsWith('mk_access,')) {
+            controls.grant(action == 'mk_access,1');
+          }
+        }
+      } on FormatException {
+        // Ignore non-JSON notifications.
+      }
+    };
+    channel.onDataChannelState = onState;
+    if (channel.state != null) onState(channel.state!);
+  }
+
+  void refreshSize() {
+    if (hasVideo) {
+      _deadline?.cancel();
+      controls.width = _renderer.videoWidth;
+      controls.height = _renderer.videoHeight;
+    }
+  }
+
+  void _send(String line) {
+    final channel = _channel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      return;
+    }
+    unawaited(
+      channel.send(RTCDataChannelMessage(line)).catchError((Object _) {
+        _finish('WebRTC control send failed.');
+      }),
+    );
+  }
+
+  void _finish(String reason) {
+    if (!_ended.isCompleted) _ended.complete(reason);
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _finish('Disconnected');
+    _deadline?.cancel();
+    _heartbeat?.cancel();
+    controls.releaseInput();
+    controls.grant(false);
+    _signal?.close();
+    try {
+      // flutter_webrtc drains every data channel (including the optional
+      // pointer channel) before it releases its native peer.
+      await _peer?.dispose();
+    } finally {
+      if (initialized) await _renderer.dispose();
+    }
+  }
+}

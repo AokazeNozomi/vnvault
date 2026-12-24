@@ -34,6 +34,7 @@ class Protocol extends _isc.SerializationManager
         types: const [
           _isc.getType<_i891q35h.LibraryEntry>,
           _isc.getType<_i891q35h.LibraryEntry?>,
+          _isc.getType<List<String>>,
           _isc.getType<List<_igsesq4s.LibraryEntry>>,
         ],
         modules: const [],
@@ -66,6 +67,9 @@ class Protocol extends _isc.SerializationManager
     }
     if (t == _isc.getType<_i891q35h.LibraryEntry?>()) {
       return (data != null ? _i891q35h.LibraryEntry.fromJson(data) : null) as T;
+    }
+    if (t == List<String>) {
+      return (data as List).map((e) => deserialize<String>(e)).toList() as T;
     }
     if (t == List<_igsesq4s.LibraryEntry>) {
       return (data as List)

@@ -1,0 +1,251 @@
+openapi: 3.0.3
+info:
+  title: VNVault HTTP
+  version: 1.0.0
+  description: |
+    The web listener provides health, browser authentication and immutable build files.
+    Use the generated Serverpod client for JSON library, session and save calls.
+    Browser writes require application/json and a matching Origin or Referer.
+    Browser endpoints reject machine credentials. Machine requests must omit cookies
+    and Origin. Authentication routes are unavailable without browser configuration.
+paths:
+  /healthz:
+    get:
+      summary: Check the web listener
+      operationId: health
+      responses:
+        '200':
+          description: The listener responded
+          content:
+            text/plain:
+              schema: { type: string, example: ok }
+  /auth/status:
+    get:
+      summary: Discover authentication mode and session state
+      operationId: status
+      responses:
+        '200':
+          description: Browser state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode: { type: string, enum: [local, oidc, external] }
+                  setupRequired: { type: boolean }
+                  authenticated: { type: boolean }
+                  admin: { type: boolean }
+                  user: { type: string, nullable: true }
+                  scopes: { type: array, items: { type: string } }
+                  autoLogin: { type: boolean }
+  /auth/oidc/login:
+    get:
+      summary: Bind this browser and start OIDC
+      operationId: beginOidc
+      responses:
+        '303': { description: Redirect to identity provider }
+  /auth/oidc/callback:
+    get:
+      summary: Exchange the authorization code using the bound browser
+      operationId: finishOidc
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        '303': { description: Set a session cookie and return to the application }
+        '401': { description: Missing or invalid OIDC binding }
+  /auth/setup:
+    post:
+      summary: Create the initial local administrator
+      operationId: setup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/login:
+    post:
+      summary: Sign in with local credentials
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/password:
+    post:
+      summary: Replace the current local password
+      operationId: password
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, password]
+              properties:
+                currentPassword: { type: string, format: password, writeOnly: true }
+                password: { type: string, format: password, writeOnly: true }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/logout:
+    post:
+      summary: End the browser session
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, example: {} }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/api-keys:
+    get:
+      summary: List keys belonging to the signed-in administrator
+      operationId: listKeys
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: Key summaries without secrets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys: { type: array, items: { type: object } }
+        default: { $ref: '#/components/responses/Rejected' }
+    post:
+      summary: Issue a scoped key as an administrator
+      operationId: createKey
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scopes]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+                scopes:
+                  type: array
+                  minItems: 1
+                  description: Use host.agent on its own. The admin scope expands to all administrator operations.
+                  items:
+                    type: string
+                    enum: [library.read, library.download, saves.write, sessions.control, admin, host.agent]
+      responses:
+        '200':
+          description: Store the returned token securely. Its value is only shown at issuance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  token: { type: string }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/api-keys/revoke:
+    post:
+      summary: Revoke one of your API keys
+      operationId: revokeKey
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+      responses:
+        '200': { description: Key revoked }
+        default: { $ref: '#/components/responses/Rejected' }
+  /api/v1/files/{manifest}/{ordinal}:
+    parameters:
+      - name: manifest
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+      - name: ordinal
+        in: path
+        required: true
+        schema: { type: integer, minimum: 0, maximum: 999999 }
+      - name: Range
+        in: header
+        description: A single byte range
+        schema: { type: string, example: 'bytes=1024-' }
+      - name: If-Match
+        in: header
+        description: Quoted SHA-256 ETag from the previous response
+        schema: { type: string }
+    get:
+      summary: Retrieve verified build bytes
+      description: Requires library.download and a cached manifest. Query parameters are forbidden.
+      operationId: downloadFile
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/File' }
+        '206': { $ref: '#/components/responses/File' }
+        '401': { description: Authentication required }
+        '403': { description: Missing scope or unavailable file }
+        '412': { description: ETag mismatch }
+        '416': { description: Invalid or unsatisfiable byte range }
+    head:
+      summary: Read file headers
+      description: Requires library.download and a cached manifest. Query parameters are forbidden.
+      operationId: inspectFile
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200': { description: Full file metadata }
+        '206': { description: Range metadata }
+        '401': { description: Authentication required }
+        '403': { description: Missing scope or unavailable file }
+        '412': { description: ETag mismatch }
+        '416': { description: Invalid or unsatisfiable byte range }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-vnvault
+      description: HTTPS session cookie. Local HTTP development uses vnvault. External authentication uses a trusted proxy instead.
+    bearer: { type: http, scheme: bearer }
+    apiKey: { type: apiKey, in: header, name: X-API-Key }
+  schemas:
+    Login:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password, writeOnly: true }
+  responses:
+    Rejected:
+      description: Invalid input, missing credentials, policy denial or rate limit
+    Session:
+      description: Browser session updated
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean }
+              redirect: { type: string, description: Optional OIDC logout URL }
+    File:
+      description: File content or the requested range
+      headers:
+        ETag: { schema: { type: string } }
+        Content-Range: { schema: { type: string } }
+      content:
+        application/octet-stream:
+          schema: { type: string, format: binary }

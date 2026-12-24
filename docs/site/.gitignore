@@ -1,0 +1,5 @@
+dist/
+public/dart/
+public/scalar/
+public/index.schema.json
+src/content/docs/generated/

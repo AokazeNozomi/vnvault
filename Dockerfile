@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+# The pinned Linux x64 Flutter archive includes Dart 3.14.4.
+FROM debian:bookworm-slim AS compiler
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl gcc libc6-dev xz-utils && rm -rf /var/lib/apt/lists/*
+
+FROM compiler AS sdk
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git unzip zip libglu1-mesa && rm -rf /var/lib/apt/lists/*
+ENV PATH="/opt/flutter/bin:/opt/flutter/bin/cache/dart-sdk/bin:${PATH}" \
+    CI=true FLUTTER_SUPPRESS_ANALYTICS=true
+RUN test "$(dpkg --print-architecture)" = amd64 && \
+    curl -fsSL --retry 3 --proto '=https' \
+    https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.4-stable.tar.xz \
+    -o /tmp/sdk.tar.xz && \
+    echo '42e2c5ae1fb14b1653570b17d5f7b30d11cc3fb412d03e695ef8150bb8abf468  /tmp/sdk.tar.xz' | sha256sum -c - && \
+    tar -xJf /tmp/sdk.tar.xz -C /opt --no-same-owner && rm /tmp/sdk.tar.xz
+WORKDIR /src
+COPY pubspec.yaml pubspec.lock ./
+COPY apps/vnvault/pubspec.yaml apps/vnvault/
+COPY apps/vnvault_admin/pubspec.yaml apps/vnvault_admin/
+COPY apps/vnvault_server/pubspec.yaml apps/vnvault_server/
+COPY apps/vnvault_host/pubspec.yaml apps/vnvault_host/
+COPY apps/stream_probe/pubspec.yaml apps/stream_probe/
+COPY packages/vnvault_client/pubspec.yaml packages/vnvault_client/
+COPY packages/selkies_dart/pubspec.yaml packages/selkies_dart/
+COPY packages/gstreamer_flutter/pubspec.yaml packages/gstreamer_flutter/
+RUN flutter pub get --enforce-lockfile
+
+FROM sdk AS build
+COPY apps/vnvault_server/ apps/vnvault_server/
+WORKDIR /src/apps/vnvault_server
+RUN dart build cli --target=bin/main.dart -o dist
+WORKDIR /src
+COPY packages/vnvault_client/lib/ packages/vnvault_client/lib/
+COPY apps/vnvault_admin/ apps/vnvault_admin/
+WORKDIR /src/apps/vnvault_admin
+RUN flutter build web --release --no-pub --no-web-resources-cdn
+
+FROM compiler AS worker
+COPY extensions/runtime/ /runtime/
+RUN sh /runtime/build.sh /vnvault-qjs
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl xdelta3 && rm -rf /var/lib/apt/lists/* && \
+    install -d -o 1000 -g 10000 -m 0700 /data /data/extensions /data/inbox /scratch
+WORKDIR /opt/vnvault
+COPY --from=worker /vnvault-qjs /usr/local/bin/vnvault-qjs
+COPY extensions/index.json ./extensions/
+COPY extensions/sources/ ./extensions/sources/
+COPY apps/vnvault_server/migrations/ ./migrations/
+COPY apps/vnvault_server/config/ ./config/
+COPY --from=build /src/apps/vnvault_server/dist/bundle/ ./
+COPY --from=build /src/apps/vnvault_admin/build/web/ ./web/
+ENV ADMIN_ROOT=/opt/vnvault/web LIBRARY_ROOT=/library \
+    EXTENSION_WORKER=/usr/local/bin/vnvault-qjs \
+    EXTENSION_BUNDLED=/opt/vnvault/extensions EXTENSION_ROOT=/data/extensions \
+    STORE_INBOX=/data/inbox TMPDIR=/scratch HOME=/data
+USER 1000:10000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["curl", "-fsS", "http://127.0.0.1:8082/healthz"]
+ENTRYPOINT ["/opt/vnvault/bin/main"]
+CMD ["--apply-migrations"]

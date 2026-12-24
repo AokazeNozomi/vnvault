@@ -1,0 +1,489 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+
+part of 'work_repository.dart';
+
+// ignore_for_file: type=lint
+class $DownloadsTable extends Downloads
+    with TableInfo<$DownloadsTable, Download> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DownloadsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _entryMeta = const VerificationMeta('entry');
+  @override
+  late final GeneratedColumn<int> entry = GeneratedColumn<int>(
+    'entry',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _patchMeta = const VerificationMeta('patch');
+  @override
+  late final GeneratedColumn<String> patch = GeneratedColumn<String>(
+    'patch',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pausedMeta = const VerificationMeta('paused');
+  @override
+  late final GeneratedColumn<bool> paused = GeneratedColumn<bool>(
+    'paused',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("paused" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [entry, title, patch, paused];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'downloads';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<Download> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('entry')) {
+      context.handle(
+        _entryMeta,
+        entry.isAcceptableOrUnknown(data['entry']!, _entryMeta),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('patch')) {
+      context.handle(
+        _patchMeta,
+        patch.isAcceptableOrUnknown(data['patch']!, _patchMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_patchMeta);
+    }
+    if (data.containsKey('paused')) {
+      context.handle(
+        _pausedMeta,
+        paused.isAcceptableOrUnknown(data['paused']!, _pausedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {entry};
+  @override
+  Download map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return Download(
+      entry: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}entry'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      patch: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}patch'],
+      )!,
+      paused: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}paused'],
+      )!,
+    );
+  }
+
+  @override
+  $DownloadsTable createAlias(String alias) {
+    return $DownloadsTable(attachedDatabase, alias);
+  }
+}
+
+class Download extends DataClass implements Insertable<Download> {
+  final int entry;
+  final String title;
+  final String patch;
+  final bool paused;
+  const Download({
+    required this.entry,
+    required this.title,
+    required this.patch,
+    required this.paused,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['entry'] = Variable<int>(entry);
+    map['title'] = Variable<String>(title);
+    map['patch'] = Variable<String>(patch);
+    map['paused'] = Variable<bool>(paused);
+    return map;
+  }
+
+  DownloadsCompanion toCompanion(bool nullToAbsent) {
+    return DownloadsCompanion(
+      entry: Value(entry),
+      title: Value(title),
+      patch: Value(patch),
+      paused: Value(paused),
+    );
+  }
+
+  factory Download.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return Download(
+      entry: serializer.fromJson<int>(json['entry']),
+      title: serializer.fromJson<String>(json['title']),
+      patch: serializer.fromJson<String>(json['patch']),
+      paused: serializer.fromJson<bool>(json['paused']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'entry': serializer.toJson<int>(entry),
+      'title': serializer.toJson<String>(title),
+      'patch': serializer.toJson<String>(patch),
+      'paused': serializer.toJson<bool>(paused),
+    };
+  }
+
+  Download copyWith({int? entry, String? title, String? patch, bool? paused}) =>
+      Download(
+        entry: entry ?? this.entry,
+        title: title ?? this.title,
+        patch: patch ?? this.patch,
+        paused: paused ?? this.paused,
+      );
+  Download copyWithCompanion(DownloadsCompanion data) {
+    return Download(
+      entry: data.entry.present ? data.entry.value : this.entry,
+      title: data.title.present ? data.title.value : this.title,
+      patch: data.patch.present ? data.patch.value : this.patch,
+      paused: data.paused.present ? data.paused.value : this.paused,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('Download(')
+          ..write('entry: $entry, ')
+          ..write('title: $title, ')
+          ..write('patch: $patch, ')
+          ..write('paused: $paused')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(entry, title, patch, paused);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is Download &&
+          other.entry == this.entry &&
+          other.title == this.title &&
+          other.patch == this.patch &&
+          other.paused == this.paused);
+}
+
+class DownloadsCompanion extends UpdateCompanion<Download> {
+  final Value<int> entry;
+  final Value<String> title;
+  final Value<String> patch;
+  final Value<bool> paused;
+  const DownloadsCompanion({
+    this.entry = const Value.absent(),
+    this.title = const Value.absent(),
+    this.patch = const Value.absent(),
+    this.paused = const Value.absent(),
+  });
+  DownloadsCompanion.insert({
+    this.entry = const Value.absent(),
+    required String title,
+    required String patch,
+    this.paused = const Value.absent(),
+  }) : title = Value(title),
+       patch = Value(patch);
+  static Insertable<Download> custom({
+    Expression<int>? entry,
+    Expression<String>? title,
+    Expression<String>? patch,
+    Expression<bool>? paused,
+  }) {
+    return RawValuesInsertable({
+      if (entry != null) 'entry': entry,
+      if (title != null) 'title': title,
+      if (patch != null) 'patch': patch,
+      if (paused != null) 'paused': paused,
+    });
+  }
+
+  DownloadsCompanion copyWith({
+    Value<int>? entry,
+    Value<String>? title,
+    Value<String>? patch,
+    Value<bool>? paused,
+  }) {
+    return DownloadsCompanion(
+      entry: entry ?? this.entry,
+      title: title ?? this.title,
+      patch: patch ?? this.patch,
+      paused: paused ?? this.paused,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (entry.present) {
+      map['entry'] = Variable<int>(entry.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (patch.present) {
+      map['patch'] = Variable<String>(patch.value);
+    }
+    if (paused.present) {
+      map['paused'] = Variable<bool>(paused.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DownloadsCompanion(')
+          ..write('entry: $entry, ')
+          ..write('title: $title, ')
+          ..write('patch: $patch, ')
+          ..write('paused: $paused')
+          ..write(')'))
+        .toString();
+  }
+}
+
+abstract class _$WorkDatabase extends GeneratedDatabase {
+  _$WorkDatabase(QueryExecutor e) : super(e);
+  $WorkDatabaseManager get managers => $WorkDatabaseManager(this);
+  late final $DownloadsTable downloads = $DownloadsTable(this);
+  @override
+  Iterable<TableInfo<Table, Object?>> get allTables =>
+      allSchemaEntities.whereType<TableInfo<Table, Object?>>();
+  @override
+  List<DatabaseSchemaEntity> get allSchemaEntities => [downloads];
+}
+
+typedef $$DownloadsTableCreateCompanionBuilder = DownloadsCompanion Function({
+  Value<int> entry,
+  required String title,
+  required String patch,
+  Value<bool> paused,
+});
+typedef $$DownloadsTableUpdateCompanionBuilder = DownloadsCompanion Function({
+  Value<int> entry,
+  Value<String> title,
+  Value<String> patch,
+  Value<bool> paused,
+});
+
+class $$DownloadsTableFilterComposer
+    extends Composer<_$WorkDatabase, $DownloadsTable> {
+  $$DownloadsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get entry => $composableBuilder(
+    column: $table.entry,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get patch => $composableBuilder(
+    column: $table.patch,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get paused => $composableBuilder(
+    column: $table.paused,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$DownloadsTableOrderingComposer
+    extends Composer<_$WorkDatabase, $DownloadsTable> {
+  $$DownloadsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get entry => $composableBuilder(
+    column: $table.entry,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get patch => $composableBuilder(
+    column: $table.patch,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get paused => $composableBuilder(
+    column: $table.paused,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$DownloadsTableAnnotationComposer
+    extends Composer<_$WorkDatabase, $DownloadsTable> {
+  $$DownloadsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get entry =>
+      $composableBuilder(column: $table.entry, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get patch =>
+      $composableBuilder(column: $table.patch, builder: (column) => column);
+
+  GeneratedColumn<bool> get paused =>
+      $composableBuilder(column: $table.paused, builder: (column) => column);
+}
+
+class $$DownloadsTableTableManager
+    extends
+        RootTableManager<
+          _$WorkDatabase,
+          $DownloadsTable,
+          Download,
+          $$DownloadsTableFilterComposer,
+          $$DownloadsTableOrderingComposer,
+          $$DownloadsTableAnnotationComposer,
+          $$DownloadsTableCreateCompanionBuilder,
+          $$DownloadsTableUpdateCompanionBuilder,
+          (Download, BaseReferences<_$WorkDatabase, $DownloadsTable, Download>),
+          Download,
+          PrefetchHooks Function()
+        > {
+  $$DownloadsTableTableManager(_$WorkDatabase db, $DownloadsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DownloadsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DownloadsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DownloadsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> entry = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> patch = const Value.absent(),
+                Value<bool> paused = const Value.absent(),
+              }) => DownloadsCompanion(
+                entry: entry,
+                title: title,
+                patch: patch,
+                paused: paused,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> entry = const Value.absent(),
+                required String title,
+                required String patch,
+                Value<bool> paused = const Value.absent(),
+              }) => DownloadsCompanion.insert(
+                entry: entry,
+                title: title,
+                patch: patch,
+                paused: paused,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$DownloadsTable, Download>(table),
+                  BaseReferences<_$WorkDatabase, $DownloadsTable, Download>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$DownloadsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$WorkDatabase,
+      $DownloadsTable,
+      Download,
+      $$DownloadsTableFilterComposer,
+      $$DownloadsTableOrderingComposer,
+      $$DownloadsTableAnnotationComposer,
+      $$DownloadsTableCreateCompanionBuilder,
+      $$DownloadsTableUpdateCompanionBuilder,
+      (Download, BaseReferences<_$WorkDatabase, $DownloadsTable, Download>),
+      Download,
+      PrefetchHooks Function()
+    >;
+
+class $WorkDatabaseManager {
+  final _$WorkDatabase _db;
+  $WorkDatabaseManager(this._db);
+  $$DownloadsTableTableManager get downloads =>
+      $$DownloadsTableTableManager(_db, _db.downloads);
+}

@@ -1,0 +1,11 @@
+class: MetadataRecord
+serverOnly: true
+table: metadata_record
+fields:
+  vndbId: String
+  payload: String
+  refreshed: DateTime
+indexes:
+  metadata_record_key:
+    fields: vndbId
+    unique: true

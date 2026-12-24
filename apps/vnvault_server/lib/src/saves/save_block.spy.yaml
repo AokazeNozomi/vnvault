@@ -1,0 +1,11 @@
+class: SaveBlock
+serverOnly: true
+table: save_block
+fields:
+  revision: String
+  blockNumber: int
+  payload: String
+indexes:
+  save_part:
+    fields: revision, blockNumber
+    unique: true

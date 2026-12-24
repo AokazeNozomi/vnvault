@@ -1,0 +1,221 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:selkies_dart/selkies_dart.dart';
+
+import 'gstreamer_flutter.dart';
+import 'src/remote_input.dart';
+import 'src/web_rtc.dart';
+
+export 'src/remote_input.dart' show RemoteInput;
+
+/// Mount inside a bounded area. Use a new key when switching session or transport.
+/// WebRTC requires a host already serving that transport. No automatic switching.
+class SelkiesPlayer extends StatefulWidget {
+  const SelkiesPlayer({
+    super.key,
+    required this.endpoint,
+    required this.onDisconnected,
+    this.token = '',
+    this.username = '',
+    this.password = '',
+    this.webRtc = false,
+    this.software = false,
+    this.audio = true,
+    this.onStatus,
+  });
+  final Uri endpoint;
+  final String token;
+  final String username;
+  final String password;
+  final bool webRtc;
+  final bool software;
+  final bool audio;
+  final ValueChanged<String> onDisconnected;
+  final ValueChanged<String>? onStatus;
+
+  @override
+  State<SelkiesPlayer> createState() => _SelkiesPlayerState();
+}
+
+class _SelkiesPlayerState extends State<SelkiesPlayer>
+    with WidgetsBindingObserver {
+  SelkiesSession? _session;
+  PacketPlayer? _decoder;
+  RtcStream? _rtc;
+  Timer? _stats;
+  bool _stopped = false;
+  bool _polling = false;
+  int _bytes = 0;
+  final _interval = Stopwatch()..start();
+
+  String _rate(int bytes) {
+    final elapsed = _interval.elapsedMilliseconds;
+    final delta = bytes - _bytes;
+    _bytes = bytes;
+    _interval.reset();
+    if (delta < 0 || elapsed == 0) return '';
+    return ' · ${(delta * 8 / elapsed).round()} kb/s';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_connect());
+  }
+
+  Future<void> _connect() async {
+    try {
+      if (widget.webRtc) {
+        final rtc = RtcStream();
+        _rtc = rtc;
+        await rtc.open(
+          widget.endpoint,
+          token: widget.token,
+          username: widget.username,
+          password: widget.password,
+          audio: widget.audio,
+        );
+        if (_stopped) return;
+        setState(() {});
+        _stats = Timer.periodic(
+          const Duration(milliseconds: 500),
+          (_) => _refresh(),
+        );
+        await _stop(await rtc.done);
+        return;
+      }
+      final decoder = await PacketPlayer.open(
+        audio: widget.audio,
+        software: widget.software,
+      );
+      if (_stopped) {
+        await decoder.close();
+        return;
+      }
+      _decoder = decoder;
+      final stream = await SelkiesSession.connect(
+        widget.endpoint,
+        token: widget.token,
+        username: widget.username,
+        password: widget.password,
+        audio: widget.audio,
+        accept: (packet) =>
+            !_stopped &&
+            switch (packet) {
+              H264Frame() => decoder.pushVideo(packet.bytes),
+              OpusPacket() => decoder.pushAudio(packet.bytes),
+            },
+      );
+      if (_stopped) {
+        stream.close();
+        return;
+      }
+      setState(() => _session = stream);
+      _stats = Timer.periodic(
+        const Duration(milliseconds: 500),
+        (_) => _refresh(),
+      );
+      await _stop(await stream.done);
+    } on Object {
+      await _stop(
+        'Could not start playback. Check the endpoint, credentials and decoder.',
+      );
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_stopped || _polling) return;
+    _polling = true;
+    try {
+      final rtc = _rtc;
+      if (rtc != null) {
+        rtc.refreshSize();
+        final stats = widget.onStatus == null || !rtc.hasVideo
+            ? null
+            : await rtc.statistics();
+        if (_stopped) return;
+        final counters = [
+          if (stats != null) _rate(stats.bytes),
+          if (stats?.dropped case final int dropped) ' · $dropped dropped',
+          if (stats?.concealed case final int total)
+            ' · $total concealed samples',
+        ].join();
+        widget.onStatus?.call(
+          !rtc.hasVideo
+              ? 'Connecting to WebRTC'
+              : 'WebRTC · ${rtc.controls.width}×${rtc.controls.height}$counters · ${rtc.controls.hasInput ? "Control" : "View only"}',
+        );
+      } else {
+        final stream = _session!;
+        final count = await _decoder!.decodedFrames;
+        if (_stopped) return;
+        final depth = widget.onStatus == null
+            ? null
+            : await _decoder!.queueDepth;
+        if (_stopped) return;
+        final queues = depth == null
+            ? ''
+            : ' · queued V ${depth.video} A ${depth.audio}';
+        widget.onStatus?.call(
+          '${_decoder!.decoder} · ${stream.width}×${stream.height} · '
+          '$count frames · ${stream.audioPackets} Opus$queues${_rate(stream.receivedBytes)} · '
+          '${stream.droppedPackets} dropped · ${stream.hasInput ? "Control" : "View only"}',
+        );
+      }
+      if (mounted && !_stopped) setState(() {});
+    } on Object {
+      await _stop('The decoder stopped.');
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> _stop([String? reason]) async {
+    if (_stopped) return;
+    _stopped = true;
+    _stats?.cancel();
+    _session?.close();
+    if (mounted && reason != null) setState(() {});
+    try {
+      await _decoder?.close();
+      await _rtc?.close();
+    } finally {
+      if (mounted && reason != null) widget.onDisconnected(reason);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_stop('Playback closed in the background.'));
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_stop());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtc = _rtc;
+    final controls = _session?.controls ?? rtc?.controls;
+    if (_stopped || controls == null || rtc != null && !rtc.initialized) {
+      return const SizedBox.expand();
+    }
+    return Center(
+      child: AspectRatio(
+        aspectRatio: controls.width / controls.height,
+        child: RemoteInput(
+          session: controls,
+          child: rtc?.video ?? PacketVideo(player: _decoder!),
+        ),
+      ),
+    );
+  }
+}

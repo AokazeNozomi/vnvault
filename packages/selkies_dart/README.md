@@ -12,6 +12,12 @@ Call `close()` on disconnect and observe `done` for termination. Use a fresh con
 
 For a command-line smoke test, set process environment variables `SELKIES_USER` and `SELKIES_PASSWORD` or `SELKIES_TOKEN`. Run `dart run tool/check_host.dart wss://host/api/websockets` from this package against a disposable controller session. The check connects twice and requires three frames each time.
 
+## WebRTC and input
+
+Use `SelkiesSignaling.connect` for an explicitly selected WebRTC session. Pass the WebSocket endpoint above or its sibling `/api/webrtc/signaling/`. The host must already be running in WebRTC mode. The signaling connection carries HELLO, SESSION and peer-scoped SDP and ICE messages. The application supplies its own WebRTC peer. Run `dart run tool/check_webrtc.dart wss://host/api/websockets` to inspect whether the host offers video. This test ends before media negotiation.
+
+`SelkiesControls` implements the common keyboard, pointer and controller protocol. It exposes one standard gamepad in slot zero with four axes and seventeen buttons. Grant input only on an authorized connection. Call `heartbeat` while attached, `releaseInput` on focus loss and `unplug` on controller removal. The WebSocket session manages the heartbeat and access state for you.
+
 ## Parser only
 
 Create a `SelkiesMediaParser` per connection. Pass complete binary WebSocket messages to `add` in order. The parser returns an `H264Frame`, an `OpusPacket` or `null` for a non-media message or pending fragment. Treat input and output bytes as immutable because a packet can reference the original message.

@@ -4,6 +4,8 @@ environment:
   sdk: ^3.14.0
 
 workspace:
+  - apps/vnvault
+  - apps/vnvault_admin
   - packages/selkies_dart
   - packages/gstreamer_flutter
   - apps/stream_probe

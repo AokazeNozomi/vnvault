@@ -1,0 +1,41 @@
+name: Documentation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          cache: true
+      - run: flutter pub get
+      - name: Generate Dart client reference
+        working-directory: packages/vnvault_client
+        run: dart doc --output ../../docs/site/public/dart
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: docs/site/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: docs/site
+      - name: Generate RPC reference, validate schemas, build guides and check internal links
+        run: npm run build
+        working-directory: docs/site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vnvault-docs
+          path: docs/site/dist
+          if-no-files-found: error

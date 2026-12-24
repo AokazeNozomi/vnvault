@@ -1,2 +1,23 @@
+admin:
+  - execute:
+build:
+  - manifest:
+  - patches:
+extension:
+  - catalog:
+  - repository:
+  - install:
+  - configure:
+  - credential:
+  - invoke:
 library:
+  - details:
   - list:
+play:
+  - hosts:
+  - control:
+hostAgent:
+  - poll:
+  - sync:
+save:
+  - sync:

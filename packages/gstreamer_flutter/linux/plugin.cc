@@ -20,7 +20,7 @@ gboolean CopyPixels(FlPixelBufferTexture* texture, const uint8_t** pixels,
   const auto& frame = **self->displayed;
   *width = frame.width;
   *height = frame.height;
-  *pixels = frame.pixels.data();
+  *pixels = frame.pixels;
   return TRUE;
 }
 
@@ -83,6 +83,12 @@ struct Plugin {
     if (method == "close") {
       Close();
       return FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    }
+    if (method == "queued") {
+      g_autoptr(FlValue) result = fl_value_new_map();
+      fl_value_set_string_take(result, "video", fl_value_new_int(texture->player->queued(false)));
+      fl_value_set_string_take(result, "audio", fl_value_new_int(texture->player->queued(true)));
+      return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
     }
     if (method == "frames") {
       const auto error = texture->player->Error();

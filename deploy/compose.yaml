@@ -1,0 +1,73 @@
+services:
+  server:
+    image: ${VNV_IMAGE:-vnvault:0.1.0}
+    build:
+      context: ..
+    user: "1000:10000"
+    read_only: true
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env.server
+        required: false
+    environment:
+      DB_HOST: postgres
+      DB_PASSWORD: ${DB_PASSWORD:?Set the database password}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set the HTTPS origin}
+      AUTH_MODE: ${AUTH_MODE:-local}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:?Specify the Caddy address on the proxy network}
+      EXTENSION_SECRET_KEY: ${EXTENSION_SECRET_KEY:?Set a base64-encoded 32-byte key}
+      CONTENT_POLICY: ${CONTENT_POLICY:-standard_only}
+    volumes:
+      - type: bind
+        source: ${LIBRARY_PATH:?Set an unpacked library root}
+        target: /library
+        read_only: true
+        bind:
+          create_host_path: false
+      - data:/data
+      - scratch:/scratch
+    networks:
+      database: {}
+      proxy:
+        aliases:
+          - ${COMPOSE_PROJECT_NAME}-api
+
+  postgres:
+    image: postgres:17.6-bookworm
+    user: "1000:10000"
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a separate PostgreSQL superuser password}
+      DB_PASSWORD: ${DB_PASSWORD:?Set the database password}
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/10-vnvault.sql:ro
+      - type: bind
+        source: ${POSTGRES_PATH:?Set an empty private directory owned by 1000:10000}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "vnvault", "-d", "vnvault"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    networks: [database]
+
+volumes:
+  data:
+  scratch:
+
+networks:
+  database:
+    internal: true
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?Set the dedicated external proxy network}

@@ -8,9 +8,11 @@ Use GStreamer 1.22 or later with the app, video, H.264 parser, video conversion,
 
 - **Windows x64** — Install matching [MSVC runtime and development packages](https://gstreamer.freedesktop.org/download/). Set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the directory containing `include`, `lib` and `bin`. Add its `bin` directory to `PATH` before starting Flutter. Hardware playback needs `d3d11h264dec`.
 - **Linux and SteamOS** — Build with GTK 3 and the development packages that expose `gstreamer-1.0`, `gstreamer-app-1.0` and `gstreamer-video-1.0` to pkg-config. Hardware playback needs the GStreamer VA plugin, a working VA-API driver and access to the GPU render node. Verify `gst-inspect-1.0 vah264dec` in the same runtime as the application.
-- **iOS and iPadOS** — Experimental CocoaPods adapter targeting iOS 17+. A host app must link the GStreamer iOS framework, set the `GST_IOS_FRAMEWORK` build setting to its framework directory and initialize its static plugins before opening a player. The hardware path selects `vtdec_hw`. Packaging and device playback are unverified. The desktop probe has no iOS runner.
+- **iOS and iPadOS** — Experimental CocoaPods adapter targeting iOS 17+. A host app must link the GStreamer iOS framework and set the `GST_IOS_FRAMEWORK` build setting to its framework directory. The adapter registers its static plugins on the first packet player open, following the [GStreamer iOS initialization pattern](https://github.com/GStreamer/gst-docs/blob/master/examples/tutorials/xcode%20iOS/Tutorial%201/gst_ios_init.m). The hardware path selects `vtdec_hw`. Software decoding requires a framework containing libav and the `VNVAULT_GST_LIBAV` preprocessor definition on this pod. Packaging and device playback are unverified. The desktop probe has no iOS runner.
 
 Check `gst-inspect-1.0 h264parse`, `gst-inspect-1.0 opusdec`, `gst-inspect-1.0 avdec_h264` and the platform hardware decoder before running the integration tests.
+
+The desktop WebRTC plugin normally downloads its native SDK during CMake configuration. For parallel builds or offline use, set `FLUTTER_WEBRTC_LIBWEBRTC_DIR` to a verified, extracted SDK matching the plugin's `third_party/libwebrtc_version.ini`. This directory must contain `include/` and `lib/`. Use forward slashes on Windows. Run `flutter pub get` from the consuming app after changing native plugins so Flutter refreshes the platform registrants.
 
 ## Packet API
 
@@ -24,9 +26,18 @@ final video = PacketVideo(player: player); // Place in a bounded widget.
 - Call `pushVideo` with one Annex B H.264 access unit per call. Start at a keyframe with SPS and PPS. The maximum input size is 8 MiB.
 - Call `pushAudio` with one raw stereo Opus packet at 48 kHz. Strip all transport headers first.
 - Both methods copy the packet before returning. A `false` result means the input queue is full. Pause the producer and retry in order, or resume video at a new keyframe.
-- Omit `pts` to timestamp on arrival. Explicit timestamps are relative to the pipeline clock. Video displays immediately, so timestamps alone do not guarantee audio/video synchronization.
+- Omit `pts` to timestamp on arrival. Explicit timestamps are relative to the pipeline clock. When audio is enabled, both sinks schedule against this clock. GStreamer selects the output device automatically. The player enables low latency on sinks that support the option, including WASAPI2. Video-only sessions present frames immediately. Arrival times include network jitter, so this does not guarantee lip sync.
 - Poll `await player.decodedFrames` for video progress and asynchronous pipeline errors. Remove the widget and `await player.close()` before replacing the session.
+- Use `await player.queueDepth` for the current number of compressed video and audio packets waiting for decoding. The appsrc queue limits are four video frames and twelve audio packets.
 
-The player keeps the latest decoded frame in a native pixel buffer. There is a CPU copy even with hardware decoding. Decoded pixels never cross into Dart. The [desktop probe](../../apps/stream_probe/lib/main.dart) shows the lifecycle.
+The player keeps a mapped reference to the latest tightly packed GStreamer frame until Flutter releases the snapshot. Padded rows are repacked. Hardware download, color conversion, texture uploads and the iOS pixel buffer can still require CPU copies. Decoded pixels never cross into Dart. The [desktop probe](../../apps/stream_probe/lib/main.dart) shows the lifecycle.
+
+## Selkies widget
+
+Import `package:gstreamer_flutter/selkies_player.dart`. Place `SelkiesPlayer` in a bounded area, supplying a `wss://host/api/websockets` endpoint, credentials and an `onDisconnected` callback. Remove the widget on lock or logout. Give each connection a fresh key. Keep the credentials in memory.
+
+The default transport uses the packet player above. A deliberate `webRtc: true` selection uses the native Flutter WebRTC renderer and its own codecs. The host must already serve WebRTC and expose reachable ICE candidates. The client does not switch host mode or query external STUN servers. The `software` override applies only to WebSocket playback.
+
+The widget forwards focused keyboard, pointer, touch and standard gamepad events. The host must support a virtual controller for gamepad input. Losing focus releases held inputs. A paused app closes the local attachment. Host-side session suspension and vault locking remain responsibilities of the launcher.
 
 After editing `native/packet.h`, regenerate bindings from this package with `dart run ffigen --config ffigen.yaml` and a local libclang installation.

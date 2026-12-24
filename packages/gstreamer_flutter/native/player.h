@@ -3,6 +3,7 @@
 #include <gst/gst.h>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/video/video.h>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -11,9 +12,18 @@
 
 namespace streaming {
 struct Frame {
+  Frame() = default;
+  Frame(const Frame&) = delete;
+  Frame& operator=(const Frame&) = delete;
+  ~Frame() {
+    if (mapped) gst_video_frame_unmap(&video);
+  }
   int width;
   int height;
-  std::vector<uint8_t> pixels;
+  const uint8_t* pixels = nullptr;
+  GstVideoFrame video{};
+  bool mapped = false;
+  std::vector<uint8_t> packed;
 };
 
 class Player {
@@ -28,6 +38,10 @@ class Player {
   int64_t id() const { return id_; }
   const char* decoder() const { return decoder_; }
   int64_t frame_count() const;
+  int64_t queued(bool audio) const {
+    auto* source = audio ? audio_ : video_;
+    return source ? static_cast<int64_t>(gst_app_src_get_current_level_buffers(source)) : 0;
+  }
   std::string Error();
   int Push(bool audio, const uint8_t* bytes, int length, int64_t timestamp_us);
 

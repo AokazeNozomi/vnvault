@@ -25,6 +25,14 @@ build/
 .flutter-plugins-dependencies
 *.iml
 android/local.properties
-linux/flutter/ephemeral/
-windows/flutter/ephemeral/
-macos/Flutter/ephemeral/
+**/linux/flutter/ephemeral/
+**/windows/flutter/ephemeral/
+**/macos/Flutter/ephemeral/
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+Pods/
+.symlinks/
+xcuserdata/
+node_modules/
+.astro/

@@ -1,6 +1,6 @@
-# Library service prototype
+# VNVault server
 
-This is the first headless Serverpod service for VNVault. It reads one administrator-configured library root at startup, upserts candidate games in PostgreSQL and exposes one machine-authenticated RPC. Keep it on an isolated development network. Serverpod listeners can bind to all interfaces. Do not publish the ports.
+The server indexes a read-only library, stores its catalog and saves in PostgreSQL, and coordinates installs, extensions and hosted play. Use [the reverse proxy configuration](../../deploy/README.md) for a single browser origin. Keep the internal ports private. Restrict access during initial account setup.
 
 ## Run the isolated check
 
@@ -12,21 +12,26 @@ With Docker running, execute `dart tool/check_server.dart` from the repository r
 | --- | --- |
 | `LIBRARY_ROOT` | Dedicated trusted directory mounted read-only. Use a separate database and root for each instance. |
 | `DB_HOST`, `DB_PASSWORD` | PostgreSQL host and password. The development database and user are both named `vnvault`, on port 5432. |
-| `API_KEY` | Random base64url credential of 32–128 characters giving the single machine reader scope `library.read`. |
-| `AUTH_MODE` | Only the headless part of `local` is implemented. Other values prevent startup. |
+| `API_KEY`, `API_KEY_SCOPES` | Optional machine credential with comma-separated scopes. Defaults to `library.read`. Prefer named, revocable user keys for devices. |
+| `AUTH_MODE`, `PUBLIC_BASE_URL` | Use `local`, `oidc` or `external`. Supply the exact public origin for browser access. |
+| `ADMIN_ROOT` | Absolute directory containing the Flutter web build. |
+| `VNV_HOSTS`, `HOST_AGENT_KEY` | Optional [dedicated display registration](../vnvault_host/README.md). |
 
 For a development environment with these variables set, run `dart run bin/main.dart --apply-migrations` from this directory. Use the migration flag for initial setup and pending schema changes. Treat database access and the API as private to the development network. The smoke test uses unencrypted loopback HTTP and isolated database traffic.
 
 ## API
 
 - **GET** `/healthz` on port 8082 returns plain text `ok` when the web process is listening. It does not signal scan completion.
-- **POST** `/library/list` on port 8080 accepts a JSON body such as `{"offset":0}` and a Bearer credential. The RPC returns up to 100 entries sorted by relative folder path. Browser origins, cookies and non-JSON requests are rejected. On the generated Dart client use `client.library.list(offset: 0)` with a `ClientAuthKeyProvider`.
+- **POST** `/library/list` on the internal RPC port 8080 returns up to 100 entries ordered by folder. The proxy publishes it as `/api/rpc/library/list`. Use `client.library.list(offset: 0)` with a `ClientAuthKeyProvider`. Browser sessions use same-origin cookies. Keep token requests separate from browser cookies and Origin headers.
+- Authentication and file downloads use port 8082. File requests identify a build digest and ordinal. See the [documentation site](../../docs/site/) for HTTP and generated RPC references.
 
 ## Import rules and limits
 
 A candidate is a subdirectory containing a Windows executable. Prefer a filename matching the folder, then use deterministic filename order. Keep nested episodes separate. Skip links, hidden folders, patch and save folders, redistributables and common installer or updater names. The scanner reads filenames only. It never launches an executable. Check candidates before using them for gameplay.
 
-The import transaction updates executable choices while retaining existing IDs and titles. Missing folders stay in the catalog to prevent a transient mount failure from deleting records. Manual matching, true incremental reconciliation, metadata providers, downloads, account login, OIDC, trusted proxy authentication, rate limits and production security qualification remain open.
+Rescans preserve existing IDs, matches and custom titles. Missing folders stay in the catalog so a transient mount failure cannot erase records. Rescans walk the directory tree. Content hashing happens on build requests.
+
+To import existing matches, run [export_playnite.ps1](../../tool/export_playnite.ps1) in Playnite's PowerShell console with `-LibraryRoot` pointing at the local equivalent of the server library and `-OutputFile` pointing to a new private JSON file. The export uses VNDB links and relative install directories, skips ambiguous folders and never opens a live database. Review the file and import it in the console of the matching instance. An import fills empty matches only. Use the VNDB extension to fetch title details. Avoid sharing exports between instances.
 
 ## Development
 

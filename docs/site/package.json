@@ -1,0 +1,19 @@
+{
+  "name": "vnvault-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/prepare.mjs && astro build && node scripts/check-links.mjs",
+    "dev": "node scripts/prepare.mjs && astro dev"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.4",
+    "@astrojs/markdown-remark": "^7.3.0",
+    "astro": "^7.2.10",
+    "@scalar/api-reference": "1.89.0",
+    "@apidevtools/swagger-parser": "13.1.0",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "linkedom": "^0.18.12"
+  }
+}

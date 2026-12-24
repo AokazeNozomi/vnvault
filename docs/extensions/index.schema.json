@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VNVault extension repository",
+  "type": "object",
+  "required": [
+    "schema",
+    "extensions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "extensions": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "version",
+          "sha256",
+          "isAdult",
+          "hosts"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(metadata|store)-[a-z][a-z0-9-]{0,53}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "kind": {
+            "enum": [
+              "metadata",
+              "store"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "isAdult": {
+            "type": "boolean"
+          },
+          "hosts": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,63}$"
+            }
+          },
+          "authHost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "store"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "id": {
+              "pattern": "^store-"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "id": {
+              "pattern": "^metadata-"
+            }
+          }
+        }
+      }
+    }
+  }
+}

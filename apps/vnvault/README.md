@@ -1,0 +1,29 @@
+# VNVault launcher
+
+Use Flutter 3.50.4 or compatible and the [native GStreamer requirements](../../packages/gstreamer_flutter/README.md). From this directory, run `flutter pub get` to refresh the desktop plugin registrants after workspace dependency changes. Run `flutter run -d windows` or `flutter run -d linux` on the corresponding platform. On Steam Deck, add the Linux executable as a single non-Steam shortcut. Map the directional pad to arrows, confirm to Enter and back to Escape using Steam Input. Keep the installed bundle together.
+
+## Open a library
+
+Enter the HTTPS server origin, a local profile and an API token with `library.read` and scopes for the actions you use. The server needs a working reverse proxy for `/api/rpc/` and `/api/v1/files/`. For development only, `http://127.0.0.1:8080/` connects directly to RPC and uses port 8082 for file downloads. The last standard server and profile are remembered locally. Tokens last only for this session.
+
+Use a different profile for each account. Profiles separate settings, games, prefixes, saves and queued downloads on disk. Anyone with access to the OS account can open a standard profile offline. Offline play skips cloud sync. Reconnect before playing again to reconcile changes. Conflicts require an explicit decision in Saves.
+
+Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a minus sign to exclude it. Search covers locally available metadata subject to the current spoiler and tag policy. The server must have a match before metadata is available. Artwork uses HTTPS URLs supplied by the provider, so the provider can see requests. Offline mode uses generated scenery.
+
+## Playing
+
+- Install adds a resumable task. Downloads lists pending and paused tasks. Retry after resolving an error. Patches applies a server-provided overlay to a new revision. Roll back selects the previous installed revision.
+- Play runs the local game on desktop. Linux needs a working UMU and Proton or Wine environment. Adjust the runtime settings before launch. Closing a running local game by locking can lose unsaved progress.
+- Save locations lets you choose a local Ludusavi manifest and enter the exact name of the game in that manifest. Use a trusted file. The selected rules replace automatic discovery for this game and installation. Registry synchronization is disabled in the launcher.
+- In a standard profile, Installed offers a separate button for reading installed Steam games and opening them with Steam. VNVault does not edit the Steam library.
+- Stream starts a game on an available host. Close the player to detach or press Shift+Escape. Select Stream again to resume a hosted title or stop it explicitly. Choose WebRTC only if the host is configured for that transport. WebSocket playback uses native GStreamer. Use software decoding if the local hardware decoder is unavailable.
+
+## Experimental iPhone and iPad build
+
+Use a Mac with Xcode, Flutter and CocoaPods. Run `flutter pub get --no-example`, `bash ios/prepare_gstreamer.sh`, then `flutter build ios --simulator --debug --no-codesign --no-pub`. The script checks the [GStreamer 1.28.10 XCFramework](https://gstreamer.freedesktop.org/data/pkg/ios/1.28.10/) against its pinned SHA-256 before extracting the static library. CocoaPods links the selected SDK slice for the simulator or device. Signing and device tests are separate steps. Test iOS 17+ playback on physical hardware before relying on the decoder.
+
+The touch layout supports browsing and remote play. To open the second connection, tap the upper-left corner six times in quick succession. Set up the HTTPS address once and enter a fresh token on each connection. The server address is saved under [device-only Keychain protection](https://developer.apple.com/documentation/security/ksecattraccessiblewhenpasscodesetthisdeviceonly) with user presence required to read it. The device must have a passcode. Clearing the passcode can remove access to that entry. Tokens and the second connection's databases stay in memory. The same gesture or backgrounding closes the connection. Scene transitions use a privacy cover. These behaviors still require physical device verification.
+
+## Developer checks
+
+Run `dart run build_runner build` for Riverpod, Drift and settings mappers. Run `dart run slang` for translation changes, then `dart analyze --fatal-infos` and `flutter test`. Verify native playback, controller input, save consistency, process tree termination, sleep and storage unmount on each target device separately.

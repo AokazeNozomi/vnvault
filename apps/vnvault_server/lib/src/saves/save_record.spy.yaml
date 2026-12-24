@@ -1,0 +1,18 @@
+class: SaveRecord
+serverOnly: true
+table: save_record
+fields:
+  ownerKey: String
+  revision: String
+  parent: String?
+  digest: String
+  createdAt: DateTime
+  byteCount: int
+  fileCount: int
+  status: String
+indexes:
+  save_revision:
+    fields: revision
+    unique: true
+  save_history:
+    fields: ownerKey, status, createdAt

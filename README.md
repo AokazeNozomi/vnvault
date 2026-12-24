@@ -2,9 +2,11 @@
 
 Self-hosted Visual Novel library server and cross-platform gamepad-first launcher for Steam Deck and desktop.
 
-## Run the streaming prototype
+## Getting started
 
-This Dart workspace builds a desktop probe for live Selkies WebSocket sessions and local 1280×800 H.264 diagnostics. See the [implementation plan](docs/PLAN.md) for the library server, launcher, hosted sessions and optional WebRTC transport.
+Use the [deployment guide](deploy/README.md) for the server and browser console. For local development, run `flutter pub get` at the repository root, open [the launcher](apps/vnvault/) and run `flutter run -d windows` or `flutter run -d linux`. Desktop builds need [GStreamer](packages/gstreamer_flutter/README.md#native-prerequisites). The [packaging guide](tool/package-desktop.md) covers runtime dependencies.
+
+The launcher supports local installs and remote play. Use a [dedicated host](apps/vnvault_host/README.md) to resume a running process from another client. Review [save conflicts](docs/saves.md), [private storage limits](docs/privacy.md) and [qualification status](docs/PLAN.md) before using personal files. This project is in development.
 
 | Workspace member | Purpose |
 | --- | --- |
@@ -12,10 +14,14 @@ This Dart workspace builds a desktop probe for live Selkies WebSocket sessions a
 | [gstreamer_flutter](packages/gstreamer_flutter/) | Native packet playback and Flutter texture registration |
 | [stream_probe](apps/stream_probe/) | Desktop diagnostics and integration tests |
 | [vnvault_host](apps/vnvault_host/) | Linux process suspension and controller handoff on a dedicated Selkies instance |
-| [vnvault_server](apps/vnvault_server/) | PostgreSQL library import and headless read-only RPC |
-| [vnvault_client](packages/vnvault_client/) | Generated Serverpod client |
+| [vnvault_server](apps/vnvault_server/) | Accounts, catalog, extensions, distribution, hosted sessions and saves |
+| [vnvault_client](packages/vnvault_client/) | Generated Serverpod client, game installer and save synchronization |
+| [vnvault](apps/vnvault/) | Flutter launcher |
+| [vnvault_admin](apps/vnvault_admin/) | Flutter Web administration |
 
-Use Flutter 3.50 or later with Dart 3.14 and the [native GStreamer prerequisites](packages/gstreamer_flutter/README.md#native-prerequisites). Run from the repository root.
+## Streaming diagnostics
+
+Use Flutter 3.50.4 with Dart 3.14.4 and the [native GStreamer prerequisites](packages/gstreamer_flutter/README.md#native-prerequisites). Run from the repository root.
 
 ```sh
 flutter pub get

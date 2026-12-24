@@ -1,0 +1,54 @@
+name: Workspace checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  server-image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and check runtime identity
+        run: |
+          docker build -t vnvault:check .
+          test "$(docker image inspect vnvault:check --format '{{.Config.User}}')" = '1000:10000'
+          docker run --rm --network none --read-only --entrypoint sh vnvault:check -ec '
+            test -x /opt/vnvault/bin/main
+            test -x "$EXTENSION_WORKER"
+            test -s "$ADMIN_ROOT/index.html"
+            test -s "$EXTENSION_BUNDLED/index.json"
+            command -v xdelta3'
+  workspace:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart analyze --fatal-infos
+      - name: Compile extension worker
+        run: sh extensions/runtime/build.sh "$RUNNER_TEMP/vnvault-qjs"
+      - name: Dart unit tests and sandbox checks
+        run: |
+          export EXTENSION_WORKER="$RUNNER_TEMP/vnvault-qjs"
+          export EXTENSION_BUNDLED="$GITHUB_WORKSPACE/extensions"
+          for project in packages/selkies_dart packages/vnvault_client apps/vnvault_server apps/vnvault_host; do
+            (cd "$project" && dart test -r expanded)
+          done
+      - name: Flutter tests
+        run: |
+          for project in packages/gstreamer_flutter apps/vnvault_admin apps/vnvault; do
+            (cd "$project" && flutter test --no-pub)
+          done
+      - run: pwsh -NoProfile -File tool/test_playnite.ps1
+      - run: dart tool/check_server.dart
+      - name: Compile host
+        run: dart compile exe apps/vnvault_host/bin/agent.dart -o "$RUNNER_TEMP/vnvault-agent"
+      - name: Compile admin
+        working-directory: apps/vnvault_admin
+        run: flutter build web --no-web-resources-cdn --no-pub

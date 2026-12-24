@@ -51,49 +51,13 @@ final class SelkiesSession {
     String password = '',
     bool audio = true,
   }) async {
-    const local = {'127.0.0.1', '::1'};
-    if (!(endpoint.scheme == 'wss' ||
-            endpoint.scheme == 'ws' && local.contains(endpoint.host)) ||
-        endpoint.host.isEmpty ||
-        endpoint.userInfo.isNotEmpty ||
-        endpoint.hasQuery ||
-        endpoint.hasFragment) {
-      throw const FormatException(
-        'Use a wss endpoint without embedded credentials or query parameters',
-      );
-    }
-    if (username.contains(':') ||
-        username.isEmpty != password.isEmpty ||
-        token.isNotEmpty && username.isNotEmpty) {
-      throw const FormatException('Use a token or a username and password');
-    }
-    final client = _UpgradeClient();
-    try {
-      final socket = await WebSocket.connect(
-        endpoint.toString(),
-        customClient: client,
-        compression: CompressionOptions.compressionOff,
-        maxPayloadLength: 8 * 1024 * 1024,
-        protocols: token.isEmpty
-            ? null
-            : [
-                'selkies',
-                'selkies.token.${base64Url.encode(utf8.encode(token)).replaceAll('=', '')}',
-              ],
-        headers: {
-          if (username.isNotEmpty)
-            HttpHeaders.authorizationHeader:
-                'Basic ${base64.encode(utf8.encode('$username:$password'))}',
-        },
-      ).timeout(const Duration(seconds: 10));
-      if (token.isNotEmpty && socket.protocol != 'selkies') {
-        unawaited(socket.close());
-        throw const WebSocketException('Secure protocol unavailable');
-      }
-      return SelkiesSession._(socket, accept, audio, token.isNotEmpty);
-    } finally {
-      client.client.close(force: true);
-    }
+    final socket = await _upgrade(
+      endpoint,
+      token: token,
+      username: username,
+      password: password,
+    );
+    return SelkiesSession._(socket, accept, audio, token.isNotEmpty);
   }
 
   final WebSocket _socket;
@@ -103,20 +67,21 @@ final class SelkiesSession {
   final _parser = SelkiesMediaParser();
   final _ended = Completer<String>();
   final _clock = Stopwatch()..start();
-  final _keys = <int>{};
+  late final controls = SelkiesControls((line) {
+    if (_socket.readyState == WebSocket.open) _socket.add(line);
+  });
   late final Timer _tick;
-  bool _hasInput = false;
+
   bool _needKey = true;
   int _lastRequest = -1000;
   int? _frame;
   int _receivedAt = 0;
-  int _x = 0, _y = 0, _mask = 0;
-  int _width = 1280, _height = 800;
+
   int _bytes = 0, _frames = 0, _opus = 0, _drops = 0;
   Future<String> get done => _ended.future;
-  bool get hasInput => _hasInput && !_ended.isCompleted;
-  int get width => _width;
-  int get height => _height;
+  bool get hasInput => controls.hasInput;
+  int get width => controls.width;
+  int get height => controls.height;
   int get receivedBytes => _bytes;
   int get acceptedFrames => _frames;
   int get audioPackets => _opus;
@@ -128,10 +93,9 @@ final class SelkiesSession {
       if (data is String) {
         if (data == 'MODE websockets' && !_secure) {
           // Legacy controller connections do not receive MK_ACCESS.
-          _hasInput = true;
+          controls.grant(true);
         } else if (data.startsWith('MK_ACCESS,')) {
-          _hasInput = data == 'MK_ACCESS,1';
-          if (!_hasInput) releaseInput();
+          controls.grant(data == 'MK_ACCESS,1');
         } else if (data.startsWith('KILL ') || data == 'MODE webrtc') {
           _finish('Host ended WebSocket playback');
         } else if (data.startsWith('PIPELINE_RESETTING ')) {
@@ -155,8 +119,8 @@ final class SelkiesSession {
           return;
         }
         _needKey = false;
-        _width = packet.width;
-        _height = packet.height;
+        controls.width = packet.width;
+        controls.height = packet.height;
         _frames++;
       } else if (packet is OpusPacket && _audio) {
         if (_accept(packet)) {
@@ -195,43 +159,74 @@ final class SelkiesSession {
       _ack();
     }
     if (_needKey && _clock.elapsedMilliseconds >= 1000) _requestKey();
-    if (hasInput && _keys.isNotEmpty) _socket.add('kh,${_keys.join(',')}');
+    controls.heartbeat();
   }
 
-  /// X11 keysyms, including printable Latin-1 code points.
-  void key(int keysym, {required bool down}) {
-    if (!hasInput || keysym <= 0 || keysym > 0x1fffffff) return;
-    if (down ? _keys.add(keysym) : _keys.remove(keysym)) {
-      _socket.add('${down ? "kd" : "ku"},$keysym');
-    }
-  }
-
-  /// Coordinates in video pixels. Buttons use X11 left/middle/right bits.
-  void pointer(int x, int y, int buttons) {
-    if (!hasInput) return;
-    _x = x.clamp(0, _width - 1);
-    _y = y.clamp(0, _height - 1);
-    _mask = buttons & 7;
-    _socket.add('m,$_x,$_y,$_mask,0');
-  }
-
-  void releaseInput() {
-    if (hasInput && _socket.readyState == WebSocket.open) {
-      if (_mask != 0) pointer(_x, _y, 0);
-      if (_keys.isNotEmpty) _socket.add('kr');
-    }
-    _mask = 0;
-    _keys.clear();
-  }
+  void key(int keysym, {required bool down}) =>
+      controls.key(keysym, down: down);
+  void pointer(int x, int y, int buttons) => controls.pointer(x, y, buttons);
+  void releaseInput() => controls.releaseInput();
 
   void _finish(String reason) {
     if (_ended.isCompleted) return;
     _tick.cancel();
     releaseInput();
+    controls.grant(false);
     _parser.reset();
     _ended.complete(reason);
     unawaited(_socket.close().catchError((Object _) {}));
   }
 
   void close() => _finish('Disconnected');
+}
+
+Future<WebSocket> _upgrade(
+  Uri endpoint, {
+  required String token,
+  required String username,
+  required String password,
+}) async {
+  const local = {'127.0.0.1', '::1'};
+  if (!(endpoint.scheme == 'wss' ||
+          endpoint.scheme == 'ws' && local.contains(endpoint.host)) ||
+      endpoint.host.isEmpty ||
+      endpoint.userInfo.isNotEmpty ||
+      endpoint.hasQuery ||
+      endpoint.hasFragment) {
+    throw const FormatException(
+      'Use a wss endpoint without embedded credentials or query parameters',
+    );
+  }
+  if (username.contains(':') ||
+      username.isEmpty != password.isEmpty ||
+      token.isNotEmpty && username.isNotEmpty) {
+    throw const FormatException('Use a token or a username and password');
+  }
+  final client = _UpgradeClient();
+  try {
+    final socket = await WebSocket.connect(
+      endpoint.toString(),
+      customClient: client,
+      compression: CompressionOptions.compressionOff,
+      maxPayloadLength: 8 * 1024 * 1024,
+      protocols: token.isEmpty
+          ? null
+          : [
+              'selkies',
+              'selkies.token.${base64Url.encode(utf8.encode(token)).replaceAll('=', '')}',
+            ],
+      headers: {
+        if (username.isNotEmpty)
+          HttpHeaders.authorizationHeader:
+              'Basic ${base64.encode(utf8.encode('$username:$password'))}',
+      },
+    ).timeout(const Duration(seconds: 10));
+    if (token.isNotEmpty && socket.protocol != 'selkies') {
+      unawaited(socket.close());
+      throw const WebSocketException('Secure protocol unavailable');
+    }
+    return socket;
+  } finally {
+    client.client.close(force: true);
+  }
 }

@@ -31,6 +31,10 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
+# The upstream C++ sources contain UTF-8 text even on non-UTF-8 Windows locales.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 
 # Compilation settings that should be applied to most targets.
 #
@@ -55,8 +59,11 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+if(DEFINED ENV{FLUTTER_WEBRTC_LIBWEBRTC_DIR})
+  file(TO_CMAKE_PATH "$ENV{FLUTTER_WEBRTC_LIBWEBRTC_DIR}" LIBWEBRTC_ROOT)
+  set(ENV{FLUTTER_WEBRTC_LIBWEBRTC_DIR} "${LIBWEBRTC_ROOT}")
+endif()
 include(flutter/generated_plugins.cmake)
-
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

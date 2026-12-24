@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HTTP reference · VNVault</title>
+  </head>
+  <body>
+    <nav><a href="/">← VNVault guides</a></nav>
+    <main id="reference"></main>
+    <script is:inline type="module">
+      import { createApiReference } from '/scalar/standalone.esm.js';
+
+      createApiReference('#reference', {
+        url: '/openapi.yaml',
+        hideTestRequestButton: true,
+        withDefaultFonts: false,
+        telemetry: false,
+      });
+    </script>
+  </body>
+</html>
+<style>
+  nav { padding: 0.8rem 1rem; font: 1rem system-ui; }
+  nav a { color: inherit; }
+</style>

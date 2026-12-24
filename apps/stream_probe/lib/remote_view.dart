@@ -1,12 +1,5 @@
-import 'dart:async';
-import 'dart:io';
-
-import 'package:flutter/services.dart';
-import 'package:gstreamer_flutter/gstreamer_flutter.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:selkies_dart/selkies_dart.dart';
-
-import 'remote_input.dart';
+import 'package:gstreamer_flutter/selkies_player.dart';
 
 class RemoteView extends StatefulWidget {
   const RemoteView({super.key});
@@ -22,12 +15,12 @@ class _RemoteViewState extends State<RemoteView> {
   bool _token = false;
   bool _software = false;
   bool _audio = true;
-  bool _busy = false;
+  bool _webRtc = false;
+  bool get _busy => _player != null;
   String _status = '';
-  PacketPlayer? _player;
-  SelkiesSession? _session;
+  SelkiesPlayer? _player;
 
-  Future<void> _connect() async {
+  void _connect() {
     if (_busy) return;
     final password = _secret.text;
     final user = _username.text;
@@ -38,87 +31,32 @@ class _RemoteViewState extends State<RemoteView> {
     }
     _secret.clear();
     setState(() {
-      _busy = true;
       _status = 'Connecting…';
-    });
-    PacketPlayer? player;
-    SelkiesSession? session;
-    String result = 'Could not connect. Check the endpoint and credentials.';
-    try {
-      final decoder = await PacketPlayer.open(
-        audio: _audio,
-        software: _software,
-      );
-      player = decoder;
-      if (!mounted) return;
-      final stream = await SelkiesSession.connect(
-        uri,
+      _player = SelkiesPlayer(
+        key: UniqueKey(),
+        endpoint: uri,
         username: _token ? '' : user,
         password: _token ? '' : password,
         token: _token ? password : '',
         audio: _audio,
-        accept: (packet) => switch (packet) {
-          H264Frame() => decoder.pushVideo(packet.bytes),
-          OpusPacket() => decoder.pushAudio(packet.bytes),
-        },
+        webRtc: _webRtc,
+        software: _software,
+        onStatus: (message) => setState(() => _status = message),
+        onDisconnected: _disconnect,
       );
-      session = stream;
-      if (!mounted) return;
-      setState(() {
-        _session = stream;
-        _player = decoder;
-        _status = 'Waiting for video…';
-      });
-      var ended = false;
-      unawaited(
-        stream.done.then((message) {
-          ended = true;
-          result = message;
-        }),
-      );
-      while (mounted && !ended) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        if (!mounted || ended) break;
-        final count = await decoder.decodedFrames;
-        if (!mounted) return;
-        setState(() {
-          _status =
-              '${decoder.decoder} · ${stream.width}×${stream.height} · '
-              '$count frames · ${stream.audioPackets} Opus · '
-              '${stream.droppedPackets} dropped · ${stream.hasInput ? 'Control' : 'View only'}';
-        });
-      }
-    } on FormatException {
-      result = 'Check the WebSocket URL and sign-in method.';
-    } on PlatformException {
-      result = 'GStreamer failed. Check the decoder and audio plugins.';
-    } on SocketException {
-      result = 'Host unreachable.';
-    } on HandshakeException {
-      result = 'Secure connection failed. Check the server certificate.';
-    } on TimeoutException {
-      result = 'Connection timed out.';
-    } on WebSocketException {
-      result = 'WebSocket upgrade refused. Check the address and credentials.';
-    } on HttpException {
-      result = 'The server refused the connection.';
-    } finally {
-      session?.close();
-      await player?.close();
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _status = result;
-          _session = null;
-          _player = null;
-        });
-      }
-    }
+    });
+  }
+
+  void _disconnect([String reason = 'Disconnected']) {
+    if (!mounted) return;
+    setState(() {
+      _player = null;
+      _status = reason;
+    });
   }
 
   @override
   void dispose() {
-    _session?.close();
     _secret.dispose();
     _username.dispose();
     _url.dispose();
@@ -127,33 +65,20 @@ class _RemoteViewState extends State<RemoteView> {
 
   @override
   Widget build(BuildContext context) {
-    final session = _session;
     return PopScope(
       canPop: !_busy,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) session?.close();
+        if (!popped) _disconnect();
       },
       child: Scaffold(
         backgroundColor: const Color(0xff10151d),
-        appBar: session == null
-            ? AppBar(title: const Text('Connect to Selkies'))
-            : null,
+        appBar: !_busy ? AppBar(title: const Text('Connect to Selkies')) : null,
         body: SafeArea(
-          child: session == null
+          child: !_busy
               ? _form()
               : Column(
                   children: [
-                    Expanded(
-                      child: Center(
-                        child: AspectRatio(
-                          aspectRatio: session.width / session.height,
-                          child: RemoteInput(
-                            session: session,
-                            child: PacketVideo(player: _player!),
-                          ),
-                        ),
-                      ),
-                    ),
+                    Expanded(child: _player!),
                     Padding(
                       padding: const EdgeInsets.all(12),
                       child: Row(
@@ -165,7 +90,7 @@ class _RemoteViewState extends State<RemoteView> {
                             ),
                           ),
                           FilledButton(
-                            onPressed: session.close,
+                            onPressed: _disconnect,
                             child: const Text('Disconnect'),
                           ),
                         ],
@@ -236,14 +161,22 @@ class _RemoteViewState extends State<RemoteView> {
                       ? null
                       : (value) => setState(() => _audio = value!),
                 ),
-                CheckboxListTile(
+                SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Use software decoding'),
-                  value: _software,
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() => _software = value!),
+                  title: const Text('WebRTC'),
+                  subtitle: const Text('Requires a host in WebRTC mode.'),
+                  value: _webRtc,
+                  onChanged: (v) => setState(() => _webRtc = v),
                 ),
+                if (!_webRtc)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Use software decoding'),
+                    value: _software,
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _software = value!),
+                  ),
                 if (_status.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),

@@ -46,7 +46,7 @@ void main() {
           .session;
       expect(session.hasInput, isTrue);
       debugPrint(
-        'Host ${i + 1} · ${video.player.decoder} · ${await video.player.decodedFrames} decoded · ${session.audioPackets} Opus',
+        'Host ${i + 1} · ${video.player.decoder} · ${await video.player.decodedFrames} decoded',
       );
       await tester.tap(find.byType(PacketVideo));
       await tester.pump();

@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "extensions": [
+    {
+      "id": "metadata-vndb",
+      "kind": "metadata",
+      "name": "VNDB",
+      "version": "1.0.0",
+      "hosts": [
+        "api.vndb.org",
+        "dl.vndb.org"
+      ],
+      "authHost": "api.vndb.org",
+      "isAdult": false,
+      "sha256": "6300ed97ce2bd25376f6b6ae1242687235fd59e7fc06292f59a26c085121648c"
+    },
+    {
+      "id": "metadata-bangumi",
+      "kind": "metadata",
+      "name": "Bangumi",
+      "version": "1.0.0",
+      "hosts": [
+        "api.bgm.tv"
+      ],
+      "authHost": null,
+      "isAdult": false,
+      "sha256": "24c693430a97cf77c7715b96ac678c83075572e9d3f7a6af3dac4e0cbbbc8eab"
+    },
+    {
+      "id": "metadata-dlsite",
+      "kind": "metadata",
+      "name": "DLsite",
+      "version": "1.0.0",
+      "hosts": [
+        "www.dlsite.com"
+      ],
+      "authHost": null,
+      "isAdult": true,
+      "sha256": "99cea536e667a6f122c28321f2b7f30e4df5c37fa004daf6c9db5b922b4bd7e0"
+    },
+    {
+      "id": "metadata-steamgriddb",
+      "kind": "metadata",
+      "name": "SteamGridDB",
+      "version": "1.0.0",
+      "hosts": [
+        "www.steamgriddb.com"
+      ],
+      "authHost": "www.steamgriddb.com",
+      "isAdult": false,
+      "sha256": "5766838eb14e49ea09db218e1075e76fb5f702f361f8a278e117800820ad2a75"
+    },
+    {
+      "id": "store-itch",
+      "kind": "store",
+      "name": "itch.io",
+      "version": "1.0.0",
+      "hosts": [
+        "api.itch.io"
+      ],
+      "authHost": "api.itch.io",
+      "isAdult": false,
+      "sha256": "2370cd18634aac2cc16cf0ce32ed706b3f1f6495550f1d328e330e723f9b4f10"
+    },
+    {
+      "id": "store-steam",
+      "kind": "store",
+      "name": "Steam",
+      "version": "1.0.0",
+      "hosts": [
+        "api.steampowered.com"
+      ],
+      "authHost": "api.steampowered.com",
+      "isAdult": false,
+      "sha256": "eb2a6344b1c3b93e1553381b0fc4a9dd9a7f017bf645a3afc711b61b26dea2f6"
+    },
+    {
+      "id": "store-gog",
+      "kind": "store",
+      "name": "GOG",
+      "version": "1.0.0",
+      "hosts": [
+        "www.gog.com"
+      ],
+      "authHost": "www.gog.com",
+      "isAdult": false,
+      "sha256": "0718aa7983251cd8e50725b79a0abe82732008302006b4bc2221deeaa7ace971"
+    },
+    {
+      "id": "store-dlsite",
+      "kind": "store",
+      "name": "DLsite",
+      "version": "1.0.0",
+      "hosts": [],
+      "authHost": null,
+      "isAdult": false,
+      "sha256": "939f6a0ed1c61cb9d05edb508b24eef1de41f1411b43fb8df11f96f687949efb"
+    },
+    {
+      "id": "store-denpasoft",
+      "kind": "store",
+      "name": "Denpasoft",
+      "version": "1.0.0",
+      "hosts": [],
+      "authHost": null,
+      "isAdult": true,
+      "sha256": "dfcecbaeef1a7923d2de758bf9f6cc9e683446db41a099f91d82247c765f620a"
+    },
+    {
+      "id": "store-jast",
+      "kind": "store",
+      "name": "JAST USA",
+      "version": "1.0.0",
+      "hosts": [],
+      "authHost": null,
+      "isAdult": false,
+      "sha256": "a1a85068d84357830c124db56ae803e49977d3d897f791da031ff049594a830b"
+    },
+    {
+      "id": "store-mangagamer",
+      "kind": "store",
+      "name": "MangaGamer",
+      "version": "1.0.0",
+      "hosts": [],
+      "authHost": null,
+      "isAdult": false,
+      "sha256": "5de1ee73707cfac43d11a69c0bc9af47b07c4c30d139b68780193a52a66f63a1"
+    }
+  ]
+}

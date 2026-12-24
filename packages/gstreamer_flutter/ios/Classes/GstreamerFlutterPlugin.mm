@@ -2,8 +2,47 @@
 #import <CoreVideo/CoreVideo.h>
 #include "../../native/player.cc"
 
-// The app links the upstream GStreamer iOS framework and initializes its
-// static plugins before opening a player. Each registration owns a texture.
+// iOS ships static plugins. Referencing their registration symbols also
+// ensures the linker keeps exactly the modules used by the packet pipeline.
+extern "C" {
+GST_PLUGIN_STATIC_DECLARE(coreelements);
+GST_PLUGIN_STATIC_DECLARE(app);
+GST_PLUGIN_STATIC_DECLARE(applemedia);
+GST_PLUGIN_STATIC_DECLARE(videoparsersbad);
+GST_PLUGIN_STATIC_DECLARE(videoconvertscale);
+GST_PLUGIN_STATIC_DECLARE(opus);
+GST_PLUGIN_STATIC_DECLARE(audioconvert);
+GST_PLUGIN_STATIC_DECLARE(audioresample);
+GST_PLUGIN_STATIC_DECLARE(autodetect);
+GST_PLUGIN_STATIC_DECLARE(osxaudio);
+#if defined(VNVAULT_GST_LIBAV)
+GST_PLUGIN_STATIC_DECLARE(libav);
+#endif
+}
+
+static bool InitializeGStreamer() {
+  static dispatch_once_t once;
+  static bool initialized = false;
+  dispatch_once(&once, ^{
+    if (!gst_init_check(nullptr, nullptr, nullptr)) return;
+    GST_PLUGIN_STATIC_REGISTER(coreelements);
+    GST_PLUGIN_STATIC_REGISTER(app);
+    GST_PLUGIN_STATIC_REGISTER(applemedia);
+    GST_PLUGIN_STATIC_REGISTER(videoparsersbad);
+    GST_PLUGIN_STATIC_REGISTER(videoconvertscale);
+    GST_PLUGIN_STATIC_REGISTER(opus);
+    GST_PLUGIN_STATIC_REGISTER(audioconvert);
+    GST_PLUGIN_STATIC_REGISTER(audioresample);
+    GST_PLUGIN_STATIC_REGISTER(autodetect);
+    GST_PLUGIN_STATIC_REGISTER(osxaudio);
+#if defined(VNVAULT_GST_LIBAV)
+    GST_PLUGIN_STATIC_REGISTER(libav);
+#endif
+    initialized = true;
+  });
+  return initialized;
+}
+
 @interface StreamTexture : NSObject<FlutterTexture> {
  @public
   streaming::Player player;
@@ -27,7 +66,7 @@
   const auto stride = CVPixelBufferGetBytesPerRow(pixelBuffer);
   const size_t row = frame->width * 4;
   for (int y = 0; y < frame->height; ++y) {
-    std::memcpy(dest + stride * y, frame->pixels.data() + row * y, row);
+    std::memcpy(dest + stride * y, frame->pixels + row * y, row);
   }
   CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
   return pixelBuffer;
@@ -62,6 +101,10 @@
 
 - (void)handleMethodCall:(FlutterMethodCall*)call result:(FlutterResult)result {
   if ([call.method isEqualToString:@"open"]) {
+    if (!InitializeGStreamer()) {
+      result([FlutterError errorWithCode:@"gstreamer" message:@"Could not initialize GStreamer" details:nil]);
+      return;
+    }
     if (_texture) {
       result([FlutterError errorWithCode:@"busy" message:@"Close the existing player" details:nil]);
       return;
@@ -85,6 +128,8 @@
   } else if ([call.method isEqualToString:@"close"]) {
     [self close];
     result(nil);
+  } else if ([call.method isEqualToString:@"queued"]) {
+    result(@{@"video": @(_texture->player.queued(false)), @"audio": @(_texture->player.queued(true))});
   } else if ([call.method isEqualToString:@"frames"]) {
     const auto error = _texture->player.Error();
     if (!error.empty()) {

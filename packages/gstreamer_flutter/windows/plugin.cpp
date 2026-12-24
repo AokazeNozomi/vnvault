@@ -31,7 +31,7 @@ class Plugin final : public flutter::Plugin {
               if (!frame) return nullptr;
               auto* pixels = new Pixels;
               pixels->frame = std::move(frame);
-              pixels->buffer.buffer = pixels->frame->pixels.data();
+              pixels->buffer.buffer = pixels->frame->pixels;
               pixels->buffer.width = pixels->frame->width;
               pixels->buffer.height = pixels->frame->height;
               pixels->buffer.release_context = pixels;
@@ -61,6 +61,11 @@ class Plugin final : public flutter::Plugin {
       if (call.method_name() == "close") {
         Close();
         return result->Success();
+      }
+      if (call.method_name() == "queued") {
+        return result->Success(Value(Map{
+            {Value("video"), Value(player_->queued(false))},
+            {Value("audio"), Value(player_->queued(true))}}));
       }
       if (call.method_name() == "frames") {
         const auto error = player_->Error();

@@ -4,6 +4,7 @@ fields:
   folder: String
   executable: String
   title: String
+  vndbId: String?
 indexes:
   library_entry_folder:
     fields: folder

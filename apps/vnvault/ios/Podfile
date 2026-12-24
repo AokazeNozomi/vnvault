@@ -1,0 +1,36 @@
+platform :ios, '17.0'
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', 'Debug' => :debug, 'Profile' => :release, 'Release' => :release
+
+def flutter_root
+  settings = File.expand_path('Flutter/Generated.xcconfig', __dir__)
+  line = File.readlines(settings).find { |item| item.start_with?('FLUTTER_ROOT=') }
+  raise 'Run flutter pub get before installing pods' unless line
+  line.split('=', 2).last.strip
+end
+
+require File.expand_path('packages/flutter_tools/bin/podhelper', flutter_root)
+flutter_ios_podfile_setup
+
+target 'Runner' do
+  use_frameworks! :linkage => :static
+  pod 'GStreamerSDK', :path => 'Vendor'
+  flutter_install_all_ios_pods __dir__
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+    next unless target.name == 'gstreamer_flutter'
+    target.build_configurations.each do |config|
+      root = '$(PODS_ROOT)/../Vendor/GStreamer.xcframework'
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = ['$(inherited)', 'VNVAULT_GST_LIBAV=1']
+      config.build_settings['GST_IOS_FRAMEWORK[sdk=iphoneos*]'] = "#{root}/ios-arm64"
+      config.build_settings['GST_IOS_FRAMEWORK[sdk=iphonesimulator*]'] = "#{root}/ios-arm64_x86_64-simulator"
+    end
+  end
+end

@@ -2,7 +2,7 @@
 
 VNVault is a self-hosted visual novel library and gamepad-first launcher. A player can install a game for offline use or stream it from a host. A hosted game can stay open when the player locks the client and reconnects from another device.
 
-**Current milestone** — Qualify live Selkies playback, audio and input on Windows and Steam Deck. The [workspace](../pubspec.yaml) includes a playback probe and two streaming libraries.
+**Current milestone** — Verify the packaged clients and the end-to-end hosted session path on target devices. The [workspace](../pubspec.yaml) contains the launcher, web console, server, host agent, generated client and playback tools. The roadmap below defines acceptance checks. A component can be implemented before its hardware or service checks are complete.
 
 ## What works today
 
@@ -10,11 +10,16 @@ VNVault is a self-hosted visual novel library and gamepad-first launcher. A play
 | --- | --- | --- |
 | [selkies_dart](../packages/selkies_dart/README.md) | Selkies 2.3.1 Basic authentication, live H.264, frame acknowledgments, keyboard and pointer input, reconnects | Additional image modes, gamepads and network impairment |
 | [gstreamer_flutter](../packages/gstreamer_flutter/README.md) | Windows Direct3D 11 and software H.264 decoding, Flutter texture lifecycle and silent Opus packet submission | Audible playback, synchronization, latency, GPU texture sharing and device compatibility |
-| [stream_probe](../apps/stream_probe/lib/main.dart) | Local test pattern and live 1280×800 X11 desktop on Windows with Direct3D 11 | Real game compatibility, Steam Deck Gaming Mode and Wi-Fi behaviour |
+| [stream_probe](../apps/stream_probe/lib/main.dart) | Local test pattern, WebSocket and WebRTC video, transport change, input and reconnect to Selkies 2.3.1 on Windows | Real game compatibility, Steam Deck Gaming Mode and Wi-Fi behaviour |
 | [vnvault_host](../apps/vnvault_host/README.md) | Linux process group pause, resume, token rotation and revocation on a dedicated Selkies 2.3.1 display with xclock | Wine and Proton process trees, graphics and audio, authenticated device handoff, isolation and recovery |
-| [vnvault_server](../apps/vnvault_server/README.md) and generated client | AOT Linux launch, PostgreSQL migration, directory scan, headless reader authentication, health route and paginated library RPC | Browser authentication, proxy and rate-limit controls, isolation review, production packaging |
+| [Server](../apps/vnvault_server/README.md) and [client](../packages/vnvault_client/) | Linux AOT, PostgreSQL migrations, rescans, authenticated range requests, patch composition, save conflicts and rollback. Local, external and OIDC flows tested with an isolated issuer and proxy inputs. | Operator identity provider, reverse proxy integration, full production image and recovery |
+| [Launcher](../apps/vnvault/README.md) | Windows release, controller navigation, offline data, golden screens at 1280×800 and 390×800, lock and launcher fixtures | Clean device installs, native encrypted mounts, sleep and second-account checks, iOS build and physical devices |
+| [Administration](../apps/vnvault_admin/README.md) | Flutter Web build, static file serving and widget tests with mocked responses | Full browser workflows with the deployed proxy |
+| [Extensions](extensions/README.md) | Linux QuickJS, live VNDB titles, characters, releases, tags and traits. Purchase export and content policy tests. | Store accounts and real acquisitions. ErogameScape denied the request. Steam, itch.io and GOG provide catalog queries. DLsite, JAST, MangaGamer and Denpasoft accept authorized purchase exports. |
 
-The initial prototype passed nine tests. The streaming and host suites extend this to 23 with the optional integrations enabled. The server adds three Linux tests and a Docker smoke check. The Linux Flutter adapter passed a C++ syntax check under WSL. The Linux supervisor ran as an AOT executable in a disposable container. The iOS adapter is experimental and has no device validation. The [README](../README.md) describes how to run the probe.
+Run the [workspace checks](../.github/workflows/checks.yml) and [server integration check](../tool/check_server.dart) for software regressions. The Linux Flutter adapter passed a C++ syntax check under WSL. The [desktop](../tool/package-desktop.md) and [iOS](../.github/workflows/ios.yml) workflows cover additional builds. The [documentation build](site/README.md) includes the HTTP, Dart and RPC references.
+
+The [privacy checklist](privacy.md) remains a release gate. A separate Steam environment for DRM-dependent games remains disabled pending verification. Local lock closes local processes. Quick Resume uses a dedicated host and requires a running process. Per-game registry synchronization is opt-in through the Dart API. The launcher can load trusted Ludusavi file rules. ZIP-compatible installers and xdelta3 patches are supported. Arbitrary installers require operator review.
 
 ## Player experience
 
@@ -104,7 +109,7 @@ Share Linux compatibility profiles between local and hosted execution. Support U
 
 Run separate Standard and Private instances with independent databases, storage roots, credentials and content policies. While locked, show only Standard data and make no private connections. Use a hidden gesture and authentication to unlock. Keep private tokens in memory and prevent private titles from reaching ordinary launch hooks, notifications or recent activity.
 
-Use gocryptfs on Linux. Evaluate cppcryptfs and WinFsp on Windows before relying on them. For local private games, close the process tree before unmounting. Verify the result and handle failures explicitly. Panic or forced shutdown can lose unsaved local progress. Test caches, logs, screenshots, crash traces, sleep, exit and second-account visibility before claiming privacy guarantees.
+Use gocryptfs on Linux. Evaluate cppcryptfs and Dokany on Windows before relying on them. For local private games, close the process tree before unmounting. Verify the result and handle failures explicitly. Panic or forced shutdown can lose unsaved local progress. Test caches, logs, screenshots, crash traces, sleep, exit and second-account visibility before claiming privacy guarantees.
 
 Never modify the existing Steam library files, manifests or artwork cache. Allow read-only Standard discovery and ordinary Steam launches. Keep private DRM-free games inside VNVault. Investigate a separate, potentially hosted Steam environment for entitled DRM-dependent games. Account activity and concurrent-session limits remain open risks.
 

@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:vnvault_server/src/access.dart';
+import 'package:vnvault_server/src/builds/files.dart';
+import 'package:vnvault_server/src/extensions/extensions.dart';
+import 'package:vnvault_server/src/play/broker.dart';
 import 'package:vnvault_server/src/generated/serverpod.dart';
 import 'package:vnvault_server/src/library/scan.dart';
 
@@ -42,16 +45,43 @@ Future<void> main(List<String> args) async {
         name: 'vnvault',
         password: _required('DB_PASSWORD'),
       ),
-      maxRequestSize: 16384,
-      allowedOrigins: ['http://localhost:8082'],
+      maxRequestSize: 1024 * 1024,
+      allowedOrigins: [access.origin.origin],
       futureCallExecutionEnabled: false,
     ),
-    authenticationHandler: (session, key) async => access.check(key),
+    authenticationHandler: access.authenticate,
+    httpResponseHeaders: access.rpcHeaders,
   );
-  pod.server.addMiddleware(libraryOnly);
+  HostBroker.instance.overview();
+  access.mount(pod);
   pod.webServer.addRoute(_Health(), '/healthz');
+  pod.webServer.addRoute(
+    BuildFiles(root: root, authorize: access.authorize),
+    '/api/v1/files',
+  );
+  final web = Platform.environment['ADMIN_ROOT'];
+  if (web != null) {
+    if (!Directory(web).isAbsolute || !await File('$web/index.html').exists()) {
+      throw StateError('ADMIN_ROOT must contain a Flutter Web build');
+    }
+    pod.webServer.addRoute(
+      StaticRoute.file(
+        File('$web/index.html'),
+        cacheControlFactory: StaticRoute.noStore(),
+      ),
+      '/',
+    );
+    pod.webServer.addRoute(
+      StaticRoute.directory(
+        Directory(web),
+        cacheControlFactory: StaticRoute.noStore(),
+      ),
+    );
+  }
   await pod.start(runInGuardedZone: false);
   try {
+    await access.initialize(pod);
+    Extensions.instance.startStoreSync();
     final count = await pod.withSession(
       (session) => importLibrary(session, root),
       enableLogging: false,

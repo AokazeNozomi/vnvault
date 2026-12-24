@@ -1,0 +1,135 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vnvault/app/home.dart';
+import 'package:vnvault/core/art.dart';
+import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/features/connections/connection_controller.dart';
+import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/library/library_controller.dart';
+import 'package:vnvault/features/library/library_model.dart';
+import 'package:vnvault/features/settings/settings_controller.dart';
+import 'package:vnvault/i18n/strings.g.dart';
+import 'package:vnvault/main.dart';
+
+void main() {
+  testWidgets('A fresh install shows only the normal connection form', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final root = Directory.systemTemp.createTempSync('vnvault-fresh');
+    addTearDown(() => root.deleteSync(recursive: true));
+    await tester.pumpWidget(TranslationProvider(child: VNVault(support: root)));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Connect'), findsOneWidget);
+    expect(find.text('Open offline'), findsOneWidget);
+    expect(find.text('Passphrase'), findsNothing);
+    expect(find.byIcon(Icons.lock), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  test('Main labels meet 4.5:1 contrast on the night surface', () {
+    for (final foreground in [mist, accent]) {
+      expect(
+        (foreground.computeLuminance() + .05) / (ink.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+  });
+  for (final width in [390, 1280]) {
+    testWidgets('Browse, search, open details and navigate at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width.toDouble(), 800);
+      addTearDown(tester.view.reset);
+      late LibraryConnection connection;
+      late Directory root;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('vnvault-ui');
+        connection = await LibraryConnection.open(
+          origin: Uri.parse('https://books.example'),
+          root: root,
+          key: '',
+          runtime: GameRuntime(),
+        );
+      });
+      addTearDown(() async {
+        await connection.close();
+        await root.delete(recursive: true);
+      });
+      final items = [
+        Novel(1, 'Juniper', 'Juniper', false, {
+          'description': 'Across the lake.',
+          'tags': [
+            {'name': 'Hidden twist', 'spoiler': 1},
+          ],
+        }),
+        Novel(2, 'Bright Skies', 'Skies', true, {
+          'developers': [
+            {'name': 'Test Studio'},
+          ],
+        }),
+      ];
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: ProviderScope(
+            overrides: [
+              connectionProvider.overrideWithValue(connection),
+              libraryProvider.overrideWithBuild(
+                (ref, controller) async =>
+                    (novels: items, refreshing: false, stale: false),
+              ),
+              settingsProvider.overrideWithBuild(
+                (ref, controller) => const Preferences(solid: true),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(),
+              debugShowCheckedModeBanner: false,
+              home: GlassTheme(
+                data: const GlassThemeData(),
+                child: Home(onDisconnect: () async {}),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Juniper'), findsOneWidget);
+      expect(find.text('Bright Skies'), findsOneWidget);
+      expect(find.textContaining('Private'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await expectLater(
+        find.byType(Home),
+        matchesGoldenFile('goldens/library_$width.png'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Across the lake.'), findsOneWidget);
+      expect(find.text('Hidden twist'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+      await tester.pumpAndSettle();
+      expect(find.text('Across the lake.'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'Studio');
+      await tester.pumpAndSettle();
+      expect(find.text('Juniper'), findsNothing);
+      expect(find.text('Bright Skies'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonRight1);
+      await tester.pumpAndSettle();
+      expect(find.text('Installed'), findsOneWidget);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+}

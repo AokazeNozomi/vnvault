@@ -1,0 +1,84 @@
+# Server extensions
+
+Each extension is a UTF-8 JavaScript function expression. The server executes it once in a disposable Linux [QuickJS](https://bellard.org/quickjs/) process. No Node, browser, filesystem or shell bindings are available. Use synchronous calls and return a JSON object. A thrown exception aborts the operation and discards the batch.
+
+## Install and update
+
+1. Build the Linux worker with `sh extensions/runtime/build.sh /tmp/vnvault-worker`. Install that executable read-only and set `EXTENSION_WORKER` to its absolute path. The worker uses Linux seccomp on x86-64 or arm64.
+2. Set `EXTENSION_BUNDLED` to the read-only directory containing the [bundled repository](../../extensions/index.json). Set `EXTENSION_ROOT` to a server-private, persistent writable directory. Use a separate directory and key for every instance.
+3. For credentials, configure `EXTENSION_SECRET_KEY` with a base64-encoded random 32-byte value supplied by the deployment secret manager. Keep the key separate from the state directory. Losing or rotating it requires re-entering credentials. Never put a credential in a repository URL or extension source.
+4. To permit additional repositories, list their exact HTTPS URLs ending in `/index.json` in `EXTENSION_REPOSITORIES`. List approved provider or purchase download hostnames separately in `EXTENSION_HOSTS`. Both settings accept comma-separated values. Approve a repository only after reviewing its code and hosting account. An index hash detects mismatched files. It cannot establish publisher trust.
+5. In the admin interface, select the repository, inspect the provider and install it. Reinstall from the same repository to update and keep the prior enabled state. To change the repository or credential host, remove the old installation first. Removing a provider deletes its credential. Disabling it preserves the credential.
+
+An installation with `CONTENT_POLICY=standard_only` (the default) omits adult providers and rejects flagged content. Only `unrestricted` opts out. Store APIs may omit content ratings. Review purchases before exposing them in a shared library.
+
+## Repository format
+
+Validate the index against [index.schema.json](index.schema.json). Store each script at `sources/<id>.js` relative to the index. Every ID must be unique and begin with its kind followed by a hyphen. If supplied, `authHost` must belong to `hosts`. Publish LF line endings without a BOM. For this repository, add the provider to [build_index.ps1](../../extensions/tool/build_index.ps1) and run `pwsh -File extensions/tool/build_index.ps1` after changing a script.
+
+### Metadata example
+
+```js
+(api, operation, input) => {
+  if (operation !== 'search') throw Error('Unsupported operation');
+  const url = 'https://catalog.example.org/search?q=' + encodeURIComponent(input.query);
+  const result = JSON.parse(api.http(url));
+  api.emitBatch(result.games.map(g => ({
+    id: String(g.id), title: g.title, isAdult: g.adult !== false
+  })));
+  return {more: false};
+}
+```
+
+- `api.http(url)` returns text from a GET. Pass a JSON value as the second argument for POST. Requests must use HTTPS on port 443 and exactly match a manifest host. The server checks resolved addresses, connects to the checked address and rejects redirects. It sets the credential header only for the provider's designated host. Choose the least privileged read-only credential. An approved script can exercise that account's permissions through that host.
+- `api.html(text, selector)` returns up to 200 objects containing `text` and `href`. Simple element, class and ID selectors are supported.
+- `api.secrets()` indicates whether the administrator configured a credential. The bridge never returns the credential.
+- `api.emitBatch(rows)` stages JSON objects. On success the host appends all batches to `items`. Use one-based `input.page` and return `more` for pagination.
+
+Use `search` with `query`, `details` with `id`, or `sync` for an owned catalog. The host sets `input.standardOnly`. The worker budget is 35 seconds of elapsed time, at most three CPU seconds, 64 MiB of JavaScript heap and 128 MiB of virtual memory. Keep below 128 protocol messages, 16 HTTP requests, 3 MiB per ordinary HTTP response, 8 MiB per bridge message and 5,000 staged rows. The server allows four concurrent workers and serializes operations for each provider by rejecting overlap.
+
+## Accounts and downloads
+
+| Provider | Credential | Supported operations |
+| --- | --- | --- |
+| [VNDB Kana](https://api.vndb.org/kana) | Optional token | Search and details, plus `tags` and `traits` from the [daily gzip dumps](https://dl.vndb.org/dump/) |
+| [Bangumi](https://github.com/bangumi/server/blob/master/openapi/v0.yaml) | None | Search and details |
+| DLsite metadata | None | Experimental RJ or VJ product lookup with `CONTENT_POLICY=unrestricted` |
+| [SteamGridDB](https://www.steamgriddb.com/api/v2) | API key | Search and artwork lookup |
+| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog |
+| [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned` | Owned keys catalog |
+| GOG | Bearer token | Experimental owned library query |
+| DLsite, JAST USA, MangaGamer and Denpasoft | Approved purchase export | Local catalog and verified HTTPS download |
+
+Account-backed catalogs need validation against a permitted test account. Steam, itch.io and GOG do not provide downloads in these scripts. Import only purchases you are authorized to download. For purchase exports, place a JSON array in the provider's credential field. Each entry needs a unique product ID, title, rating flag, a direct HTTPS URL on an approved host and a trustworthy artifact SHA-256 digest. Replace expired URLs by updating the credential.
+
+```json
+[
+  {
+    "id": "example-1",
+    "title": "Example",
+    "isAdult": false,
+    "url": "https://downloads.example.org/example.zip",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+]
+```
+
+Only the redacted catalog reaches the purchase-export script. The host resolves the selected ID back to the encrypted purchase record. For other store extensions, a `download` operation returns `{type:"https", id, url, sha256}`. The server validates the requested ID, host and digest format and stages the verified file under a generated directory. An invalid response or digest cancels the download. No extension chooses an installation path or launches an executable.
+
+### Store synchronization
+
+`STORE_SYNC_MINUTES` opts in to refreshing all enabled stores with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot.
+
+## Test locally on Linux
+
+From the repository root after resolving the Dart workspace, run the following commands.
+
+```sh
+sh extensions/runtime/build.sh /tmp/vnvault-worker
+export EXTENSION_WORKER=/tmp/vnvault-worker EXTENSION_BUNDLED="$PWD/extensions"
+cd apps/vnvault_server
+dart test test/extensions_test.dart
+```
+
+The native tests use a fake transport and synthetic purchases. They skip when the worker is unavailable. Index integrity checks also require the bundled directory. Set `VNVAULT_TEST_VNDB=1` to separately exercise public metadata and dictionary queries without credentials.

@@ -34,6 +34,28 @@ final class SelkiesDisplay implements Display {
     return result;
   }
 
+  /// Call after revoking the previous attachment, before granting a new one.
+  /// A mode switch restarts the transport for this entire dedicated display.
+  Future<void> selectTransport({required bool webRtc}) async {
+    final target = webRtc ? 'webrtc' : 'websockets';
+    final status = jsonDecode(
+      await _send('status').timeout(const Duration(seconds: 3)),
+    ) as Map<String, dynamic>;
+    if (status['current_mode'] == target) return;
+    if (status['enable_dual_mode'] != true ||
+        !(status['available_modes'] as List<dynamic>).contains(target)) {
+      throw StateError('Requested Selkies transport is unavailable');
+    }
+    final result = jsonDecode(
+      await _send('switch', {
+        'mode': target,
+      }).timeout(const Duration(seconds: 10)),
+    ) as Map<String, dynamic>;
+    if (result['status'] != 'success' || result['mode'] != target) {
+      throw StateError('Selkies did not confirm the requested transport');
+    }
+  }
+
   @override
   Future<void> replaceToken(String? token) async {
     await _send('tokens', {

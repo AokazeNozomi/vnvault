@@ -1,1 +1,2 @@
 *.sh text eol=lf
+/extensions/sources/*.js text eol=lf

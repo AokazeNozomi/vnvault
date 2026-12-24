@@ -19,6 +19,9 @@ void main() {
           await tester.pumpWidget(PacketVideo(player: player));
           expect(find.byType(Texture), findsOneWidget);
           expect(await probe(player), greaterThanOrEqualTo(3));
+          final depth = await player.queueDepth;
+          expect(depth.audio, 0);
+          expect(depth.video, inInclusiveRange(0, 4));
           debugPrint('Decoded test pattern using ${player.decoder}');
           await tester.pumpWidget(const SizedBox());
         } finally {

@@ -69,9 +69,21 @@ Future<int> importLibrary(Session session, Directory directory) async {
   if (entries.isEmpty) return 0;
   await session.db.transaction((transaction) async {
     for (var i = 0; i < entries.length; i += 500) {
+      final batch = entries.skip(i).take(500).toList();
+      final folders = batch.map((item) => item.folder).toSet();
+      final saved = await LibraryEntry.db.find(
+        session,
+        where: (entry) => entry.folder.inSet(folders),
+        transaction: transaction,
+      );
+      final executable = {
+        for (final item in saved) item.folder: item.executable,
+      };
+      batch.removeWhere((item) => executable[item.folder] == item.executable);
+      if (batch.isEmpty) continue;
       await LibraryEntry.db.upsert(
         session,
-        entries.skip(i).take(500).toList(),
+        batch,
         conflictColumns: (entry) => [entry.folder],
         updateColumns: (entry) => [entry.executable],
         transaction: transaction,

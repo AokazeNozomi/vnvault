@@ -1,0 +1,7 @@
+input_directory: lib/features
+input_file_pattern: .i18n.json
+output_directory: lib/core
+output_file_name: translations.g.dart
+namespaces: true
+flutter_integration: false
+base_locale: en

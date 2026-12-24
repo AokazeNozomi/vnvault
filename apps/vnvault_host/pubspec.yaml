@@ -5,6 +5,9 @@ resolution: workspace
 environment:
   sdk: ^3.14.0
 
+dependencies:
+  vnvault_client: ^0.1.0
+
 dev_dependencies:
   test: ^1.26.0
   lints: ^6.0.0
