@@ -1,5 +1,6 @@
 import 'package:serverpod/serverpod.dart';
 
+import '../extensions/extensions.dart';
 import 'operations.dart';
 
 class AdminEndpoint extends Endpoint {
@@ -9,6 +10,13 @@ class AdminEndpoint extends Endpoint {
   @override
   Set<Scope> get requiredScopes => {const Scope('admin')};
 
-  Future<String> execute(Session session, String action, String payload) =>
-      executeAdmin(session, action, payload);
+  Future<String> execute(Session session, String action, String payload) async {
+    try {
+      return await executeAdmin(session, action, payload);
+    } on ExtensionReviewChanged {
+      // The reviewed revision is no longer a valid RPC parameter. Use a
+      // fixed, non-sensitive value that clients can localize.
+      throw InvalidParametersException('stale_extension_review');
+    }
+  }
 }

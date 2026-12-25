@@ -115,7 +115,7 @@ class Harness {
         if (action == 'configureApproved') {
           if (payload['expectedApproval'] != approval ||
               payload['expectedRevision'] != revision) {
-            return http.Response('', 409);
+            return http.Response('stale_extension_review', 400);
           }
           if (payload['action'] == 'remove') {
             installed = false;
@@ -127,7 +127,7 @@ class Harness {
         if (action == 'credentialApproved') {
           if (payload['expectedApproval'] != approval ||
               payload['expectedRevision'] != revision) {
-            return http.Response('', 409);
+            return http.Response('stale_extension_review', 400);
           }
           available = payload['credential'] != '';
           return rpc({});
@@ -136,7 +136,7 @@ class Harness {
           if (!payload.containsKey('expectedRevision') ||
               payload['expectedRevision'] !=
                   (includeSource ? revision : null)) {
-            return http.Response('', 409);
+            return http.Response('stale_extension_review', 400);
           }
           includeSource = true;
           return rpc({});
@@ -580,6 +580,10 @@ void main() {
       server.revision = 'e' * 64;
       await tap(tester, inDialog(find.text('Remove extension')).last);
       expect(server.installed, isTrue);
+      expect(
+        find.textContaining('Review the current installation'),
+        findsOneWidget,
+      );
       expect(
         server.operations.where((op) => op.$1 == 'configureApproved').single.$2,
         {

@@ -31,7 +31,7 @@ Call `client.extension.repository(url)` with `bundled` or an approved index URL.
 | `configureApproved` | Send `id`, `action` (`enable`, `disable` or `remove`), `expectedApproval` and `expectedRevision` from the reviewed installation. |
 | `credentialApproved` | Send `id`, `credential`, `expectedApproval` and `expectedRevision` from the reviewed installation. Use an empty credential only after confirming removal. |
 
-These actions return an empty object. Reload the catalog after success. A change to the installation or its credential invalidates an open confirmation even when the source digest stays the same. On a conflict, reload and ask the operator to review the new state. Never silently retry a destructive action with new review values. Older `extension.install`, `extension.configure` and `extension.credential` calls are rejected.
+These actions return an empty object. Reload the catalog after success. A change to the installation or its credential invalidates an open confirmation even when the source digest stays the same. Serverpod reports an obsolete review as HTTP 400 with the plain text `stale_extension_review`. Reload and ask the operator to review the new state. Never silently retry a destructive action with new review values. Older `extension.install`, `extension.configure` and `extension.credential` calls are rejected.
 
 Use `client.extension.invoke(id, operation, jsonEncode(input))` for [provider operations](/generated/extensions/). A store refresh returns a `snapshot` that identifies the exact catalog on which a selection was made.
 

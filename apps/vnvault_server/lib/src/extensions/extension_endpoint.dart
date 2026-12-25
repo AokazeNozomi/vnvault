@@ -20,19 +20,22 @@ class ExtensionEndpoint extends Endpoint {
   /// This older contract cannot carry the reviewed manifest and source hashes.
   /// Keep the route for older clients, but never act on an unpinned request.
   Future<String> install(Session session, String url, String id) async =>
-      throw StateError('Review the package and use admin.installApproved');
+      throw InvalidParametersException(
+        'Use admin.execute with installApproved',
+      );
 
   Future<String> configure(Session session, String id, String action) async =>
-      throw StateError(
-        'Review the installation and use admin.configureApproved',
+      throw InvalidParametersException(
+        'Use admin.execute with configureApproved',
       );
 
   Future<String> credential(
     Session session,
     String id,
     String credential,
-  ) async =>
-      throw StateError('Review the provider and use admin.credentialApproved');
+  ) async => throw InvalidParametersException(
+    'Use admin.execute with credentialApproved',
+  );
 
   Future<String> invoke(
     Session session,

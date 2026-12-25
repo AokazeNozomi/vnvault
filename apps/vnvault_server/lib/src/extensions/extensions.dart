@@ -11,6 +11,13 @@ import 'runner.dart';
 import 'store_account.dart';
 import 'transport.dart';
 
+/// Only this known conflict is safe to expose as a rejected review.
+/// Network, disk and provider failures must keep their own error paths.
+final class ExtensionReviewChanged extends StateError {
+  ExtensionReviewChanged()
+    : super('Extension changed. Review the current installation.');
+}
+
 /// The administrator approves exact repository URLs independently of content
 /// hashes. External packages additionally need host approval for each origin.
 class Extensions {
@@ -309,18 +316,19 @@ class Extensions {
     final index = await repository(url);
     final metadata = (index['extensions'] as List<Json>).singleWhere(
       (entry) => entry['id'] == id,
+      orElse: () => throw ExtensionReviewChanged(),
     );
     if ((expectedDigest != null && metadata['sha256'] != expectedDigest) ||
         (expectedApproval != null &&
             metadata['approval'] != expectedApproval)) {
-      throw StateError('Extension changed. Review the new manifest.');
+      throw ExtensionReviewChanged();
     }
     var enabled = true;
     if (await file.exists()) {
       final old = await _load(id);
       if ((expectedApproval != null || expectedRevision != null) &&
           expectedRevision != (await _review(old)).revision) {
-        throw StateError('Installation changed. Review the update again.');
+        throw ExtensionReviewChanged();
       }
       if (old['repository'] != url || old['authHost'] != metadata['authHost']) {
         throw StateError(
@@ -329,7 +337,7 @@ class Extensions {
       }
       enabled = old['enabled'] as bool;
     } else if (expectedRevision != null) {
-      throw StateError('Installation removed. Review the new installation.');
+      throw ExtensionReviewChanged();
     }
     final source = await _fetch(url, 'sources/$id.js');
     if (sha256.convert(utf8.encode(source)).toString() != metadata['sha256']) {
@@ -349,11 +357,15 @@ class Extensions {
     String? expectedApproval,
     String? expectedRevision,
   ) async {
+    if ((expectedApproval != null || expectedRevision != null) &&
+        !await _file(id, 'json').exists()) {
+      throw ExtensionReviewChanged();
+    }
     final data = await _load(id);
     if ((expectedApproval != null || expectedRevision != null) &&
         (data['approval'] != expectedApproval ||
             expectedRevision != (await _review(data)).revision)) {
-      throw StateError('Extension changed. Review the current installation.');
+      throw ExtensionReviewChanged();
     }
     return data;
   }

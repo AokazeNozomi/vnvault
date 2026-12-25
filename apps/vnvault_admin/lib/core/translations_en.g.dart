@@ -91,6 +91,9 @@ class Translations$console$en {
 	/// en: 'Extensions'
 	String get extensions => 'Extensions';
 
+	/// en: 'The extension or its credential changed. Review the current installation before trying again.'
+	String get staleExtensionReview => 'The extension or its credential changed. Review the current installation before trying again.';
+
 	/// en: 'Stores'
 	String get stores => 'Stores';
 
@@ -370,6 +373,7 @@ extension on Translations {
 			'console.coverUnavailable' => 'This preview is unavailable or has changed. Try another image or refresh.',
 			'console.coverPosition' => ({required Object current, required Object total}) => 'Image ${current} of ${total}',
 			'console.extensions' => 'Extensions',
+			'console.staleExtensionReview' => 'The extension or its credential changed. Review the current installation before trying again.',
 			'console.stores' => 'Stores',
 			'console.jobs' => 'Jobs',
 			'console.storage' => 'Storage',

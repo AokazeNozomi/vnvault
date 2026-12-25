@@ -14,7 +14,7 @@ void main() {
       await expectLater(
         endpoint.install(_Session(), url, 'metadata-vndb'),
         throwsA(
-          isA<StateError>().having(
+          isA<InvalidParametersException>().having(
             (e) => e.message,
             'migration',
             contains('installApproved'),
@@ -29,7 +29,7 @@ void main() {
       await expectLater(
         ExtensionEndpoint().credential(_Session(), 'metadata-vndb', secret),
         throwsA(
-          isA<StateError>().having(
+          isA<InvalidParametersException>().having(
             (e) => e.message,
             'migration',
             contains('credentialApproved'),
@@ -44,7 +44,7 @@ void main() {
       await expectLater(
         ExtensionEndpoint().configure(_Session(), 'metadata-vndb', action),
         throwsA(
-          isA<StateError>().having(
+          isA<InvalidParametersException>().having(
             (e) => e.message,
             'migration',
             contains('configureApproved'),

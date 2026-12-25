@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/vnvault_client.dart'
+    show ServerpodClientBadRequest;
 
 import '../../core/admin.dart';
 import '../../core/translations.g.dart';
@@ -63,6 +65,10 @@ class Brand extends StatelessWidget {
 }
 
 String reason(Object error) => switch (error) {
+  ServerpodClientBadRequest(:final message)
+      when message ==
+          ServerpodClientBadRequest('stale_extension_review').message =>
+    t.console.staleExtensionReview,
   AdminError(status: 401) => t.console.expired,
   AdminError(status: 403) =>
     'This account or browser origin does not have access.',
