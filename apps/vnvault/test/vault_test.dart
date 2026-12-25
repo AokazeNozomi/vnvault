@@ -169,21 +169,33 @@ void main() {
       );
     });
 
-    test('offline startup never mounts with an unconfirmed manager', () async {
-      await File(p.join(temp.path, 'connection.json'))
-          .writeAsString('{"server":"https://library.invalid/"}');
-      final attempt = vault.unlockOffline(password);
-      await Future<void>.delayed(Duration.zero);
-      expect(preparing.hasListener, isTrue);
-      expect(vault.session, isNull);
-      expect(runtime.locked, isTrue);
-      expect(disk.events, isNot(contains('mount')));
-      confirmOwner.complete(null);
-      await expectLater(attempt, throwsStateError);
-      await vault.lock();
-      expect(disk.events, isNot(contains('mount')));
-      expect(vault.session, isNull);
-    });
+    for (final offline in [false, true]) {
+      final mode = offline ? 'offline' : 'online';
+      test('$mode startup never mounts with an unconfirmed manager', () async {
+        await File(p.join(temp.path, 'connection.json'))
+            .writeAsString('{"server":"https://library.invalid/"}');
+        final attempt = offline
+            ? vault.unlockOffline(password)
+            : vault.unlock(password, token: token);
+        if (offline && !GameRuntime.supported) {
+          await expectLater(attempt, throwsFormatException);
+          expect(preparing.hasListener, isFalse);
+          expect(disk.events, isEmpty);
+          return;
+        }
+        final denied = expectLater(attempt, throwsStateError);
+        await Future<void>.delayed(Duration.zero);
+        expect(preparing.hasListener, isTrue);
+        expect(vault.session, isNull);
+        expect(runtime.locked, isTrue);
+        expect(disk.events, isNot(contains('mount')));
+        confirmOwner.complete(null);
+        await denied;
+        await vault.lock();
+        expect(disk.events, isNot(contains('mount')));
+        expect(vault.session, isNull);
+      });
+    }
 
     test('manual lock cancels startup even without a reply', () async {
       final attempt = vault.initialize(password, server: server, token: token);
@@ -516,6 +528,13 @@ void main() {
         executable: exe,
         prefix: Directory(p.join(temp.path, 'prefix')),
       );
+      if (!GameRuntime.supported) {
+        await expectLater(launch('game.exe'), throwsA(isA<UnsupportedError>()));
+        await vault.initialize(password, server: server, token: token);
+        await expectLater(launch('game.exe'), throwsA(isA<UnsupportedError>()));
+        expect(runtime.running, isFalse);
+        return;
+      }
       await expectLater(launch('game.exe'), throwsStateError);
       await vault.initialize(password, server: server, token: token);
       for (final exe in [

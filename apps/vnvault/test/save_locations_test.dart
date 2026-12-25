@@ -77,6 +77,9 @@ void main() {
   late Directory root;
   setUp(() {
     root = Directory.systemTemp.createTempSync('vnvault-save-locations-');
+    // macOS exposes its temporary folder through the /var symlink. Use
+    // the physical fixture path for manifests that reject linked ancestors.
+    if (Platform.isMacOS) root = Directory(root.resolveSymbolicLinksSync());
     addTearDown(() => root.deleteSync(recursive: true));
   });
 

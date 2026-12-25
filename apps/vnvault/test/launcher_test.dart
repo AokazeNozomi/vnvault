@@ -149,9 +149,13 @@ void main() {
         expect(find.text('Bright Skies'), findsOneWidget);
         expect(find.textContaining('Private'), findsNothing);
         expect(tester.takeException(), isNull);
-        // Flutter's test font shadows rasterize differently on Linux. Keep
-        // exact pixel comparisons per engine target instead of a tolerance.
-        final platform = Platform.isLinux ? 'linux/' : '';
+        // The Mac runner has the two streaming tabs. Desktop hosts also
+        // expose local games, with different font rasterization on Linux.
+        final platform = switch (Platform.operatingSystem) {
+          'macos' => 'macos/',
+          'linux' => 'linux/',
+          _ => '',
+        };
         if (!japanese) {
           await expectLater(
             find.byType(Home),
@@ -195,15 +199,25 @@ void main() {
         }
         await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonRight1);
         await tester.pumpAndSettle();
-        expect(find.text(japanese ? 'インストール済み' : 'Installed'), findsOneWidget);
-        if (japanese) {
-          await tester.tap(find.byTooltip('ダウンロード'));
+        final installed = japanese ? 'インストール済み' : 'Installed';
+        final settings = japanese ? '設定' : 'Settings';
+        if (GameRuntime.supported) {
+          expect(find.text(installed), findsOneWidget);
+          if (japanese) {
+            await tester.tap(find.byTooltip('ダウンロード'));
+            await tester.pumpAndSettle();
+            expect(find.text('ダウンロード待ちの項目はありません'), findsOneWidget);
+          }
+          await tester.tap(find.byTooltip(settings));
           await tester.pumpAndSettle();
-          expect(find.text('ダウンロード待ちの項目はありません'), findsOneWidget);
+        } else {
+          expect(find.byTooltip(installed), findsNothing);
+          expect(
+            find.byTooltip(japanese ? 'ダウンロード' : 'Downloads'),
+            findsNothing,
+          );
         }
-        await tester.tap(find.byTooltip(japanese ? '設定' : 'Settings'));
-        await tester.pumpAndSettle();
-        expect(find.text(japanese ? '設定' : 'Settings'), findsOneWidget);
+        expect(find.text(settings), findsOneWidget);
         if (japanese) expect(find.text('透明度を下げる'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
