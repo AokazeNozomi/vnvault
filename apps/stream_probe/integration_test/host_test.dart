@@ -15,7 +15,9 @@ void main() {
   testWidgets('remote video decodes, forwards input and reconnects', (
     tester,
   ) async {
-    probe.main();
+    probe.main([
+      if (Platform.environment['VNVAULT_TEST_60_FPS'] == '1') '--60-fps',
+    ]);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Connect to Selkies'));
     await tester.pumpAndSettle();

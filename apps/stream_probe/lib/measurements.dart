@@ -7,16 +7,24 @@ import 'package:gstreamer_flutter/selkies_player.dart';
 /// Each recording belongs to a single test connection. The probe never
 /// receives a media buffer, controller event or endpoint through this API.
 final class ProbeRecording {
-  ProbeRecording(this.directory, {required this.audio});
+  ProbeRecording(
+    this.directory, {
+    required this.audio,
+    this.frameRate = SelkiesFrameRate.fps30,
+  });
 
-  static ProbeRecording? fromEnvironment({required bool audio}) {
+  static ProbeRecording? fromEnvironment({
+    required bool audio,
+    SelkiesFrameRate frameRate = SelkiesFrameRate.fps30,
+  }) {
     final path = Platform.environment['VNVAULT_PROBE_DIRECTORY'];
     if (path == null || path.isEmpty) return null;
-    return ProbeRecording(Directory(path), audio: audio);
+    return ProbeRecording(Directory(path), audio: audio, frameRate: frameRate);
   }
 
   final Directory directory;
   final bool audio;
+  final SelkiesFrameRate frameRate;
   final _samples = Queue<PlaybackSample>();
   static const maxSamples = 2400;
   var _discarded = 0;
@@ -48,6 +56,7 @@ final class ProbeRecording {
         jsonEncode({
           'version': 1,
           'audio': audio,
+          'requestedFps': frameRate.fps,
           'discardedSamples': _discarded,
           'samples': _samples.toList(),
         }),

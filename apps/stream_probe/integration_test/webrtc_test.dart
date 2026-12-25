@@ -33,7 +33,13 @@ Future<void> _attach(
   String? ended;
   var status = '';
   final audio = Platform.environment['VNVAULT_TEST_NO_AUDIO'] != '1';
-  final recording = ProbeRecording.fromEnvironment(audio: audio);
+  final rate = Platform.environment['VNVAULT_TEST_60_FPS'] == '1'
+      ? SelkiesFrameRate.fps60
+      : SelkiesFrameRate.fps30;
+  final recording = ProbeRecording.fromEnvironment(
+    audio: audio,
+    frameRate: rate,
+  );
   final samples = <PlaybackSample>[];
   await tester.pumpWidget(
     Directionality(
@@ -44,6 +50,7 @@ Future<void> _attach(
         password: Platform.environment['SELKIES_PASSWORD'] ?? '',
         token: token,
         webRtc: true,
+        frameRate: rate,
         audio: audio,
         onStatus: (value) => status = value,
         onSample: (sample) {

@@ -116,6 +116,7 @@
   "violentImages": "Violent imagery",
   "remotePlay": "Remote play",
   "preferWebRtc": "Use WebRTC instead of WebSockets",
+  "highFrameRate": "Request 60 fps instead of 30",
   "softwareDecode": "Use software decoding",
   "localPlay": "Local play",
   "syncAutomatically": "Synchronize saves on launch and exit",

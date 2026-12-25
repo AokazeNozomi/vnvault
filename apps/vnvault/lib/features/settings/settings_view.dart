@@ -103,6 +103,11 @@ class SettingsView extends ConsumerWidget {
           p.webRtc,
           (v) => update((current) => current.copyWith(webRtc: v)),
         ),
+        toggle(
+          context.t.highFrameRate,
+          p.highFrameRate,
+          (v) => update((current) => current.copyWith(highFrameRate: v)),
+        ),
         if (!p.webRtc)
           toggle(
             context.t.softwareDecode,

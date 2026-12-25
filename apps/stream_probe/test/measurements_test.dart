@@ -55,10 +55,40 @@ void main() {
       expect(summary['firstVideoSampleMs'], isNull);
       expect(summary['external'], isNull);
       expect(summary['audioRequested'], isFalse);
+      expect(summary['requestedFps'], 30);
+      expect(summary['meanDecodedFps'], 30);
       expect(summary['peakQueuedAudio'], ProbeRecording.maxSamples + 3);
       expect(summary['meanKbps'], 16);
     },
   );
+
+  test('requested rate stays independent of actual decode rate', () async {
+    final dir = await Directory.systemTemp.createTemp('vnvault-rate-');
+    addTearDown(() => dir.delete(recursive: true));
+    final recording =
+        ProbeRecording(dir, audio: false, frameRate: SelkiesFrameRate.fps60)
+          ..add(_sample(1))
+          ..add(_sample(2));
+    final file = (await recording.finish())!;
+    final trace = jsonDecode(await file.readAsString()) as Map<String, Object?>;
+    final report = summarize(trace);
+    expect(report['requestedFps'], 60);
+    expect(report['meanDecodedFps'], 30);
+    for (final invalid in [null, '60', 60.0, 120, -1]) {
+      trace['requestedFps'] = invalid;
+      expect(() => summarize(trace), throwsFormatException);
+    }
+  });
+
+  test('legacy traces and missing or reset counters stay unknown', () {
+    final trace = _trace();
+    final samples = trace['samples']! as List<Map<String, Object?>>;
+    expect(summarize(trace)['requestedFps'], isNull);
+    for (final value in [null, 0]) {
+      samples[1]['decodedFrames'] = value;
+      expect(summarize(trace)['meanDecodedFps'], isNull);
+    }
+  });
 
   test('an empty or misconfigured recording cannot create a file', () async {
     final recording = ProbeRecording(Directory('.'), audio: true);

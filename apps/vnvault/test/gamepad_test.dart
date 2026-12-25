@@ -69,7 +69,10 @@ class _Client extends Fake implements Client {
 }
 
 class _Session extends Fake implements LibraryConnection {
-  _Session({this.online = false});
+  _Session({
+    this.online = false,
+    this.preferences = const Preferences(solid: true),
+  });
   @override
   final bool online;
   @override
@@ -77,7 +80,7 @@ class _Session extends Fake implements LibraryConnection {
   @override
   final origin = Uri.parse('https://example.invalid');
   @override
-  final preferences = const Preferences(solid: true);
+  final Preferences preferences;
   @override
   final runtime = GameRuntime();
   @override
@@ -326,7 +329,10 @@ void main() {
   testWidgets(
     'Stream picker, detachment while connecting, and retry need no pointer',
     (tester) async {
-      final session = _Session(online: true);
+      final session = _Session(
+        online: true,
+        preferences: const Preferences(solid: true, highFrameRate: true),
+      );
       const channel = MethodChannel('gstreamer_flutter/player');
       final messenger = tester.binding.defaultBinaryMessenger;
       final decoder = Completer<Map<String, Object>>();
@@ -342,6 +348,8 @@ void main() {
       expect(find.text('Stream · Desk'), findsOneWidget);
       await _press(tester, _Key.gameButtonA);
       expect(find.byType(SelkiesPlayer), findsOneWidget);
+      SelkiesPlayer player() => tester.widget(find.byType(SelkiesPlayer));
+      expect(player().frameRate, SelkiesFrameRate.fps60);
       await _press(tester, _Key.gameButtonSelect);
       await tester.pumpAndSettle();
       expect(find.byType(SelkiesPlayer), findsNothing);
@@ -355,6 +363,7 @@ void main() {
       await _press(tester, _Key.enter);
       await _press(tester, _Key.enter);
       expect(find.byType(SelkiesPlayer), findsOneWidget);
+      expect(player().frameRate, SelkiesFrameRate.fps60);
       await tester.sendKeyDownEvent(_Key.shiftLeft);
       await _press(tester, _Key.escape);
       await tester.sendKeyUpEvent(_Key.shiftLeft);

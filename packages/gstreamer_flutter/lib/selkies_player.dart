@@ -8,6 +8,8 @@ import 'src/playback_sample.dart';
 import 'src/remote_input.dart';
 import 'src/web_rtc.dart';
 
+export 'package:selkies_dart/selkies_dart.dart' show SelkiesFrameRate;
+
 export 'src/playback_sample.dart' show PlaybackSample;
 export 'src/remote_input.dart' show RemoteInput;
 
@@ -24,6 +26,7 @@ class SelkiesPlayer extends StatefulWidget {
     this.webRtc = false,
     this.software = false,
     this.audio = true,
+    this.frameRate = SelkiesFrameRate.fps30,
     this.onStatus,
     this.onSample,
   });
@@ -34,6 +37,7 @@ class SelkiesPlayer extends StatefulWidget {
   final bool webRtc;
   final bool software;
   final bool audio;
+  final SelkiesFrameRate frameRate;
   final ValueChanged<String> onDisconnected;
   final ValueChanged<String>? onStatus;
 
@@ -79,7 +83,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
   Future<void> _connect() async {
     try {
       if (widget.webRtc) {
-        final rtc = RtcStream();
+        final rtc = RtcStream(frameRate: widget.frameRate);
         _rtc = rtc;
         await rtc.open(
           widget.endpoint,
@@ -114,6 +118,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
         username: widget.username,
         password: widget.password,
         audio: widget.audio,
+        frameRate: widget.frameRate,
         accept: (packet) =>
             !_stopped &&
             switch (packet) {

@@ -11,7 +11,12 @@ import 'remote_view.dart';
 void main([List<String> arguments = const []]) => runApp(
   MaterialApp(
     debugShowCheckedModeBanner: false,
-    home: StreamProbe(checkSoftware: arguments.contains('--check-software')),
+    home: StreamProbe(
+      checkSoftware: arguments.contains('--check-software'),
+      frameRate: arguments.contains('--60-fps')
+          ? SelkiesFrameRate.fps60
+          : SelkiesFrameRate.fps30,
+    ),
   ),
 );
 
@@ -32,8 +37,13 @@ Future<int> probe(PacketPlayer player) async {
 }
 
 class StreamProbe extends StatefulWidget {
-  const StreamProbe({super.key, this.checkSoftware = false});
+  const StreamProbe({
+    super.key,
+    this.checkSoftware = false,
+    this.frameRate = SelkiesFrameRate.fps30,
+  });
   final bool checkSoftware;
+  final SelkiesFrameRate frameRate;
   @override
   State<StreamProbe> createState() => _StreamProbeState();
 }
@@ -63,8 +73,11 @@ class _StreamProbeState extends State<StreamProbe> {
     try {
       await previous?.close();
       if (!mounted) return;
-      await Navigator.of(context)
-          .push<void>(MaterialPageRoute(builder: (_) => const RemoteView()));
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => RemoteView(frameRate: widget.frameRate),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

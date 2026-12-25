@@ -31,6 +31,7 @@ When the runtime supplies logical gamepad buttons, use the shoulders to change s
 - In a standard profile, Installed offers a separate button for reading installed Steam games and opening them with Steam. VNVault does not edit the Steam library.
 - Stream starts a game on an available host. Close the player, press Select or use Shift+Escape to detach, including while the decoder is starting. The library shows Resume for the first suspended game it can match. Open a title and select Stream to see other sessions or stop a game. Taking over a running or connecting session requires confirmation. If the session changes, refresh the library and try again.
 - Choose WebRTC only if the host is configured for that transport. WebSocket playback uses native GStreamer. Use software decoding if the local hardware decoder is unavailable.
+- Under **Settings → Remote play**, enable **Request 60 fps instead of 30** to try faster responses on a stable connection. It applies to the next stream or resume on either transport. Higher rates can increase network use and power draw. The host can limit the actual rate. Leave this off for the 30 fps default.
 
 ## Experimental iPhone and iPad build
 

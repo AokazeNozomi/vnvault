@@ -519,6 +519,9 @@ Future<String?> _playRemote(
           token: label(result['token']),
           webRtc: l.prefs.webRtc,
           software: l.prefs.software,
+          frameRate: l.prefs.highFrameRate
+              ? SelkiesFrameRate.fps60
+              : SelkiesFrameRate.fps30,
         ),
       ),
     );
@@ -534,10 +537,12 @@ class _Player extends StatelessWidget {
     required this.token,
     required this.webRtc,
     required this.software,
+    required this.frameRate,
   });
   final Uri endpoint;
   final String token;
   final bool webRtc, software;
+  final SelkiesFrameRate frameRate;
   @override
   Widget build(BuildContext context) {
     void exit([bool lost = false]) {
@@ -565,6 +570,7 @@ class _Player extends StatelessWidget {
                 token: token,
                 webRtc: webRtc,
                 software: software,
+                frameRate: frameRate,
                 onDisconnected: (_) => exit(true),
               ),
               Align(

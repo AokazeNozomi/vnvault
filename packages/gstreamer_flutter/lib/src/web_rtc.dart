@@ -63,6 +63,8 @@ final class DesktopVideoBinding {
 
 /// A receive-only peer. It never requests camera or microphone access.
 final class RtcStream {
+  RtcStream({required this.frameRate});
+  final SelkiesFrameRate frameRate;
   final _renderer = RTCVideoRenderer();
   DesktopVideoBinding? _desktop;
   final _audioProbe = LinuxAudioProbe();
@@ -268,7 +270,7 @@ final class RtcStream {
       if (state == RTCDataChannelState.RTCDataChannelOpen && !opened) {
         opened = true;
         if (!_secure) controls.grant(true);
-        _send('SETTINGS,{"displayId":"primary","framerate":30}');
+        _send(selkiesVideoSettings(webRtc: true, frameRate: frameRate));
         _send('r,1280x800');
         _send('START_VIDEO');
       } else if (state == RTCDataChannelState.RTCDataChannelClosed) {

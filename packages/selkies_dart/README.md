@@ -1,8 +1,10 @@
 # selkies_dart
 
-This Dart library connects to Selkies 2.3.1 using WebSockets, requests 1280×800 H.264 at 30 fps and parses full-frame H.264 and stereo Opus. It has no Flutter dependency.
+This Dart library connects to Selkies 2.3.1 using WebSockets, requests 1280×800 H.264 at 30 fps by default and parses full-frame H.264 and stereo Opus. It has no Flutter dependency.
 
 ## Connect
+
+Pass `frameRate: SelkiesFrameRate.fps60` to `SelkiesSession.connect` to request 60 fps. A WebRTC peer can send `selkiesVideoSettings(webRtc: true, frameRate: rate)` over its control channel when it opens. The host may enforce a lower rate.
 
 Use `SelkiesSession.connect` with the full `wss://host/api/websockets` endpoint, a session token or Basic credentials and a synchronous `accept` callback. For local tests only, plain WebSockets are accepted on numeric loopback addresses. Redirects, query parameters, URL credentials and fragments are rejected. Never use a server master token as a session token.
 

@@ -43,6 +43,13 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
     opt: true,
     def: false,
   );
+  static bool _$highFrameRate(Preferences v) => v.highFrameRate;
+  static const Field<Preferences, bool> _f$highFrameRate = Field(
+    'highFrameRate',
+    _$highFrameRate,
+    opt: true,
+    def: false,
+  );
   static bool _$software(Preferences v) => v.software;
   static const Field<Preferences, bool> _f$software = Field(
     'software',
@@ -140,6 +147,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
     #grid: _f$grid,
     #solid: _f$solid,
     #webRtc: _f$webRtc,
+    #highFrameRate: _f$highFrameRate,
     #software: _f$software,
     #spoiler: _f$spoiler,
     #sexual: _f$sexual,
@@ -160,6 +168,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
       grid: data.dec(_f$grid),
       solid: data.dec(_f$solid),
       webRtc: data.dec(_f$webRtc),
+      highFrameRate: data.dec(_f$highFrameRate),
       software: data.dec(_f$software),
       spoiler: data.dec(_f$spoiler),
       sexual: data.dec(_f$sexual),
@@ -240,6 +249,7 @@ abstract class PreferencesCopyWith<$R, $In extends Preferences, $Out>
     bool? grid,
     bool? solid,
     bool? webRtc,
+    bool? highFrameRate,
     bool? software,
     int? spoiler,
     int? sexual,
@@ -270,6 +280,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
     bool? grid,
     bool? solid,
     bool? webRtc,
+    bool? highFrameRate,
     bool? software,
     int? spoiler,
     int? sexual,
@@ -288,6 +299,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
       if (grid != null) #grid: grid,
       if (solid != null) #solid: solid,
       if (webRtc != null) #webRtc: webRtc,
+      if (highFrameRate != null) #highFrameRate: highFrameRate,
       if (software != null) #software: software,
       if (spoiler != null) #spoiler: spoiler,
       if (sexual != null) #sexual: sexual,
@@ -308,6 +320,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
     grid: data.get(#grid, or: $value.grid),
     solid: data.get(#solid, or: $value.solid),
     webRtc: data.get(#webRtc, or: $value.webRtc),
+    highFrameRate: data.get(#highFrameRate, or: $value.highFrameRate),
     software: data.get(#software, or: $value.software),
     spoiler: data.get(#spoiler, or: $value.spoiler),
     sexual: data.get(#sexual, or: $value.sexual),

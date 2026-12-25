@@ -4,6 +4,8 @@ Install the [native prerequisites](../../packages/gstreamer_flutter/README.md), 
 
 WebSockets are the default. The WebRTC option connects to the signaling endpoint on the same host. The probe never switches the server's transport. For remote playback use TLS. The probe permits plaintext only on numeric loopback addresses.
 
+The probe requests 30 fps. Launch the packaged probe with `--60-fps` for a 60 fps request, or set `VNVAULT_TEST_60_FPS=1` before running either live integration test. The connection screen shows the requested rate. Keep the host configuration fixed and allow both rates when comparing them.
+
 For disposable hosts with audio disabled, set `VNVAULT_TEST_NO_AUDIO=1` before either live integration test. This records a video-only run. Leave the variable unset for audio verification. Linux WebRTC still requires a working PulseAudio or PipeWire Pulse service.
 
 ## Reproducible checks
@@ -37,6 +39,8 @@ Use the same host, device, screen size and access point. Repeat a still scene, s
 Measure input-to-display delay and audio/video drift against a shared external reference. Repeat with each supported host audio frame duration. Record the decoder, display refresh, signal strength, interruptions and device power draw. Keep all recordings and logs free of credentials and private media. The live status counters alone cannot establish latency or lip sync.
 
 ### Capturing comparison data
+
+The report separates `requestedFps` from `meanDecodedFps`, which counts decoded frames per second between the first and last retained samples. A host cap or a still image may lower the latter. Older recordings omit the requested rate. Missing or reset decode counters give an unknown mean. These figures do not measure panel refresh or end-to-end delay.
 
 1. Set `VNVAULT_PROBE_DIRECTORY` to an existing, private absolute directory outside the checkout. Leave it unset for normal use. Only the probe writes measurements. The launcher keeps no log.
 2. Connect to a disposable session in the probe. Run one workload at a fixed resolution and disconnect. Repeat on the other transport using the same host, access point, display and controller. Repeat for each supported Opus frame duration. The Windows live integration tests also write recordings when the variable is set.

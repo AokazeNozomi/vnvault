@@ -103,12 +103,52 @@ void main() {
       );
       final json = jsonDecode(received[1].substring(9)) as Map<String, dynamic>;
       expect(json['encoder'], 'h264enc');
+      expect(json['framerate'], 30);
       session.close();
       session.close();
       expect(session.hasInput, isFalse);
       expect(await session.done, 'Disconnected');
     },
   );
+
+  test('60 fps preserves the WebSocket codec and display options', () async {
+    final settings = Completer<String>();
+    host.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((dynamic msg) {
+        if (msg is String && msg.startsWith('SETTINGS,')) {
+          settings.complete(msg);
+        }
+      });
+    });
+    final session = await SelkiesSession.connect(
+      endpoint,
+      frameRate: SelkiesFrameRate.fps60,
+      accept: (_) => true,
+    );
+    addTearDown(session.close);
+    expect(jsonDecode((await settings.future).substring(9)), {
+      'displayId': 'primary',
+      'initialClientWidth': 1280,
+      'initialClientHeight': 800,
+      'framerate': 60,
+      'encoder': 'h264enc',
+      'video_fullcolor': false,
+      'video_10bit': false,
+      'audioRedundancy': false,
+    });
+  });
+
+  test('WebRTC leaves codec and resolution negotiation to the peer', () {
+    for (final rate in SelkiesFrameRate.values) {
+      final message = selkiesVideoSettings(webRtc: true, frameRate: rate);
+      expect(message, startsWith('SETTINGS,'));
+      expect(jsonDecode(message.substring(9)), {
+        'displayId': 'primary',
+        'framerate': rate.fps,
+      });
+    }
+  });
 
   test(
     'secure sessions honor grants, recover at keyframes and interleave Opus',

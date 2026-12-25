@@ -17,6 +17,11 @@ Map<String, Object?> summarize(
     throw const FormatException('Expected at least two version 1 samples');
   }
   final samples = raw.cast<Map<String, Object?>>();
+  final requested = trace['requestedFps'];
+  if (trace.containsKey('requestedFps') &&
+      (requested is! int || !const {30, 60}.contains(requested))) {
+    throw const FormatException('Expected a 30 or 60 fps request');
+  }
   final first = samples.first;
   final transport = first['transport'];
   if (transport != 'webrtc' && transport != 'websocket') {
@@ -54,9 +59,11 @@ Map<String, Object?> summarize(
   }
 
   final bytes = delta('receivedBytes');
+  final frames = delta('decodedFrames');
   return {
     'transport': transport,
     'audioRequested': trace['audio'],
+    'requestedFps': requested,
     'width': first['width'],
     'height': first['height'],
     'decoder': samples.last['decoder'],
@@ -67,7 +74,8 @@ Map<String, Object?> summarize(
         : null,
     'sampleWindowMs': duration,
     'meanKbps': bytes == null ? null : bytes * 8 / duration,
-    'decodedFrames': delta('decodedFrames'),
+    'decodedFrames': frames,
+    'meanDecodedFps': frames == null ? null : frames * 1000 / duration,
     'droppedVideoFrames': delta('droppedVideoFrames'),
     if (transport == 'websocket') ...{
       'droppedAudioPackets': delta('droppedAudioPackets'),

@@ -43,6 +43,34 @@ final class _UpgradeClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Requested capture rate. The host can enforce a different limit.
+enum SelkiesFrameRate {
+  fps30(30),
+  fps60(60);
+
+  const SelkiesFrameRate(this.fps);
+  final int fps;
+}
+
+/// The WebRTC peer negotiates its own codec and sets the resolution separately.
+String selkiesVideoSettings({
+  required bool webRtc,
+  required SelkiesFrameRate frameRate,
+}) {
+  final settings = jsonEncode({
+    'displayId': 'primary',
+    if (!webRtc) ...{'initialClientWidth': 1280, 'initialClientHeight': 800},
+    'framerate': frameRate.fps,
+    if (!webRtc) ...{
+      'encoder': 'h264enc',
+      'video_fullcolor': false,
+      'video_10bit': false,
+      'audioRedundancy': false,
+    },
+  });
+  return 'SETTINGS,$settings';
+}
+
 /// Open a fresh controller connection and decoder for each attachment.
 final class SelkiesSession {
   SelkiesSession._(
@@ -50,6 +78,7 @@ final class SelkiesSession {
     this._accept,
     this._audio,
     this._secure,
+    SelkiesFrameRate frameRate,
     Duration startupTimeout,
     this._keyframeTimeout,
   ) {
@@ -62,17 +91,7 @@ final class SelkiesSession {
       onDone: () => _finish('Host disconnected'),
     );
     _socket.add('_frag,1');
-    final settings = jsonEncode({
-      'displayId': 'primary',
-      'initialClientWidth': 1280,
-      'initialClientHeight': 800,
-      'framerate': 30,
-      'encoder': 'h264enc',
-      'video_fullcolor': false,
-      'video_10bit': false,
-      'audioRedundancy': false,
-    });
-    _socket.add('SETTINGS,$settings');
+    _socket.add(selkiesVideoSettings(webRtc: false, frameRate: frameRate));
     _socket.add(_audio ? 'START_AUDIO' : 'STOP_AUDIO');
     _waitForKeyframe(startupTimeout);
     _tick = Timer.periodic(
@@ -94,6 +113,7 @@ final class SelkiesSession {
     String username = '',
     String password = '',
     bool audio = true,
+    SelkiesFrameRate frameRate = SelkiesFrameRate.fps30,
     Duration startupTimeout = defaultStartupTimeout,
     Duration keyframeTimeout = const Duration(seconds: 15),
     SelkiesConnectionAttempt? attempt,
@@ -117,6 +137,7 @@ final class SelkiesSession {
       accept,
       audio,
       token.isNotEmpty,
+      frameRate,
       startupTimeout,
       keyframeTimeout,
     );

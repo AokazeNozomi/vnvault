@@ -7,7 +7,9 @@ import 'package:gstreamer_flutter/selkies_player.dart';
 import 'measurements.dart';
 
 class RemoteView extends StatefulWidget {
-  const RemoteView({super.key});
+  const RemoteView({super.key, required this.frameRate});
+
+  final SelkiesFrameRate frameRate;
 
   @override
   State<RemoteView> createState() => _RemoteViewState();
@@ -38,7 +40,10 @@ class _RemoteViewState extends State<RemoteView> {
     _secret.clear();
     setState(() {
       _status = 'Connecting…';
-      _recording = ProbeRecording.fromEnvironment(audio: _audio);
+      _recording = ProbeRecording.fromEnvironment(
+        audio: _audio,
+        frameRate: widget.frameRate,
+      );
       _player = SelkiesPlayer(
         key: UniqueKey(),
         endpoint: uri,
@@ -47,6 +52,7 @@ class _RemoteViewState extends State<RemoteView> {
         token: _token ? password : '',
         audio: _audio,
         webRtc: _webRtc,
+        frameRate: widget.frameRate,
         software: _software,
         onSample: _recording?.add,
         onStatus: (message) => setState(() => _status = message),
@@ -96,7 +102,17 @@ class _RemoteViewState extends State<RemoteView> {
       },
       child: Scaffold(
         backgroundColor: const Color(0xff10151d),
-        appBar: !_busy ? AppBar(title: const Text('Connect to Selkies')) : null,
+        appBar: !_busy
+            ? AppBar(
+                title: const Text('Connect to Selkies'),
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 16),
+                    child: Text('${widget.frameRate.fps} fps requested'),
+                  ),
+                ],
+              )
+            : null,
         body: SafeArea(
           child: !_busy
               ? _form()

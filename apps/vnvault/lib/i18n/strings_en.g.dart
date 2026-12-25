@@ -393,6 +393,9 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Use WebRTC instead of WebSockets'
 	String get preferWebRtc => 'Use WebRTC instead of WebSockets';
 
+	/// en: 'Request 60 fps instead of 30'
+	String get highFrameRate => 'Request 60 fps instead of 30';
+
 	/// en: 'Use software decoding'
 	String get softwareDecode => 'Use software decoding';
 
@@ -591,6 +594,7 @@ extension on Translations {
 			'violentImages' => 'Violent imagery',
 			'remotePlay' => 'Remote play',
 			'preferWebRtc' => 'Use WebRTC instead of WebSockets',
+			'highFrameRate' => 'Request 60 fps instead of 30',
 			'softwareDecode' => 'Use software decoding',
 			'localPlay' => 'Local play',
 			'syncAutomatically' => 'Synchronize saves on launch and exit',

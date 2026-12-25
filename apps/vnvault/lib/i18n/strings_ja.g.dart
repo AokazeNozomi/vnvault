@@ -155,6 +155,7 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get violentImages => '暴力描写のある画像';
 	@override String get remotePlay => 'リモートプレイ';
 	@override String get preferWebRtc => 'WebSocket の代わりに WebRTC を使う';
+	@override String get highFrameRate => '30 fps の代わりに 60 fps をリクエストする';
 	@override String get softwareDecode => 'ソフトウェアデコードを使う';
 	@override String get localPlay => 'ローカルプレイ';
 	@override String get syncAutomatically => '起動時と終了時にセーブデータを同期';
@@ -308,6 +309,7 @@ extension on TranslationsJa {
 			'violentImages' => '暴力描写のある画像',
 			'remotePlay' => 'リモートプレイ',
 			'preferWebRtc' => 'WebSocket の代わりに WebRTC を使う',
+			'highFrameRate' => '30 fps の代わりに 60 fps をリクエストする',
 			'softwareDecode' => 'ソフトウェアデコードを使う',
 			'localPlay' => 'ローカルプレイ',
 			'syncAutomatically' => '起動時と終了時にセーブデータを同期',
