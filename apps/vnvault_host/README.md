@@ -59,6 +59,8 @@ See [Linux setup](../../docs/linux.md) for prefix checks. Verify the process tre
 
 ## Standalone verification setup
 
+On Linux, run `dart test test/host_lifecycle_test.dart` from `apps/vnvault_server` in the resolved workspace. The test launches the agent and a disposable process tree. It drops the viewer, resumes the same game, then restarts the broker or expires its lease. It checks credential revocation, process cleanup, offline save preservation and restoration from a durable revision. The display and RPC routes use loopback fixtures and the save ledger is in memory. No running service or library is required.
+
 The separate `bin/local_game.dart` entrypoint is for the Linux desktop launcher. It inherits the launcher's approved environment, takes executable and arguments separately, and reports `ready` after spawning. A bootstrapper may exit before its game. The worker stays alive until all descendants finish, the launcher closes its private pipe or it requests `stop`. Only a verified cleanup emits `stopped` with exit code zero. The `failed` response means process creation itself failed. Any unexplained worker death leaves cleanup unconfirmed.
 
 To exercise Wine without a game or streaming service, run `xvfb-run -a dart run tool/check_wine.dart` from this directory on a disposable Linux desktop with Wine, Xvfb, Xauth and xwininfo. The check creates a temporary Wine prefix, opens Wine's editor, inspects the editor and its helpers independently through procfs, resumes and closes it, then checks for surviving processes. Verify each game's audio and graphics separately.
