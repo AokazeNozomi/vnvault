@@ -18,7 +18,7 @@ On Windows, run the following commands from the repository root in PowerShell 7 
 
 The [test script](../../tool/test-stream-windows.ps1) copies only the plugins in the [release manifest](../../tool/package-runtime.json) into a temporary directory and uses a fresh registry. This avoids a startup stall observed when scanning the full SDK. It restores the shell settings on exit. Tests still use the SDK libraries. The [package checks](../../tool/package-desktop.md) independently check the extracted release.
 
-The Windows playback check also builds a [native color test](../../packages/gstreamer_flutter/test/native/color_range_test.cc) that reads the same RGBA frames as the Flutter texture. It checks D3D11 and software decoding against limited-range, full-range and unspecified H.264 metadata using in-memory variants of the bundled color bars. The test executable stays outside the app bundle.
+The Windows playback check also builds a [native color test](../../packages/gstreamer_flutter/test/native/color_range_test.cc) that reads the same RGBA frames as the Flutter texture. It checks D3D11 and software decoding against limited-range, full-range and unspecified H.264 metadata using in-memory variants of the bundled color bars. The four variants with explicit one-slot buffering must display after a single access unit without another packet or end-of-stream. The test also verifies the exact header change and unchanged caller bytes. The test executable stays outside the app bundle.
 
 The script resolves locked dependencies in the probe and uses the [verified WebRTC SDK](../../tool/package-webrtc.ps1) if `FLUTTER_WEBRTC_LIBWEBRTC_DIR` is unset. For concurrent builds, resolve the probe first, set that variable to an existing verified SDK and add `-NoPub`.
 

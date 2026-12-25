@@ -1,6 +1,7 @@
 #include "player.h"
 #if defined(_WIN32) || defined(__linux__)
 #include "h264_color.h"
+#include "h264_latency.h"
 #endif
 #include <atomic>
 #include <cstring>
@@ -84,6 +85,7 @@ std::string Player::Start(bool audio, bool software, std::function<void()> notif
   }
   video_ = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline_), "video"));
 #if defined(_WIN32) || defined(__linux__)
+  if (!software) headers_ = gst_h264_nal_parser_new();
   {
     auto* decoder = gst_bin_get_by_name(GST_BIN(pipeline_), "decoder");
     auto* input = gst_element_get_static_pad(decoder, "sink");
@@ -125,6 +127,10 @@ void Player::Stop() {
   gst_clear_object(&audio_);
   gst_clear_object(&video_);
   gst_clear_object(&pipeline_);
+#if defined(_WIN32) || defined(__linux__)
+  if (headers_) gst_h264_nal_parser_free(headers_);
+  headers_ = nullptr;
+#endif
   notify_ = nullptr;
   std::lock_guard<std::mutex> lock(frame_lock_);
   frame_.reset();
@@ -152,7 +158,18 @@ int Player::Push(bool audio, const uint8_t* bytes, int length, int64_t timestamp
   if (gst_app_src_get_current_level_buffers(src) >= (audio ? 12u : 4u)) return 1;
   GstBuffer* buffer = gst_buffer_new_allocate(nullptr, static_cast<gsize>(length), nullptr);
   if (!buffer) return -3;
-  gst_buffer_fill(buffer, 0, bytes, static_cast<gsize>(length));
+  GstMapInfo packet{};
+  if (!gst_buffer_map(buffer, &packet, GST_MAP_WRITE)) {
+    gst_buffer_unref(buffer);
+    return -3;
+  }
+  std::memcpy(packet.data, bytes, static_cast<gsize>(length));
+#if defined(_WIN32) || defined(__linux__)
+  if (headers_ && !audio) {
+    AllowLiveH264Output(headers_, packet.data, static_cast<guint>(length));
+  }
+#endif
+  gst_buffer_unmap(buffer, &packet);
   if (timestamp_us >= 0) GST_BUFFER_PTS(buffer) = static_cast<GstClockTime>(timestamp_us) * GST_USECOND;
   return gst_app_src_push_buffer(src, buffer) == GST_FLOW_OK ? 0 : -3;
 }

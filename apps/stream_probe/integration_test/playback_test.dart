@@ -29,25 +29,31 @@ void main() {
         }
       },
     );
+    testWidgets(
+      'a single ${software ? 'software' : 'hardware'} keyframe displays without more packets',
+      (tester) async {
+        final player = await PacketPlayer.open(
+          software: software,
+          audio: false,
+        );
+        try {
+          final bars = await rootBundle.load('assets/bars.h264');
+          final bytes = Uint8List.sublistView(bars);
+          final original = Uint8List.fromList(bytes);
+          expect(player.pushVideo(bytes), isTrue);
+          final wait = Stopwatch()..start();
+          while (await player.decodedFrames == 0 &&
+              wait.elapsed < const Duration(seconds: 5)) {
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          }
+          expect(await player.decodedFrames, 1);
+          expect(bytes, orderedEquals(original));
+        } finally {
+          await player.close();
+        }
+      },
+    );
   }
-
-  testWidgets('a single software keyframe displays without more packets', (
-    tester,
-  ) async {
-    final player = await PacketPlayer.open(software: true, audio: false);
-    try {
-      final bars = await rootBundle.load('assets/bars.h264');
-      expect(player.pushVideo(Uint8List.sublistView(bars)), isTrue);
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (await player.decodedFrames == 0 &&
-          DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-      }
-      expect(await player.decodedFrames, 1);
-    } finally {
-      await player.close();
-    }
-  });
 
   // One full-band stereo CELT frame per packet (RFC 6716 section 3.1).
   // The payload decodes to silence at each supported duration.

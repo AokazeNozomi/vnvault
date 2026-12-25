@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32) || defined(__linux__)
+struct _GstH264NalParser;
+#endif
+
 namespace streaming {
 struct Frame {
   Frame() = default;
@@ -53,6 +57,9 @@ class Player {
   GstAppSrc* video_ = nullptr;
   GstAppSrc* audio_ = nullptr;
   GstAppSink* sink_ = nullptr;
+#if defined(_WIN32) || defined(__linux__)
+  _GstH264NalParser* headers_ = nullptr;
+#endif
   std::function<void()> notify_;
   mutable std::mutex frame_lock_;
   int64_t count_ = 0;

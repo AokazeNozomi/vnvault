@@ -47,6 +47,43 @@ void main() {
     });
   }
 
+  testWidgets('a picture already in flight does not hide the new page', (
+    tester,
+  ) async {
+    frame(0);
+    frame(600, presses: 1);
+    await tester.pump(const Duration(milliseconds: 22));
+    frame(622, presses: 1);
+    await tester.pump(const Duration(milliseconds: 69));
+    expect(probes, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(probes, 1);
+    expect(refresh.afterPress, isTrue);
+    expect(
+      refresh.needed(accepted: 3, decoded: 2, idleMs: 70, early: true),
+      isTrue,
+    );
+    expect(
+      refresh.needed(accepted: 3, decoded: 3, idleMs: 70, early: true),
+      isFalse,
+    );
+    refresh.requested(1);
+    frame(702, presses: 1);
+    frame(724, presses: 1);
+    await tester.pump(const Duration(seconds: 3));
+    expect(probes, 1);
+  });
+
+  testWidgets('decoder recovery ends a pending page check', (tester) async {
+    frame(0);
+    frame(100, presses: 1);
+    frame(110, presses: 1, recovering: true);
+    frame(130, presses: 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(refresh.afterPress, isFalse);
+    expect(probes, 0);
+  });
+
   test('one buffered picture after progress can hide a dialogue change', () {
     expect(needed(decoded: 0), isFalse);
     expect(needed(decoded: 9), isFalse);

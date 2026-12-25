@@ -1,5 +1,6 @@
 #include "player.h"
 #include "h264_color.h"
+#include "h264_latency.h"
 
 #include <chrono>
 #include <fstream>
@@ -9,6 +10,56 @@
 namespace {
 using Bytes = std::vector<uint8_t>;
 using namespace std::chrono_literals;
+
+// The bundled high-profile stream signals one reference, no reordering and
+// one DPB slot. Check the exact output, including everything after the SPS.
+bool CheckLiveHeaders(const Bytes& packet, const Bytes& no_vui) {
+  auto* parser = gst_h264_nal_parser_new();
+  auto check = [parser](Bytes input, const Bytes& expected, const char* name) {
+    const bool change = input != expected;
+    const bool changed = streaming::AllowLiveH264Output(
+        parser, input.data(), static_cast<guint>(input.size()));
+    if (changed != change || input != expected) {
+      std::cerr << "Unexpected H.264 header change for " << name << '\n';
+      return false;
+    }
+    return true;
+  };
+
+  auto widened = packet;
+  widened[31] = 0xcb;
+  bool ok = check(packet, widened, "one slot") &&
+            check(widened, widened, "two slots") &&
+            check(no_vui, no_vui, "no restriction");
+  Bytes prefix{0, 0, 1, 9, 0xf0};
+  auto delimited = prefix, expected = prefix;
+  delimited.insert(delimited.end(), packet.begin() + 1, packet.end());
+  expected.insert(expected.end(), widened.begin() + 1, widened.end());
+  ok &= check(delimited, expected, "delimiter and three-byte prefix");
+
+  auto reordered = packet;
+  reordered[31] = 0xc4;
+  reordered[32] = 0xa0;  // 010|010|1: one reorder frame, one slot
+  ok &= check(reordered, reordered, "reordering");
+  auto forbidden = packet;
+  forbidden[4] |= 0x80;
+  ok &= check(forbidden, forbidden, "forbidden header bit");
+  auto extra = packet;
+  extra.insert(extra.begin() + 33, 0xa8);  // fake suffix after the stop bit
+  ok &= check(extra, extra, "unexpected trailing syntax");
+  auto duplicated = packet;
+  duplicated.insert(duplicated.begin(), packet.begin(), packet.begin() + 33);
+  ok &= check(duplicated, duplicated, "multiple parameter sets");
+  auto after_slice = packet;
+  after_slice.insert(after_slice.begin(), {0, 0, 1, 0x41, 0xe0});
+  ok &= check(after_slice, after_slice, "parameter set after a slice");
+  for (size_t n = 0; n <= 41; ++n) {
+    Bytes partial(packet.begin(), packet.begin() + n);
+    ok &= check(partial, partial, "truncated header");
+  }
+  gst_h264_nal_parser_free(parser);
+  return ok;
+}
 
 // Recreate the AVC configuration from the fixture's SPS and PPS. This runs
 // the decoder pad probe on CI hosts without a GPU or a video driver.
@@ -62,18 +113,25 @@ bool Check(const Bytes& packet, bool software, const char* name, bool full) {
     return false;
   }
 
-  // Hardware decoders may retain a frame. Supply more complete access units
-  // while waiting, without submitting EOS or reading from a display.
+  // An explicit one-slot, zero-reorder stream must present its first page
+  // without any follow-up input. Unspecified VUI can still need more data.
+  const bool single = std::string(name) != "unspecified";
+  const auto original = packet;
+  bool sent = false;
   std::shared_ptr<const streaming::Frame> frame;
   const auto deadline = std::chrono::steady_clock::now() + 5s;
   while (!frame && std::chrono::steady_clock::now() < deadline) {
-    if (player.Push(false, packet.data(), static_cast<int>(packet.size()), -1) < 0) {
-      break;
+    if (!sent || !single) {
+      if (player.Push(false, packet.data(), static_cast<int>(packet.size()), -1) < 0) {
+        break;
+      }
+      sent = true;
     }
     std::this_thread::sleep_for(40ms);
     frame = player.Latest();
   }
-  if (!frame || frame->width != 1280 || frame->height != 800 ||
+  if (!frame || packet != original || (single && player.frame_count() != 1) ||
+      frame->width != 1280 || frame->height != 800 ||
       !player.Error().empty()) {
     std::cerr << player.decoder() << " " << name << " failed to decode\n";
     return false;
@@ -110,7 +168,8 @@ int main(int argc, char** argv) {
              static_cast<std::streamsize>(limited.size()));
   if (!input || input.peek() != std::char_traits<char>::eof() ||
       limited[4] != 0x67 || limited[13] != 0xd8 || limited[15] != 0x50 ||
-      limited[36] != 1 || limited[37] != 0x68) {
+      limited[31] != 0xca || limited[32] != 0x80 || limited[36] != 1 ||
+      limited[37] != 0x68) {
     std::cerr << "Expected the bundled bars.h264 SPS and PPS layout\n";
     return 2;
   }
@@ -133,7 +192,8 @@ int main(int argc, char** argv) {
 
   if (!gst_init_check(nullptr, nullptr, nullptr)) return 1;
   const auto limited_config = CodecConfig(limited, 29);
-  bool ok = CheckCaps(limited_config, "0:4:0:0", "2:4:0:0") &&
+  bool ok = CheckLiveHeaders(limited, unspecified) &&
+            CheckCaps(limited_config, "0:4:0:0", "2:4:0:0") &&
             CheckCaps(limited_config, "0:3:0:0", "2:3:0:0") &&
             CheckCaps(limited_config, "1:4:0:0", "1:4:0:0") &&
             CheckCaps(CodecConfig(full, 29), "0:4:0:0", "1:4:0:0") &&

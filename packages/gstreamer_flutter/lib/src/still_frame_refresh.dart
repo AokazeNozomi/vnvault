@@ -7,10 +7,12 @@ final class StillFrameRefresh {
   StillFrameRefresh(this._probe);
 
   static const _quietMs = 500;
+  static const _earlyCheck = Duration(milliseconds: 70);
   final void Function() _probe;
   Timer? _check;
   int? _pressesAtRequest, _firstReplyMs, _lastAcceptedMs;
   int _lastPresses = 0;
+  int _pressWindowEndMs = 0;
   bool _afterPress = false, _retried = false;
   bool get afterPress => _afterPress;
 
@@ -43,6 +45,8 @@ final class StillFrameRefresh {
   /// Call only when the session rate limiter actually sent a request.
   void requested(int presses) {
     cancel();
+    _pressWindowEndMs = 0;
+    _afterPress = false;
     _pressesAtRequest = presses;
     _firstReplyMs = null;
   }
@@ -53,7 +57,15 @@ final class StillFrameRefresh {
     cancel();
     final previous = _lastAcceptedMs;
     final isolated = previous != null && nowMs - previous >= _quietMs;
-    _afterPress = presses != _lastPresses && !recovering;
+    // A picture already in flight can arrive just before the new page.
+    // Watch the end of this short burst. Subsequent frames cannot extend
+    // the window, so ordinary continuous playback cancels the check.
+    if (recovering) {
+      _pressWindowEndMs = 0;
+    } else if (presses != _lastPresses) {
+      _pressWindowEndMs = nowMs + _earlyCheck.inMilliseconds;
+    }
+    _afterPress = nowMs < _pressWindowEndMs;
     _retried = false;
     _lastAcceptedMs = nowMs;
     _lastPresses = presses;
@@ -67,9 +79,8 @@ final class StillFrameRefresh {
       _pressesAtRequest = null;
     }
     // A lone page advance should not wait for the next 500 ms stats poll.
-    // A second frame cancels this check during ordinary 30/60 fps playback.
     if (previous != null && !recovering && (isolated || _afterPress)) {
-      _check = Timer(const Duration(milliseconds: 70), _probe);
+      _check = Timer(_earlyCheck, _probe);
     }
   }
 }
