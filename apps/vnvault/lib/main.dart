@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app/home.dart';
 import 'core/art.dart';
+import 'core/foreground_cover.dart';
 import 'features/connections/connection_controller.dart';
 import 'features/connections/connection_view.dart';
 import 'features/launcher/runtime.dart';
@@ -67,6 +68,7 @@ class _VNVaultState extends State<VNVault> {
   Future<void>? _opening;
   ConnectionAttempt? _attempt;
   static const _profileChannel = MethodChannel('dev.vnvault/profile');
+  ForegroundCover? _foreground;
   int _epoch = 0;
   int _taps = 0;
   Duration _lastTap = Duration.zero;
@@ -77,6 +79,7 @@ class _VNVaultState extends State<VNVault> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isIOS) _foreground = ForegroundCover(_conceal);
     _vault.addListener(_changed);
     if (GameRuntime.supported &&
         (_vault.usesDesktopStorage || widget.startupCheck != null)) {
@@ -361,6 +364,7 @@ class _VNVaultState extends State<VNVault> {
   @override
   void dispose() {
     ++_epoch;
+    _foreground?.dispose();
     _attempt?.cancel();
     if (Platform.isIOS) unawaited(_unlocked?.close());
     _vault.removeListener(_changed);

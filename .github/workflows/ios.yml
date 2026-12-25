@@ -28,7 +28,7 @@ jobs:
       - name: Resolve Flutter plugins
         run: flutter pub get --enforce-lockfile --no-example
       - name: Check phone and tablet layouts on the macOS test runner
-        run: flutter test --no-pub test/mobile_layout_test.dart test/connection_test.dart test/settings_test.dart test/artwork_test.dart
+        run: flutter test --no-pub test/mobile_layout_test.dart test/connection_test.dart test/settings_test.dart test/artwork_test.dart test/foreground_cover_test.dart
       - name: Verify and extract GStreamer for iOS
         run: bash ios/prepare_gstreamer.sh
       - name: Compile without signing
