@@ -134,7 +134,7 @@ Future<void> _toggle(WidgetTester tester, String title) async {
     ),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(SwitchListTile, title));
+  await tester.tap(find.text(title));
   await tester.pumpAndSettle();
   navigator.pop();
   await tester.pumpAndSettle();

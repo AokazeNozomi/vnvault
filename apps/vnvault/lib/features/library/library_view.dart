@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/art.dart';
+import '../../core/glass_controls.dart';
 import '../../i18n/strings.g.dart';
 import '../connections/connection_controller.dart';
 import '../launcher/launcher_view.dart';
@@ -118,9 +120,15 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
               const SizedBox(width: 10),
               if (widget.installed &&
                   GameRuntime.supported &&
-                  !server.runtime.private)
-                IconButton(
+                  !server.runtime.private) ...[
+                FocusableGlassButton(
                   tooltip: context.t.openSteam,
+                  height: 40,
+                  width: 40,
+                  shape: const LiquidOval(),
+                  surfaceStyle: prefs.solid
+                      ? GlassSurfaceStyle.solid
+                      : GlassSurfaceStyle.glass,
                   icon: const Icon(Icons.videogame_asset_rounded),
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -128,15 +136,31 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                     ),
                   ),
                 ),
-              IconButton(
+                const SizedBox(width: 8),
+              ],
+              FocusableGlassButton(
                 tooltip: grid ? context.t.carousel : context.t.gridView,
+                height: 40,
+                width: 40,
+                shape: const LiquidOval(),
+                surfaceStyle: prefs.solid
+                    ? GlassSurfaceStyle.solid
+                    : GlassSurfaceStyle.glass,
                 icon: Icon(
                   grid ? Icons.view_carousel_rounded : Icons.grid_view_rounded,
                 ),
                 onPressed: changeLayout,
               ),
-              IconButton(
+              const SizedBox(width: 8),
+              FocusableGlassButton(
                 tooltip: t.refresh,
+                height: 40,
+                width: 40,
+                shape: const LiquidOval(),
+                surfaceStyle: prefs.solid
+                    ? GlassSurfaceStyle.solid
+                    : GlassSurfaceStyle.glass,
+                enabled: catalog?.refreshing != true,
                 onPressed: catalog?.refreshing == true
                     ? null
                     : () {
@@ -168,22 +192,15 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
               },
               child: field!,
             ),
-            child: TextField(
+            child: GlassSearchBar(
               focusNode: _searchFocus,
               controller: _search,
+              placeholder: t.search,
+              surfaceStyle: prefs.solid
+                  ? GlassSurfaceStyle.solid
+                  : GlassSurfaceStyle.glass,
               onChanged: (_) => _filter(),
               onSubmitted: (_) => _results(),
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search_rounded),
-                hintText: t.search,
-                suffixIcon: _search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: _clear,
-                        tooltip: t.close,
-                      ),
-              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -252,6 +269,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                         return _Tile(
                           key: ValueKey(novel.id),
                           novel: novel,
+                          solid: prefs.solid,
                           focusNode: i == 0 ? _firstResult : null,
                           image: reviewed != null
                               ? MemoryImage(reviewed)
@@ -318,11 +336,13 @@ class _Tile extends StatefulWidget {
   const _Tile({
     super.key,
     required this.novel,
+    required this.solid,
     required this.focusNode,
     required this.image,
     required this.onPressed,
   });
   final Novel novel;
+  final bool solid;
   final FocusNode? focusNode;
   final ImageProvider? image;
   final VoidCallback onPressed;
@@ -364,32 +384,47 @@ class _TileState extends State<_Tile> {
                 ),
               ),
             Positioned(
-              left: 14,
-              right: 14,
-              bottom: 16,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    n.title,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      height: 1.2,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                      shadows: [Shadow(blurRadius: 8)],
-                    ),
-                  ),
-                  if (n.developer.isNotEmpty)
+              left: 8,
+              right: 8,
+              bottom: 8,
+              child: GlassContainer(
+                // Keep tile captions shader-free to avoid nesting refractive
+                // glass layers across scrolling library shelves.
+                surfaceStyle: GlassSurfaceStyle.solid,
+                shape: const LiquidRoundedSuperellipse(borderRadius: 14),
+                tintColor: widget.solid
+                    ? const Color(0xEC0A0F1E)
+                    : const Color(0xB80E162B),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      n.developer,
-                      maxLines: 1,
+                      n.title,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: mist),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
                     ),
-                ],
+                    if (n.developer.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        n.developer,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: mist, fontSize: 13),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
             Material(

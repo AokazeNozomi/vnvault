@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault/core/glass_controls.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 
@@ -73,10 +74,10 @@ void main() {
           }
           if (visit == 0) await press(find.text('Reduce transparency'));
           final toggle = find.widgetWithText(
-            SwitchListTile,
+            FocusableGlassSwitchRow,
             'Reduce transparency',
           );
-          expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+          expect(tester.widget<FocusableGlassSwitchRow>(toggle).value, isTrue);
           await press(find.text('Disconnect'));
           await waitFor(find.text('Open offline'));
           await waitFor(find.text('$address/'));

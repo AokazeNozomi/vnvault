@@ -1,9 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/art.dart';
 import '../../core/artwork_controls.dart';
+import '../../core/glass_controls.dart';
 import '../../i18n/strings.g.dart';
 import '../connections/connection_controller.dart';
 import '../launcher/launcher_view.dart';
@@ -80,10 +82,21 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
     String description(Object? value) =>
         visibleDescription(value, prefs, t.spoilerHidden);
 
-    Widget section(String title) => Padding(
-      padding: const EdgeInsets.only(top: 26, bottom: 10),
-      child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-    );
+    Widget sectionCard(String title, List<Widget> children) =>
+        GlassGroupedSection(
+          margin: const EdgeInsets.only(top: 18),
+          borderRadius: 22,
+          surfaceStyle: GlassSurfaceStyle.solid,
+          header: Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+          children: [
+            for (final child in children)
+              Material(type: MaterialType.transparency, child: child),
+          ],
+        );
     final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -201,11 +214,22 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                 children: [
                   Align(
                     alignment: Alignment.topLeft,
-                    child: TextButton.icon(
-                      autofocus: !online && !novel.installed,
-                      onPressed: Navigator.of(context).maybePop,
-                      label: Text(t.back),
-                      icon: const Icon(Icons.arrow_back_rounded),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 6,
+                      ),
+                      child: FocusableGlassButton(
+                        autofocus: !online && !novel.installed,
+                        style: GlassButtonStyle.plain,
+                        surfaceStyle: prefs.solid
+                            ? GlassSurfaceStyle.solid
+                            : GlassSurfaceStyle.glass,
+                        height: 38,
+                        onPressed: Navigator.of(context).maybePop,
+                        label: t.back,
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
                     ),
                   ),
                   Expanded(
@@ -233,167 +257,205 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                                   ],
                                 ),
                         ),
-                        if (label(meta['description']).isNotEmpty) ...[
-                          section(t.details),
-                          SelectableText(
-                            description(meta['description']),
-                            style: const TextStyle(fontSize: 16, height: 1.55),
-                          ),
-                        ],
-                        if (tags.isNotEmpty) ...[
-                          section(context.t.tags),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: [
-                              for (final tag in tags)
-                                Chip(
-                                  label: Text(
-                                    [
-                                      label(tag['name']),
-                                      if (tag['rating'] is num) tag['rating'],
-                                    ].join(' · '),
-                                  ),
+                        if (label(meta['description']).isNotEmpty)
+                          sectionCard(t.details, [
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: SelectableText(
+                                description(meta['description']),
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  height: 1.55,
                                 ),
-                            ],
-                          ),
-                        ],
-                        if (screenshots.isNotEmpty) ...[
-                          section(context.t.screenshots),
-                          SizedBox(
-                            height: 160,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: screenshots.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 14),
-                              itemBuilder: (context, i) {
-                                final image = connection.artwork.image(
-                                  screenshots[i],
-                                );
-                                return InkWell(
-                                  onTap: () => showDialog<void>(
-                                    context: context,
-                                    builder: (context) => Dialog(
-                                      child: InteractiveViewer(
+                              ),
+                            ),
+                          ]),
+                        if (tags.isNotEmpty)
+                          sectionCard(context.t.tags, [
+                            Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  for (final tag in tags)
+                                    Chip(
+                                      label: Text(
+                                        [
+                                          label(tag['name']),
+                                          if (tag['rating'] is num)
+                                            tag['rating'],
+                                        ].join(' · '),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ]),
+                        if (screenshots.isNotEmpty)
+                          sectionCard(context.t.screenshots, [
+                            Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: SizedBox(
+                                height: 160,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: screenshots.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 14),
+                                  itemBuilder: (context, i) {
+                                    final image = connection.artwork.image(
+                                      screenshots[i],
+                                    );
+                                    return InkWell(
+                                      onTap: () => GlassDialog.show<void>(
+                                        context: context,
+                                        maxWidth:
+                                            MediaQuery.sizeOf(context).width *
+                                            0.9,
+                                        borderRadius: 28,
+                                        content: ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxHeight:
+                                                MediaQuery.sizeOf(context)
+                                                    .height *
+                                                0.72,
+                                          ),
+                                          child: InteractiveViewer(
+                                            child: Image(
+                                              image: image,
+                                              fit: BoxFit.contain,
+                                              errorBuilder: (_, _, _) =>
+                                                  const Icon(
+                                                    Icons.broken_image,
+                                                  ),
+                                            ),
+                                          ),
+                                        ),
+                                        actions: [
+                                          GlassDialogAction(
+                                            label: t.close,
+                                            onPressed: () =>
+                                                Navigator.of(context).pop(),
+                                          ),
+                                        ],
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(14),
                                         child: Image(
                                           image: image,
-                                          fit: BoxFit.contain,
+                                          width: 260,
+                                          fit: BoxFit.cover,
+                                          semanticLabel: t.numberedScreenshot(
+                                            number: i + 1,
+                                          ),
                                           errorBuilder: (_, _, _) =>
                                               const Icon(Icons.broken_image),
                                         ),
                                       ),
-                                    ),
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(14),
-                                    child: Image(
-                                      image: image,
-                                      width: 260,
-                                      fit: BoxFit.cover,
-                                      semanticLabel: t.numberedScreenshot(
-                                        number: i + 1,
-                                      ),
-                                      errorBuilder: (_, _, _) =>
-                                          const Icon(Icons.broken_image),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                        if (characters.isNotEmpty) ...[
-                          section(context.t.characters),
-                          for (final c in characters)
-                            ExpansionTile(
-                              title: Text(label(c['name'])),
-                              subtitle: Text(
-                                [
-                                  label(c['role']),
-                                  names(c['voices']),
-                                ].where((s) => s.isNotEmpty).join(' · '),
-                              ),
-                              leading:
-                                  online &&
-                                      artwork(c['image'], prefs, small: true) !=
-                                          null
-                                  ? Image(
-                                      image: connection.artwork.image(
-                                        artwork(
-                                          c['image'],
-                                          prefs,
-                                          small: true,
-                                        )!,
-                                      ),
-                                      width: 50,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) =>
-                                          const Icon(Icons.person_outline),
-                                    )
-                                  : null,
-                              expandedCrossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              childrenPadding: const EdgeInsets.all(16),
-                              children: [
-                                Text(description(c['description'])),
-                                Wrap(
-                                  spacing: 6,
-                                  children: [
-                                    for (final trait in objects(c['traits']))
-                                      if (permitted(trait, prefs))
-                                        Chip(label: Text(label(trait['name']))),
-                                  ],
+                                    );
+                                  },
                                 ),
-                              ],
-                            ),
-                        ],
-                        if (releases.isNotEmpty) ...[
-                          section(context.t.releases),
-                          for (final r in releases)
-                            ListTile(
-                              leading: Icon(
-                                r['patch'] == true
-                                    ? Icons.extension_rounded
-                                    : Icons.album_outlined,
-                              ),
-                              title: Text(label(r['title'])),
-                              subtitle: Text(
-                                [
-                                  label(r['released']),
-                                  names(r['producers']),
-                                ].where((x) => x.isNotEmpty).join(' · '),
                               ),
                             ),
-                        ],
-                        if (relations.isNotEmpty) ...[
-                          section(context.t.relations),
-                          for (final relation in relations)
-                            ListTile(
-                              title: Text(label(relation['title'])),
-                              subtitle: Text(label(relation['relation'])),
-                              trailing: owned[relation['id']] == null
-                                  ? null
-                                  : const Icon(Icons.chevron_right_rounded),
-                              onTap: owned[relation['id']] == null
-                                  ? null
-                                  : () => Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => DetailsView(
-                                          novel: owned[relation['id']]!,
+                          ]),
+                        if (characters.isNotEmpty)
+                          sectionCard(context.t.characters, [
+                            for (final c in characters)
+                              ExpansionTile(
+                                title: Text(label(c['name'])),
+                                subtitle: Text(
+                                  [
+                                    label(c['role']),
+                                    names(c['voices']),
+                                  ].where((s) => s.isNotEmpty).join(' · '),
+                                ),
+                                leading:
+                                    online &&
+                                        artwork(
+                                              c['image'],
+                                              prefs,
+                                              small: true,
+                                            ) !=
+                                            null
+                                    ? Image(
+                                        image: connection.artwork.image(
+                                          artwork(
+                                            c['image'],
+                                            prefs,
+                                            small: true,
+                                          )!,
+                                        ),
+                                        width: 50,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) =>
+                                            const Icon(Icons.person_outline),
+                                      )
+                                    : null,
+                                expandedCrossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                childrenPadding: const EdgeInsets.all(16),
+                                children: [
+                                  Text(description(c['description'])),
+                                  Wrap(
+                                    spacing: 6,
+                                    children: [
+                                      for (final trait in objects(c['traits']))
+                                        if (permitted(trait, prefs))
+                                          Chip(
+                                            label: Text(label(trait['name'])),
+                                          ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                          ]),
+                        if (releases.isNotEmpty)
+                          sectionCard(context.t.releases, [
+                            for (final r in releases)
+                              ListTile(
+                                leading: Icon(
+                                  r['patch'] == true
+                                      ? Icons.extension_rounded
+                                      : Icons.album_outlined,
+                                ),
+                                title: Text(label(r['title'])),
+                                subtitle: Text(
+                                  [
+                                    label(r['released']),
+                                    names(r['producers']),
+                                  ].where((x) => x.isNotEmpty).join(' · '),
+                                ),
+                              ),
+                          ]),
+                        if (relations.isNotEmpty)
+                          sectionCard(context.t.relations, [
+                            for (final relation in relations)
+                              ListTile(
+                                title: Text(label(relation['title'])),
+                                subtitle: Text(label(relation['relation'])),
+                                trailing: owned[relation['id']] == null
+                                    ? null
+                                    : const Icon(Icons.chevron_right_rounded),
+                                onTap: owned[relation['id']] == null
+                                    ? null
+                                    : () => Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => DetailsView(
+                                            novel: owned[relation['id']]!,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                            ),
-                        ],
-                        if (links.isNotEmpty) ...[
-                          section(context.t.links),
-                          for (final link in links)
-                            ListTile(
-                              title: Text(label(link['label'])),
-                              subtitle: SelectableText(label(link['url'])),
-                            ),
-                        ],
+                              ),
+                          ]),
+                        if (links.isNotEmpty)
+                          sectionCard(context.t.links, [
+                            for (final link in links)
+                              ListTile(
+                                title: Text(label(link['label'])),
+                                subtitle: SelectableText(label(link['url'])),
+                              ),
+                          ]),
                         if (meta.isEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 26),

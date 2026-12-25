@@ -1,10 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gstreamer_flutter/selkies_player.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/saves.dart';
 
 import '../../core/gamepad.dart';
+import '../../core/glass_controls.dart';
 import '../../i18n/strings.g.dart';
 import '../connections/connection_controller.dart';
 import '../library/library_controller.dart';
@@ -112,10 +114,16 @@ class _ResumeStripState extends ConsumerState<ResumeStrip> {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    FilledButton.icon(
+                    FocusableGlassButton(
+                      style: GlassButtonStyle.prominent,
+                      surfaceStyle: ref.watch(settingsProvider).solid
+                          ? GlassSurfaceStyle.solid
+                          : GlassSurfaceStyle.glass,
+                      height: 40,
+                      enabled: !_busy,
                       onPressed: _busy ? null : () => _resume(novel, host),
                       icon: const Icon(Icons.play_arrow_rounded),
-                      label: Text(context.t.resume),
+                      label: context.t.resume,
                     ),
                   ],
                 ),
@@ -377,50 +385,74 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
           runSpacing: 8,
           children: [
             if (desktop && n.installed)
-              FilledButton.icon(
+              FocusableGlassButton(
+                style: GlassButtonStyle.prominent,
+                surfaceStyle: GlassSurfaceStyle.solid,
                 autofocus: true,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run((l) => l.play()),
                 icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(t.play),
+                label: t.play,
               ),
             if (desktop && online && !n.installed)
-              FilledButton.icon(
+              FocusableGlassButton(
+                style: GlassButtonStyle.prominent,
+                surfaceStyle: GlassSurfaceStyle.solid,
                 autofocus: true,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run(_install),
                 icon: const Icon(Icons.download_rounded),
-                label: Text(t.install),
+                label: t.install,
               ),
             if (online)
-              FilledButton.tonalIcon(
+              FocusableGlassButton(
+                style: GlassButtonStyle.filled,
+                surfaceStyle: GlassSurfaceStyle.solid,
                 autofocus: !desktop || queued,
+                enabled: !_busy,
                 onPressed: _busy ? null : () => _run(_remote),
                 icon: const Icon(Icons.cast_rounded),
-                label: Text(t.stream),
+                label: t.stream,
               ),
             if (desktop && n.installed && online)
-              OutlinedButton(
+              FocusableGlassButton(
+                style: GlassButtonStyle.plain,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run(_saves),
-                child: Text(t.saves),
+                label: t.saves,
               ),
             if (desktop && n.installed)
-              OutlinedButton(
+              FocusableGlassButton(
+                style: GlassButtonStyle.plain,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run(_mapping),
-                child: Text(context.t.saveLocations),
+                label: context.t.saveLocations,
               ),
             if (desktop && online)
-              OutlinedButton(
+              FocusableGlassButton(
+                style: GlassButtonStyle.plain,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run(_patch),
-                child: Text(t.patches),
+                label: t.patches,
               ),
             if (desktop && n.installed && online)
-              OutlinedButton(
+              FocusableGlassButton(
+                style: GlassButtonStyle.plain,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run(_install),
-                child: Text(context.t.repair),
+                label: context.t.repair,
               ),
             if (desktop && n.installed)
-              OutlinedButton(
+              FocusableGlassButton(
+                style: GlassButtonStyle.plain,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                enabled: !disabled,
                 onPressed: disabled ? null : () => _run(_rollback),
-                child: Text(context.t.rollback),
+                label: context.t.rollback,
               ),
           ],
         ),
