@@ -32,6 +32,8 @@ The first picture has a separate `startupTimeout` of 30 seconds after upgrade fo
 
 If a decoder rejects video after playback begins, the client can request a keyframe and retry twice at 300 ms intervals while unusable pictures keep arriving. It then backs off to one request per second. This stays above the [Selkies 2.3.1 request interval](https://github.com/selkies-project/selkies/blob/2.3.1/crates/selkies/src/ws/server.rs#L627-L655). Cold starts and idle refreshes keep the one-second limit. No retry extends the recovery deadline.
 
+`droppedVideoFrames` is the sum of `rejectedVideoFrames` declined by the consumer and `skippedDeltaFrames` withheld while waiting for a keyframe. `maxVideoGapMs` measures the longest completed gap between whole H.264 frames. `videoIdleMs` measures the current gap. A still image can increase either value, even on a healthy connection.
+
 Revoking control sends best-effort releases and clears the local state. An explicit host verdict takes priority over another legacy mode announcement. A host must also neutralize input when a transport disappears before releases can arrive.
 
 ## Parser only

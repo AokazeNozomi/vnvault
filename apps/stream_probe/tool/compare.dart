@@ -78,6 +78,10 @@ Map<String, Object?> summarize(
     'meanDecodedFps': frames == null ? null : frames * 1000 / duration,
     'droppedVideoFrames': delta('droppedVideoFrames'),
     if (transport == 'websocket') ...{
+      'rejectedVideoFrames': delta('rejectedVideoFrames'),
+      'skippedDeltaFrames': delta('skippedDeltaFrames'),
+      'maxVideoGapMs': peak('maxVideoGapMs'),
+      'peakVideoIdleMs': peak('videoIdleMs'),
       'droppedAudioPackets': delta('droppedAudioPackets'),
       'audioPackets': delta('audioPackets'),
       'peakQueuedVideo': peak('queuedVideo'),

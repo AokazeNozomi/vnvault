@@ -161,9 +161,10 @@ final class SelkiesSession {
   final _keyframes = KeyframeRequests();
   int? _frame;
   int _receivedAt = 0;
+  int? _maxVideoGapMs;
 
   int _bytes = 0, _frames = 0, _opus = 0;
-  int _videoDrops = 0, _audioDrops = 0;
+  int _rejectedVideoFrames = 0, _skippedDeltaFrames = 0, _audioDrops = 0;
   Future<String> get done => _ended.future;
   bool get hasInput => controls.hasInput;
   int get width => controls.width;
@@ -171,8 +172,24 @@ final class SelkiesSession {
   int get receivedBytes => _bytes;
   int get acceptedFrames => _frames;
   int get audioPackets => _opus;
-  int get droppedPackets => _videoDrops + _audioDrops;
-  int get droppedVideoFrames => _videoDrops;
+  int get droppedPackets => droppedVideoFrames + _audioDrops;
+  int get droppedVideoFrames => _rejectedVideoFrames + _skippedDeltaFrames;
+
+  /// Frames offered to the consumer that it declined to enqueue.
+  int get rejectedVideoFrames => _rejectedVideoFrames;
+
+  /// Dependent frames withheld until the next keyframe.
+  int get skippedDeltaFrames => _skippedDeltaFrames;
+
+  /// Longest completed interval between whole H.264 frames on this attachment.
+  /// Includes discarded frames and still scenes. Excludes pipeline restarts.
+  int? get maxVideoGapMs => _maxVideoGapMs;
+
+  /// Time since the last whole H.264 frame, independent of audio and control.
+  int? get videoIdleMs => _frame == null || _ended.isCompleted
+      ? null
+      : _clock.elapsedMilliseconds - _receivedAt;
+
   int get droppedAudioPackets => _audioDrops;
   int get keyframeRequests => _keyframes.count;
   bool get waitingForKeyframe => _keyframeDeadline != null;
@@ -208,11 +225,21 @@ final class SelkiesSession {
       _bytes += bytes.length;
       final packet = _parser.add(bytes);
       if (packet is H264Frame) {
+        final now = _clock.elapsedMilliseconds;
+        final gap = now - _receivedAt;
+        if (_frame != null && gap > (_maxVideoGapMs ?? -1)) {
+          _maxVideoGapMs = gap;
+        }
         _frame = packet.id;
-        _receivedAt = _clock.elapsedMilliseconds;
+        _receivedAt = now;
         _ack();
-        if ((waitingForKeyframe && !packet.keyFrame) || !_accept(packet)) {
-          _videoDrops++;
+        final skip = waitingForKeyframe && !packet.keyFrame;
+        if (skip || !_accept(packet)) {
+          if (skip) {
+            _skippedDeltaFrames++;
+          } else {
+            _rejectedVideoFrames++;
+          }
           _waitForKeyframe();
           _requestKeyframe(droppedDuringPlayback: _frames > 0);
           return;

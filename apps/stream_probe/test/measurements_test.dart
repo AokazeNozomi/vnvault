@@ -16,6 +16,10 @@ PlaybackSample _sample(int tick, {bool rtc = false}) => PlaybackSample(
   decoder: rtc ? null : 'vah264dec',
   decodedFrames: tick * 15,
   droppedVideoFrames: tick,
+  rejectedVideoFrames: tick ~/ 2,
+  skippedDeltaFrames: tick - tick ~/ 2,
+  maxVideoGapMs: tick == 1 ? null : tick * 50,
+  videoIdleMs: tick == 2 ? 90 : 5,
   droppedAudioPackets: 0,
   queuedAudio: tick,
   queuedVideo: 2,
@@ -83,11 +87,39 @@ void main() {
   test('legacy traces and missing or reset counters stay unknown', () {
     final trace = _trace();
     final samples = trace['samples']! as List<Map<String, Object?>>;
-    expect(summarize(trace)['requestedFps'], isNull);
+    for (final sample in samples) {
+      sample
+        ..remove('rejectedVideoFrames')
+        ..remove('skippedDeltaFrames')
+        ..remove('maxVideoGapMs')
+        ..remove('videoIdleMs');
+    }
+    final report = summarize(trace);
+    expect(report['requestedFps'], isNull);
+    expect(report['droppedVideoFrames'], 2);
+    expect(report['rejectedVideoFrames'], isNull);
+    expect(report['skippedDeltaFrames'], isNull);
+    expect(report['maxVideoGapMs'], isNull);
+    expect(report['peakVideoIdleMs'], isNull);
     for (final value in [null, 0]) {
       samples[1]['decodedFrames'] = value;
       expect(summarize(trace)['meanDecodedFps'], isNull);
     }
+  });
+
+  test('WebSocket drop causes use deltas and receive gaps use maxima', () {
+    final trace = _trace();
+    final report = summarize(trace);
+    expect(report['droppedVideoFrames'], 2);
+    expect(report['rejectedVideoFrames'], 1);
+    expect(report['skippedDeltaFrames'], 1);
+    expect(report['maxVideoGapMs'], 150);
+    expect(report['peakVideoIdleMs'], 90);
+    final samples = trace['samples']! as List<Map<String, Object?>>;
+    samples.last['rejectedVideoFrames'] = 0;
+    samples.last['skippedDeltaFrames'] = null;
+    expect(summarize(trace)['rejectedVideoFrames'], isNull);
+    expect(summarize(trace)['skippedDeltaFrames'], isNull);
   });
 
   test('an empty or misconfigured recording cannot create a file', () async {
@@ -113,6 +145,16 @@ void main() {
     expect(report['droppedVideoFrames'], 2);
     expect(report['decodedFrames'], 30);
     expect(report, isNot(contains('peakQueuedVideo')));
+    for (final key in [
+      'rejectedVideoFrames',
+      'skippedDeltaFrames',
+      'maxVideoGapMs',
+      'videoIdleMs',
+    ]) {
+      expect(samples.first, isNot(contains(key)));
+      expect(report, isNot(contains(key)));
+    }
+    expect(report, isNot(contains('peakVideoIdleMs')));
     expect(report['external'], isNull);
   });
 

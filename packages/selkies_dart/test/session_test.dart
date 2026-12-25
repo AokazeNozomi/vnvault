@@ -145,6 +145,60 @@ void main() {
     },
   );
 
+  test('video gaps count completed frames separately from idle time', () async {
+    final connected = Completer<WebSocket>();
+    host.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((dynamic _) {});
+      connected.complete(peer);
+    });
+    late Completer<void> delivered;
+    final session = await SelkiesSession.connect(
+      endpoint,
+      accept: (_) {
+        delivered.complete();
+        return true;
+      },
+    );
+    addTearDown(session.close);
+    final peer = await connected.future;
+    Future<void> send(List<Object> messages) async {
+      delivered = Completer<void>();
+      for (final message in messages) {
+        peer.add(message);
+      }
+      await delivered.future;
+    }
+
+    expect(session.videoIdleMs, isNull);
+    await send([video]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final idle = session.videoIdleMs!;
+    expect(idle, greaterThan(0));
+    // Neither an incomplete fragment nor a delivered Opus packet ends a gap.
+    await send([
+      [9, 2, ...video.take(5)],
+      [1, 0, 3],
+    ]);
+    expect(session.maxVideoGapMs, isNull);
+    expect(session.videoIdleMs, greaterThanOrEqualTo(idle));
+    await send([
+      [9, 1, ...video.skip(5)],
+    ]);
+    final gap = session.maxVideoGapMs;
+    expect(gap, greaterThanOrEqualTo(idle));
+
+    await send([
+      'PIPELINE_RESETTING primary',
+      [1, 0, 3],
+    ]);
+    expect(session.videoIdleMs, isNull);
+    await send([video]);
+    expect(session.maxVideoGapMs, gap);
+    session.close();
+    expect(session.videoIdleMs, isNull);
+  });
+
   test('60 fps preserves the WebSocket codec and display options', () async {
     final settings = Completer<String>();
     host.listen((request) async {
@@ -234,6 +288,8 @@ void main() {
       expect(session.acceptedFrames, 1);
       expect(session.droppedPackets, 2);
       expect(session.droppedVideoFrames, 2);
+      expect(session.rejectedVideoFrames, 1);
+      expect(session.skippedDeltaFrames, 1);
       expect(session.droppedAudioPackets, 0);
       expect(session.waitingForKeyframe, isFalse);
       expect(session.audioPackets, 2);
@@ -285,6 +341,8 @@ void main() {
       expect(session.hasInput, isFalse);
       expect(session.acceptedFrames, 2);
       expect(session.droppedVideoFrames, 1);
+      expect(session.rejectedVideoFrames, 0);
+      expect(session.skippedDeltaFrames, 1);
       expect(session.droppedAudioPackets, 1);
       expect(session.waitingForKeyframe, isFalse);
       expect(session.keyframeRequests, 1);
@@ -375,6 +433,8 @@ void main() {
       expect(session.keyframeRequests, 2);
       expect(session.acceptedFrames, 2);
       expect(session.droppedVideoFrames, greaterThan(1));
+      expect(session.rejectedVideoFrames, 1);
+      expect(session.skippedDeltaFrames, session.droppedVideoFrames - 1);
     },
   );
 

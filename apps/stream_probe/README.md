@@ -42,6 +42,10 @@ Measure input-to-display delay and audio/video drift against a shared external r
 
 The report separates `requestedFps` from `meanDecodedFps`, which counts decoded frames per second between the first and last retained samples. A host cap or a still image may lower the latter. Older recordings omit the requested rate. Missing or reset decode counters give an unknown mean. These figures do not measure panel refresh or end-to-end delay.
 
+WebSocket `droppedVideoFrames` combines frames refused by the full GStreamer input queue (`rejectedVideoFrames`) and dependent frames skipped while waiting for a keyframe (`skippedDeltaFrames`). The comparison reports changes in these counters across the sample window. Older recordings retain the total with unknown causes.
+
+`maxVideoGapMs` tracks the longest completed interval between incoming whole H.264 frames on this connection, excluding startup and pipeline restarts. Even a skipped frame ends a gap. Each sample also reports `videoIdleMs`, the time since the latest frame. The comparison reports its sampled peak as `peakVideoIdleMs`. Static dialogue can raise both values. Use a continuously moving scene to investigate stalls and compare the timing with host and network evidence.
+
 1. Set `VNVAULT_PROBE_DIRECTORY` to an existing, private absolute directory outside the checkout. Leave it unset for normal use. Only the probe writes measurements. The launcher keeps no log.
 2. Connect to a disposable session in the probe. Run one workload at a fixed resolution and disconnect. Repeat on the other transport using the same host, access point, display and controller. Repeat for each supported Opus frame duration. The Windows live integration tests also write recordings when the variable is set.
 3. Keep the resulting `probe-*.json` files intact. Each contains up to the latest 2,400 half-second samples and a count of older samples discarded. The records exclude endpoints, credentials, input and media. A recording starts after video appears. The comparison needs at least two samples.
