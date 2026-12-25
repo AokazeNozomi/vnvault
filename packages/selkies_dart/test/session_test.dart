@@ -111,6 +111,40 @@ void main() {
     },
   );
 
+  test(
+    'a voice pause keeps playback alive and delivers the tail once',
+    () async {
+      host.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((dynamic _) {});
+        peer
+          ..add(video)
+          ..add([1, 0x80])
+          ..add([1, 0x80, 0xfc, 0xff, 0xfe])
+          ..add([4, 16, 0, 2, ...video.skip(4)]);
+      });
+      final secondFrame = Completer<String>();
+      final tails = <OpusPacket>[];
+      final session = await SelkiesSession.connect(
+        endpoint,
+        accept: (packet) {
+          if (packet is OpusPacket) tails.add(packet);
+          if (packet is H264Frame && packet.id == 2) {
+            secondFrame.complete('video');
+          }
+          return true;
+        },
+      );
+      addTearDown(session.close);
+      expect(await Future.any([session.done, secondFrame.future]), 'video');
+      expect(session.acceptedFrames, 2);
+      expect(session.audioPackets, 1);
+      expect(session.droppedPackets, 0);
+      expect(tails.single.quiet, isTrue);
+      expect(tails.single.bytes, [0xfc, 0xff, 0xfe]);
+    },
+  );
+
   test('60 fps preserves the WebSocket codec and display options', () async {
     final settings = Completer<String>();
     host.listen((request) async {

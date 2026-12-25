@@ -86,6 +86,9 @@ final class SelkiesMediaParser {
           (message[1] & 7) == 1,
         );
       case 1:
+        // pcmflux marks a pause before the final encoded audio. The marker
+        // itself carries no Opus. Leave video fragments and queued audio alone.
+        if (message.length == 2 && message[1] == 0x80) return null;
         if (message.length < 3) {
           throw const FormatException('Truncated Opus packet');
         }

@@ -38,4 +38,6 @@ Create a `SelkiesMediaParser` per connection. Pass complete binary WebSocket mes
 
 The parser reassembles fragmented video, allows complete audio packets between fragments and strips redundant Opus blocks. The optional audio timestamp counts samples. It needs a clock origin and wrap handling before use as a playback timestamp.
 
+When sound stops, [Selkies 2.3.1 marks the pause](https://github.com/selkies-project/selkies/blob/2.3.1/crates/pcmflux/src/lib.rs#L1891-L1912) with `[0x01, 0x80]`. The parser returns `null` for that empty marker. Let queued audio play out. A following `OpusPacket` with `quiet == true` can still carry the end of the sound and must be decoded.
+
 Messages and assembled frames are capped at 8 MiB. Reject malformed input and unsupported JPEG or tile modes by handling `FormatException`. Call `reset()` at disconnect to discard pending fragments.

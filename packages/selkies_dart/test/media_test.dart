@@ -29,10 +29,23 @@ void main() {
     expect(audio.bytes, [22]);
   });
 
+  test('a quiet marker preserves partial video and the Opus tail', () {
+    expect(send([9, 2, 4, 17, 0, 1, 0]), isNull);
+    expect(send([1, 0x80]), isNull);
+    final tail = send([1, 0x80, 0xfc, 0xff, 0xfe])! as OpusPacket;
+    expect(tail.quiet, isTrue);
+    expect(tail.bytes, [0xfc, 0xff, 0xfe]);
+    final video = send([9, 1, 0, 5, 0, 3, 32, 0, 0, 1, 2])! as H264Frame;
+    expect(video.bytes, [1, 2]);
+  });
+
   test('rejects incomplete, unsupported and malformed messages', () {
     for (final bad in <List<int>>[
       [],
       [1],
+      [1, 0],
+      [1, 1],
+      [1, 0x81],
       [1, 1, 2],
       [4, 17],
       [9, 1, 2],
