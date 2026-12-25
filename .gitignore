@@ -31,6 +31,7 @@ android/local.properties
 **/ios/Flutter/ephemeral/
 **/ios/Flutter/Generated.xcconfig
 **/ios/Flutter/flutter_export_environment.sh
+/apps/vnvault/test/failures/
 Pods/
 .symlinks/
 xcuserdata/

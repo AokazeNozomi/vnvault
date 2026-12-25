@@ -16,8 +16,21 @@ import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 
+String _goldenDirectory() {
+  if (Platform.isLinux) return 'linux/';
+  if (!Platform.isMacOS) return '';
+  // The Mac runner has two tabs. macOS 26 and 27 also rasterize the
+  // bundled icons differently, so keep an exact reference for each.
+  final result = Process.runSync('/usr/bin/sw_vers', ['-productVersion']);
+  if (result.exitCode != 0) throw StateError('Cannot identify macOS version');
+  final major = int.parse((result.stdout as String).trim().split('.').first);
+  return major >= 27 ? 'macos27/' : 'macos/';
+}
+
 void main() {
+  late final String platform;
   setUpAll(() async {
+    platform = _goldenDirectory();
     // Use the launcher's icons instead of the host OS's missing-glyph boxes.
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
@@ -156,13 +169,6 @@ void main() {
         expect(find.text('Bright Skies'), findsOneWidget);
         expect(find.textContaining('Private'), findsNothing);
         expect(tester.takeException(), isNull);
-        // The Mac runner has the two streaming tabs. Desktop hosts also
-        // expose local games, with different font rasterization on Linux.
-        final platform = switch (Platform.operatingSystem) {
-          'macos' => 'macos/',
-          'linux' => 'linux/',
-          _ => '',
-        };
         if (!japanese) {
           await expectLater(
             find.byType(Home),
