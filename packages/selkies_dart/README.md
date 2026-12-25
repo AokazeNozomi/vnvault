@@ -30,6 +30,8 @@ Use `SelkiesSignaling.connect` for an explicitly selected WebRTC session. Pass t
 
 The first picture has a separate `startupTimeout` of 30 seconds after upgrade for cold encoder initialization. If video is rejected under backpressure or the host resets its pipeline, the session discards dependent frames and requests a new keyframe. Each recovery attempt has a `keyframeTimeout` of 15 seconds. Repeated drops never extend the current deadline. If the decoder buffers the first frame of a still scene, use the rate-limited `requestKeyframe()` to prompt a refresh. Healthy static pictures may remain idle. `droppedVideoFrames`, `droppedAudioPackets`, `keyframeRequests` and `waitingForKeyframe` expose separate signals.
 
+If a decoder rejects video after playback begins, the client can request a keyframe and retry twice at 300 ms intervals while unusable pictures keep arriving. It then backs off to one request per second. This stays above the [Selkies 2.3.1 request interval](https://github.com/selkies-project/selkies/blob/2.3.1/crates/selkies/src/ws/server.rs#L627-L655). Cold starts and idle refreshes keep the one-second limit. No retry extends the recovery deadline.
+
 Revoking control sends best-effort releases and clears the local state. An explicit host verdict takes priority over another legacy mode announcement. A host must also neutralize input when a transport disappears before releases can arrive.
 
 ## Parser only

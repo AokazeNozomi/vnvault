@@ -158,11 +158,11 @@ final class SelkiesSession {
 
   Timer? _keyframeDeadline;
   bool _explicitAccess = false;
-  int _lastRequest = -1000;
+  final _keyframes = KeyframeRequests();
   int? _frame;
   int _receivedAt = 0;
 
-  int _bytes = 0, _frames = 0, _opus = 0, _requests = 0;
+  int _bytes = 0, _frames = 0, _opus = 0;
   int _videoDrops = 0, _audioDrops = 0;
   Future<String> get done => _ended.future;
   bool get hasInput => controls.hasInput;
@@ -174,7 +174,7 @@ final class SelkiesSession {
   int get droppedPackets => _videoDrops + _audioDrops;
   int get droppedVideoFrames => _videoDrops;
   int get droppedAudioPackets => _audioDrops;
-  int get keyframeRequests => _requests;
+  int get keyframeRequests => _keyframes.count;
   bool get waitingForKeyframe => _keyframeDeadline != null;
 
   void _waitForKeyframe([Duration? timeout]) {
@@ -214,9 +214,10 @@ final class SelkiesSession {
         if ((waitingForKeyframe && !packet.keyFrame) || !_accept(packet)) {
           _videoDrops++;
           _waitForKeyframe();
-          requestKeyframe();
+          _requestKeyframe(droppedDuringPlayback: _frames > 0);
           return;
         }
+        _keyframes.accepted();
         _keyframeDeadline?.cancel();
         _keyframeDeadline = null;
         controls.width = packet.width;
@@ -246,14 +247,17 @@ final class SelkiesSession {
 
   /// Ask for a fresh frame when the decoder received data but produced
   /// no picture. Share the same rate limit as packet-loss recovery.
-  void requestKeyframe() {
+  void requestKeyframe() => _requestKeyframe(droppedDuringPlayback: false);
+
+  void _requestKeyframe({required bool droppedDuringPlayback}) {
     if (_ended.isCompleted ||
         _socket.readyState != WebSocket.open ||
-        _clock.elapsedMilliseconds - _lastRequest < 1000) {
+        !_keyframes.take(
+          _clock.elapsedMilliseconds,
+          droppedDuringPlayback: droppedDuringPlayback,
+        )) {
       return;
     }
-    _lastRequest = _clock.elapsedMilliseconds;
-    _requests++;
     _socket.add('REQUEST_KEYFRAME');
   }
 

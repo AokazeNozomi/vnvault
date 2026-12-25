@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'src/keyframe_requests.dart';
+
 part 'src/session.dart';
 part 'src/controls.dart';
 part 'src/signaling.dart';

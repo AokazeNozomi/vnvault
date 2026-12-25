@@ -334,6 +334,51 @@ void main() {
   });
 
   test(
+    'a missed refresh drops dependent pictures until the next keyframe',
+    () async {
+      Timer? sending;
+      addTearDown(() => sending?.cancel());
+      final recovered = Completer<void>();
+      final delivered = <int>[];
+      var requests = 0;
+      host.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((dynamic message) {
+          if (message != 'REQUEST_KEYFRAME') return;
+          if (++requests == 1) {
+            // The host keeps sending deltas instead of the requested picture.
+            sending = Timer.periodic(const Duration(milliseconds: 20), (_) {
+              peer.add([4, 16, 0, 3, ...video.skip(4)]);
+            });
+          } else {
+            sending?.cancel();
+            peer.add([4, 17, 0, 4, ...video.skip(4)]);
+          }
+        });
+        peer
+          ..add(video)
+          ..add([4, 16, 0, 2, ...video.skip(4)]);
+      });
+      final session = await SelkiesSession.connect(
+        endpoint,
+        accept: (packet) {
+          final id = (packet as H264Frame).id;
+          delivered.add(id);
+          if (id == 4) recovered.complete();
+          return id != 2;
+        },
+      );
+      addTearDown(session.close);
+      await recovered.future.timeout(const Duration(seconds: 5));
+      expect(delivered, [1, 2, 4]);
+      expect(session.waitingForKeyframe, isFalse);
+      expect(session.keyframeRequests, 2);
+      expect(session.acceptedFrames, 2);
+      expect(session.droppedVideoFrames, greaterThan(1));
+    },
+  );
+
+  test(
     'a failed recovery after good video cannot leave a frozen session',
     () async {
       host.listen((request) async {
