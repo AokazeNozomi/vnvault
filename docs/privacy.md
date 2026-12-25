@@ -26,6 +26,12 @@ host as trusted. A hidden gesture only reduces accidental discovery.
    Use hosted play for a live game that should outlast the client connection.
    A local process cannot be restored from the encrypted files alone.
 
+Each online login opens files for the account verified by the server. A
+replacement token for the same account keeps its library. A different
+account gets separate files. The last successful selection is remembered
+inside the encrypted volume. Back up older offline profiles before
+[upgrading the launcher](../apps/vnvault/README.md#open-a-library).
+
 After a successful connection, enter the passphrase and choose **Open offline**
 on the desktop unlock screen to play an installed game. The launcher ignores
 the token field, reads the local catalog and skips network requests, including
@@ -59,7 +65,8 @@ fonts and optional Gamescope executable are available. The DXVK switch
 selects WineD3D for Proton when disabled. Tests with an individual game
 are still required for codecs, runtime dependencies and save locations.
 For private play the game receives a home directory, temporary directory,
-XDG data, configuration, caches and state under the encrypted mount. Choose
+XDG data, configuration, caches and state inside the selected player's
+encrypted profile. Choose
 an absolute Proton path if the runtime cannot find an existing installation
 from that home directory. Allow storage space for additional runtime data.
 On Linux x86-64 the launcher requires the bundled `vnvault-supervisor`
@@ -84,9 +91,21 @@ start cppcryptfs under your account and set `VNV_CRYPT_CTL` to the absolute
 path of the trusted `cppcryptfsctl.exe`. Use an NTFS mount point. The
 default ciphertext and mount paths are respectively
 `%LOCALAPPDATA%\vnvault\data` and `%LOCALAPPDATA%\vnvault\run`.
-The launcher checks for a directory reparse point after mounting. A driver
-without that signal cannot be used. Disable driver options that remember
-passwords or auto-mount volumes.
+Disable driver options that remember passwords or auto-mount volumes.
+
+VNVault records the empty mount directory's [volume serial number and file
+ID](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information)
+before calling the configured tool. After the tool succeeds, the same
+directory must contain a [Dokany mount-point redirect](https://github.com/dokan-dev/dokany/blob/master/dokan/mount.c#L501-L545)
+to a device root. The launcher
+checks the directory identity and a fingerprint of the [reparse data](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_get_reparse_point)
+during use and before unmounting. A changed or unreadable redirect blocks
+automatic unmount. Check the volume manually before retrying.
+
+These checks detect changes to the mount point. They cannot authenticate
+cppcryptfs or prove encryption. The automated Windows tests use disposable
+directory junctions. Verification with a real cppcryptfs and Dokany pair
+is still required.
 
 With that setup, run `dart run tool/check_windows_mount.dart` from
 `apps/vnvault` on an NTFS temporary volume. The check runs with a

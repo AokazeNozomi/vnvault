@@ -1,0 +1,180 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/features/connections/connection_controller.dart';
+import 'package:vnvault/features/connections/profile_location.dart';
+import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/library/library_repository.dart';
+import 'package:vnvault/features/work/work_repository.dart';
+
+void main() {
+  late Directory temp;
+  late Uri origin;
+  late List<String> calls;
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('vnvault-identity-');
+    addTearDown(() => temp.delete(recursive: true));
+    calls = [];
+    final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => api.close(force: true));
+    origin = Uri.http('127.0.0.1:${api.port}', '/');
+    api.listen((request) async {
+      await request.drain<void>();
+      expect(request.uri.path, '/api/rpc/library/profile');
+      final auth = request.headers.value('authorization')!;
+      calls.add(auth);
+      request.response.headers.contentType = ContentType.json;
+      switch (auth) {
+        case 'Bearer first':
+        case 'Bearer rotated':
+          request.response.write(jsonEncode('a' * 64));
+        case 'Bearer other':
+          request.response.write(jsonEncode('b' * 64));
+        case 'Bearer malformed':
+          request.response.write(jsonEncode('../wrong'));
+        default:
+          request.response.statusCode = HttpStatus.unauthorized;
+      }
+      await request.response.close();
+    });
+  });
+
+  Future<LibraryConnection> open(String token, {bool private = false}) =>
+      LibraryConnection.open(
+        origin: origin,
+        root: temp,
+        private: private,
+        key: token,
+        runtime: GameRuntime(private: private),
+      );
+
+  for (final private in [false, true]) {
+    final mode = private ? 'Private' : 'Standard';
+    test(
+      '$mode separates saves, downloads and cached data by authenticated owner',
+      () async {
+        final first = await open('first', private: private);
+        final saved = File(
+          p.join(first.home.path, 'games', '1', 'Saves', 'slot'),
+        );
+        await saved.parent.create(recursive: true);
+        await saved.writeAsString('progress');
+        await first.database.replaceTitles([
+          const Title(entry: 1, name: 'First', folder: 'one'),
+        ]);
+        await first.database.save(const Preferences(sync: false));
+        await first.jobs.enqueue(
+          Download(entry: 1, title: 'First', patch: '', paused: true),
+        );
+        await first.close();
+
+        final second = await open('other', private: private);
+        expect(second.home.path, isNot(first.home.path));
+        expect(await second.installer.root.exists(), isFalse);
+        expect(await second.database.all(), isEmpty);
+        expect(await second.jobs.all(), isEmpty);
+        expect(second.preferences.sync, isTrue);
+        await second.close();
+
+        await expectLater(open('revoked', private: private), throwsException);
+        await expectLater(
+          open('malformed', private: private),
+          throwsStateError,
+        );
+        final offline = await open('', private: private);
+        expect(offline.home.path, second.home.path);
+        expect(await offline.database.all(), isEmpty);
+        await offline.close();
+
+        final rotated = await open('rotated', private: private);
+        expect(rotated.home.path, first.home.path);
+        expect((await rotated.database.all()).single.name, 'First');
+        expect((await rotated.jobs.all()).single.paused, isTrue);
+        expect(rotated.preferences.sync, isFalse);
+        expect(await saved.readAsString(), 'progress');
+        await rotated.close();
+        final last = await open('', private: private);
+        expect(last.home.path, first.home.path);
+        expect(await saved.readAsString(), 'progress');
+        await last.close();
+        expect(calls, [
+          'Bearer first',
+          'Bearer other',
+          'Bearer revoked',
+          'Bearer malformed',
+          'Bearer rotated',
+        ]);
+      },
+    );
+  }
+
+  test('legacy profiles are offline only and never silently assigned to a new token', () async {
+    final legacy = await open('');
+    await legacy.database.replaceTitles([
+      const Title(entry: 1, name: 'Offline', folder: 'old'),
+    ]);
+    await legacy.close();
+    final online = await open('first');
+    expect(online.home.path, isNot(legacy.home.path));
+    expect(await online.database.all(), isEmpty);
+    await online.close();
+    expect(await legacy.home.exists(), isTrue);
+    final marker =
+        (await temp.list().where((e) => e.path.endsWith('.owner')).single)
+            as File;
+    await marker.writeAsString('../other');
+    await expectLater(open(''), throwsStateError);
+    expect(calls, ['Bearer first']);
+  });
+
+  test('a volume lost during sign-in cannot receive a profile on the underlying disk', () async {
+    await expectLater(
+      LibraryConnection.open(
+        origin: origin,
+        root: temp,
+        key: 'first',
+        private: true,
+        runtime: GameRuntime(private: true),
+        verifyStorage: () async {
+          expect(calls, ['Bearer first']);
+          throw StateError('Mount gone');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(await temp.list().isEmpty, isTrue);
+  });
+
+  test('cancellation never publishes a new offline selection', () async {
+    final location = ProfileLocation(temp, origin, 'Player', private: true);
+    final first = await open('first', private: true);
+    await first.close();
+    await expectLater(
+      location.remember('b' * 64, () => throw StateError('Cancelled')),
+      throwsStateError,
+    );
+    final offline = await open('', private: true);
+    expect(offline.home.path, first.home.path);
+    expect(await temp.list().any((e) => e.path.endsWith('.tmp')), isFalse);
+    await offline.close();
+  });
+
+  test('a linked offline selector cannot redirect writes or reads', () async {
+    final first = await open('first', private: true);
+    await first.close();
+    final pointer = await temp
+        .list()
+        .where((e) => e.path.endsWith('.owner'))
+        .single;
+    final other = File(p.join(temp.path, 'bystander'));
+    await other.writeAsString('b' * 64);
+    await pointer.delete();
+    await Link(pointer.path).create(other.path);
+    await expectLater(open('', private: true), throwsStateError);
+    await expectLater(open('rotated', private: true), throwsStateError);
+    expect(await other.readAsString(), 'b' * 64);
+  }, skip: !Platform.isLinux);
+}

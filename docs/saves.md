@@ -66,7 +66,7 @@ The native Windows adapter invokes Windows PowerShell without loading a profile.
 
 In a Standard session on native Windows, select **Include named Windows registry values** in **Save locations**. Enter the full key and value name on each line. For the example above, enter `HKEY_CURRENT_USER/Software/TestStudio/Example/Progress` and `HKEY_CURRENT_USER/Software/TestStudio/Example/Score` on separate lines. To revoke access, uncheck the option and confirm the updated locations. This does not delete earlier snapshots.
 
-Registry access is unavailable for Wine prefixes and private sessions. Native Windows private sessions also reject profile directory rules that would reach outside the vault. A device without matching approved rules cannot restore a snapshot containing registry values. For handoff to a non-Windows device, choose compatible file-only locations on both devices before publishing a new file-only snapshot.
+Registry access is unavailable for Wine prefixes and private sessions. On Windows, private sessions resolve AppData and Documents rules inside the game's redirected profile on the mounted volume. These use the same save names as the matching folders in a Wine prefix. The launcher rejects paths outside the mount. A device without matching approved rules cannot restore a snapshot containing registry values. For handoff to a non-Windows device, choose compatible file-only locations on both devices before publishing a new file-only snapshot.
 
 ## Protocol and storage
 

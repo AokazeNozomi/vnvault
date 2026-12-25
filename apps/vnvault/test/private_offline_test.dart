@@ -168,7 +168,7 @@ void main() {
         requests.add(request.uri.path);
         await request.drain<void>();
         request.response.headers.contentType = ContentType.json;
-        request.response.write('[]');
+        request.response.write(jsonEncode('a' * 64));
         await request.response.close();
       });
       await HttpOverrides.runWithHttpOverrides(() async {
@@ -179,7 +179,7 @@ void main() {
           token: _token,
         );
         final online = await open(signedIn);
-        expect(requests, ['/api/rpc/library/list']);
+        expect(requests, ['/api/rpc/library/profile']);
         await vault.saveServer(signedIn);
         await online.database.replaceTitles([
           const Title(entry: 1, name: 'Orchid', folder: 'Orchid'),
@@ -338,7 +338,11 @@ void main() {
         await request.drain<void>();
         request.response.headers.contentType = ContentType.json;
         if (request.headers.value('authorization') == 'Bearer accepted') {
-          request.response.write('[]');
+          request.response.write(
+            request.uri.path == '/api/rpc/library/profile'
+                ? jsonEncode('a' * 64)
+                : '[]',
+          );
         } else {
           request.response.statusCode = 403;
         }

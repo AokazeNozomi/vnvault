@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart' as win;
@@ -215,6 +218,88 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     return identity;
   }
 
+  /// Read the NTFS entry and its redirect through one handle. Never open the
+  /// redirect's destination when checking a foreign or replaced mount.
+  static ({String directory, String? redirect, bool deviceRoot})
+  windowsPointIdentity(Directory point) {
+    if (!Platform.isWindows) throw UnsupportedError('Windows only');
+    return using((arena) {
+      final handle = win.CreateFile(
+        win.PCWSTR(point.path.toNativeUtf16(allocator: arena)),
+        win.FILE_READ_ATTRIBUTES,
+        win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE,
+        null,
+        win.OPEN_EXISTING,
+        win.FILE_FLAG_BACKUP_SEMANTICS | win.FILE_FLAG_OPEN_REPARSE_POINT,
+        null,
+      ).value;
+      if (handle.address == win.INVALID_HANDLE_VALUE.address ||
+          handle.address == 0) {
+        throw StateError('Cannot open mount directory');
+      }
+      try {
+        final info = arena<win.BY_HANDLE_FILE_INFORMATION>();
+        if (!win.GetFileInformationByHandle(handle, info).value ||
+            info.ref.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 ||
+            info.ref.dwVolumeSerialNumber == 0 ||
+            (info.ref.nFileIndexHigh == 0 && info.ref.nFileIndexLow == 0)) {
+          throw StateError('Cannot identify mount directory');
+        }
+        final directory =
+            '${info.ref.dwVolumeSerialNumber}:'
+            '${info.ref.nFileIndexHigh}:${info.ref.nFileIndexLow}';
+        if (info.ref.dwFileAttributes & win.FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+          return (directory: directory, redirect: null, deviceRoot: false);
+        }
+        // REPARSE_DATA_BUFFER, IO_REPARSE_TAG_MOUNT_POINT (ntifs.h).
+        const capacity = 16 * 1024;
+        final data = arena<Uint8>(capacity);
+        final count = arena<Uint32>();
+        if (!win.DeviceIoControl(
+              handle,
+              win.FSCTL_GET_REPARSE_POINT,
+              null,
+              0,
+              data,
+              capacity,
+              count,
+              null,
+            ).value ||
+            count.value < 16 ||
+            count.value > capacity) {
+          throw StateError('Cannot read mount redirect');
+        }
+        final bytes = data.asTypedList(count.value);
+        final header = ByteData.sublistView(bytes);
+        final offset = header.getUint16(8, Endian.little);
+        final length = header.getUint16(10, Endian.little);
+        if (header.getUint32(0, Endian.little) != 0xa0000003 ||
+            header.getUint16(4, Endian.little) + 8 != bytes.length ||
+            offset.isOdd ||
+            length.isOdd ||
+            length == 0 ||
+            16 + offset + length > bytes.length) {
+          throw StateError('Invalid mount redirect');
+        }
+        final target = String.fromCharCodes(
+          Uint16List.sublistView(bytes, 16 + offset, 16 + offset + length),
+        );
+        // Dokany's directory mounts point at a device root. A normal
+        // directory junction must never become a writable private session.
+        final deviceRoot = RegExp(r'^\\\?\?\\[^\\/:\x00]+\\$').hasMatch(target);
+        return (
+          directory: directory,
+          redirect: sha256.convert(bytes).toString(),
+          deviceRoot: deviceRoot,
+        );
+      } finally {
+        if (!win.CloseHandle(handle).value) {
+          throw StateError('Cannot release mount check');
+        }
+      }
+    });
+  }
+
   /// Check only the known runtime path, even if mount tools are no longer
   /// installed. Never inspect a cipher directory or adopt an existing mount.
   static Future<bool> startupReady({Directory? runtime}) async {
@@ -233,7 +318,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
       final point = Directory(p.join(parent.path, 'run'));
       final lease = await _SessionLease.open(parent, probe: true);
       try {
-        if (await _identityAt(point, allowMissing: true) != null) return false;
+        if (await _occupied(point)) return false;
         if (Platform.isWindows) return true;
         final type = await FileSystemEntity.type(
           point.path,
@@ -250,16 +335,26 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     }
   }
 
-  Future<String?> _identity() async {
+  // Startup and preflight refuse every existing redirect, including types
+  // that we cannot identify. Do not follow one to check whether it exists.
+  static Future<bool> _occupied(Directory point) async {
+    if (Platform.isLinux) return await _identityAt(point) != null;
+    final attributes = _windowsAttributes(point.path);
+    if (attributes == null) return false;
+    return attributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 ||
+        attributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0;
+  }
+
+  Future<String?> _identity({String? expectedDirectory}) async {
     if (Platform.isWindows && await _directDirectory(_point.parent) == null) {
       throw StateError('Cannot verify mount directory');
     }
-    return _identityAt(_point);
+    return _identityAt(_point, expectedDirectory: expectedDirectory);
   }
 
   static Future<String?> _identityAt(
     Directory point, {
-    bool allowMissing = false,
+    String? expectedDirectory,
   }) async {
     if (Platform.isLinux) {
       final table = await File('/proc/self/mountinfo').readAsString();
@@ -268,14 +363,13 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     }
     // Mounted Dokany directory volumes are reparse points. If the OS cannot
     // verify this directory, retain ownership and refuse further use.
-    final attributes = _windowsAttributes(point.path);
-    if (attributes == null && allowMissing) return null;
-    if (attributes == null || attributes & win.FILE_ATTRIBUTE_DIRECTORY == 0) {
-      throw StateError('Invalid mount point');
+    final identity = windowsPointIdentity(point);
+    if (identity.redirect == null) return null;
+    if (expectedDirectory != null &&
+        (identity.directory != expectedDirectory || !identity.deviceRoot)) {
+      throw StateError('Mount directory changed');
     }
-    return attributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0
-        ? 'reparse'
-        : null;
+    return '${identity.directory}:${identity.redirect}';
   }
 
   @override
@@ -347,8 +441,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     _lease = await _SessionLease.open(parent, probe: false);
     if (_lease == null) throw StateError('Storage unavailable');
     try {
-      if ((Platform.isLinux || await _point.exists()) &&
-          await _identity() != null) {
+      if (await _occupied(_point)) {
         // A crashed launcher may have left a live mount. Never adopt or
         // unmount a volume we did not create. Hold the lease for a retry.
         _foreignMount = true;
@@ -376,6 +469,11 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
       } else if (!await configured()) {
         throw StateError('Storage unconfigured');
       }
+      final before = Platform.isWindows ? windowsPointIdentity(_point) : null;
+      if (before?.redirect != null) {
+        _foreignMount = true;
+        throw StateError('Storage directory busy');
+      }
       _owned = true;
       await _invoke(
         _tool,
@@ -385,7 +483,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         passphrase: passphrase,
       );
       _unverifiedMount = true;
-      _mountIdentity = await _identity();
+      _mountIdentity = await _identity(expectedDirectory: before?.directory);
       if (_mountIdentity == null) {
         // Never write settings into the underlying plaintext directory.
         throw StateError('Could not verify mount');
@@ -401,13 +499,12 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
   @override
   Future<void> unmount() async {
     if (_lease == null) return;
-    final current = _foreignMount || _owned ? await _identity() : null;
-    if (current != null &&
-        (_foreignMount ||
-            (_mountIdentity != null && _mountIdentity != current))) {
+    final current = _owned ? await _identity() : null;
+    if (_foreignMount && await _occupied(_point) ||
+        current != null && _mountIdentity != current) {
       throw StateError('An existing mount needs to be released manually');
     }
-    if (_owned && (_unverifiedMount || current != null)) {
+    if (_owned && (current != null || Platform.isLinux && _unverifiedMount)) {
       if (Platform.isLinux) {
         await _invoke('/usr/bin/fusermount3', ['-u', _point.path]);
       } else {
@@ -418,6 +515,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         throw StateError('Storage remains mounted');
       }
     }
+    _unverifiedMount = false;
     _owned = false;
     _mountIdentity = null;
     _foreignMount = false;

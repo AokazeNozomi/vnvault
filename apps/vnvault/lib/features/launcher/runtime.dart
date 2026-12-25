@@ -58,6 +58,20 @@ class GameRuntime {
     _allowedRoot = mount;
   }
 
+  /// Narrow launch paths, including the Linux home and XDG folders, to the
+  /// selected owner. Switching accounts requires releasing the old session.
+  void usePrivateProfile(Directory profile) {
+    final mount = _allowedRoot;
+    if (mount == null ||
+        !p.equals(profile.parent.absolute.path, mount.absolute.path) ||
+        !p.isWithin(mount.absolute.path, profile.absolute.path) ||
+        FileSystemEntity.typeSync(profile.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      throw StateError('Invalid private profile');
+    }
+    enablePrivate(profile);
+  }
+
   Future<GameProcess> launch({
     required Directory directory,
     required String executable,

@@ -29,6 +29,33 @@ Directory _shortDirectory(Directory original) => using((arena) {
   return alias;
 });
 
+// Dart's Link.create may produce a symbolic link on Windows. Exercise a
+// real NTFS mount-point reparse tag, with both paths in our temporary tree.
+Future<void> _junction(Directory point, Directory target) async {
+  final result = await Process.run(
+    p.join(
+      Platform.environment['SystemRoot']!,
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    ),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'New-Item -ItemType Junction -Path $env:VNV_TEST_POINT '
+          r'-Target $env:VNV_TEST_TARGET -ErrorAction Stop | Out-Null',
+    ],
+    environment: {'VNV_TEST_POINT': point.path, 'VNV_TEST_TARGET': target.path},
+  );
+  expect(
+    result.exitCode,
+    0,
+    reason: 'Could not create the scratch NTFS junction',
+  );
+}
+
 class _UnusedStorage extends Fake implements VaultStorage {
   int calls = 0;
 
@@ -108,6 +135,44 @@ void main() {
       },
       skip: !Platform.isWindows,
     );
+
+    test('Windows mount identity is alias-stable and changes when a junction is retargeted', () async {
+      final real = Directory(await runtime.resolveSymbolicLinks());
+      final alias = _shortDirectory(real);
+      await folder.create();
+      final point = Directory(p.join(real.path, 'vnvault', 'run'));
+      final short = Directory(p.join(alias.path, 'vnvault', 'run'));
+      final first = await Directory(p.join(real.path, 'First target')).create();
+      final next = await Directory(p.join(real.path, 'Second target')).create();
+      final check = DesktopVaultStorage.windowsPointIdentity;
+      await point.create();
+      final bare = check(point);
+      expect(bare.redirect, isNull);
+      expect(check(short), bare);
+      await point.delete();
+      expect(() => check(point), throwsStateError);
+      final link = Link(point.path);
+      await _junction(point, first);
+      try {
+        final initial = check(point);
+        expect(initial.redirect, isNotNull);
+        expect(initial.deviceRoot, isFalse);
+        expect(check(short), initial);
+        expect(await clear(), isFalse);
+        await link.delete();
+        await _junction(point, next);
+        final changed = check(short);
+        expect(changed.redirect, isNot(initial.redirect));
+        expect(changed.deviceRoot, isFalse);
+        expect(check(point), changed);
+        expect(await clear(), isFalse);
+        expect(await first.list().isEmpty, isTrue);
+        expect(await next.list().isEmpty, isTrue);
+      } finally {
+        if (await link.exists()) await link.delete();
+      }
+      expect(await clear(), isTrue);
+    }, skip: !Platform.isWindows);
 
     test(
       'a redirected ancestor cannot hide behind a short name or missing child',

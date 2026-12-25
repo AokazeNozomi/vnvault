@@ -70,7 +70,7 @@ final class SaveReview {
   final List<String> patterns;
 }
 
-Future<Uint8List> _readManifest(String path) async {
+Future<Uint8List> _readManifest(String path, Directory? trustedMount) async {
   if (!p.isAbsolute(path) ||
       path.startsWith(r'\\') ||
       path.startsWith('//') ||
@@ -80,6 +80,11 @@ Future<Uint8List> _readManifest(String path) async {
   try {
     var current = path;
     while (true) {
+      if (trustedMount != null &&
+          p.isWithin(trustedMount.path, path) &&
+          p.equals(current, trustedMount.path)) {
+        break;
+      }
       final type = await FileSystemEntity.type(current, followLinks: false);
       if (type !=
           (current == path

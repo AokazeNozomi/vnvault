@@ -181,8 +181,12 @@ class Launcher {
     String? acceptedDigest,
     String? installation,
   }) async {
+    await server.verifyStorage?.call();
     final directory = installation ?? (await executable()).parent.path;
     final winePrefix = Platform.isLinux ? prefix : null;
+    final windowsProfile = Platform.isWindows && server.trustedMount != null
+        ? p.join(prefix, 'profile')
+        : null;
     if (input.path.isEmpty != input.title.isEmpty) {
       throw SaveLocationError.manifest;
     }
@@ -193,7 +197,7 @@ class Launcher {
     LudusaviRules? rules;
     var digest = '';
     if (input.path.isNotEmpty) {
-      final bytes = await _readManifest(input.path);
+      final bytes = await _readManifest(input.path, server.trustedMount);
       digest = sha256.convert(bytes).toString();
       if (acceptedDigest != null && acceptedDigest != digest) {
         throw SaveLocationError.changed;
@@ -204,6 +208,7 @@ class Launcher {
           input.title,
           directory,
           prefix: winePrefix,
+          windowsProfile: windowsProfile,
           registryValues: input.approvedValues,
           allowWindowsProfile: !server.runtime.private || winePrefix != null,
         );
@@ -217,9 +222,14 @@ class Launcher {
       server.client,
       id,
       directory,
+      trustedMount: server.trustedMount,
+      verifyStorage: server.verifyStorage,
       stateDirectory: p.join(server.home.path, 'sync', id.toString()),
       prefix: winePrefix,
-      title: winePrefix != null && rules == null ? novel.title : null,
+      windowsProfile: windowsProfile,
+      title: (winePrefix != null || windowsProfile != null) && rules == null
+          ? novel.title
+          : null,
       extraDirectories: input.extraDirectories,
       // The installer applies each release's receipt itself while migrating
       // saves. For all other operations use the active build's receipt.

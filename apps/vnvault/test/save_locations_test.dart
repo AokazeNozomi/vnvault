@@ -308,41 +308,46 @@ void main() {
     },
   );
 
-  test('private sessions refuse registry and native profile access', () async {
-    final launcher = await _open(root, private: true);
-    addTearDown(launcher.server.close);
-    expect(launcher.supportsRegistry, isFalse);
-    final file = File(p.join(root.path, 'manifest.yaml'));
-    await file.writeAsString(_manifest);
-    final selected = SaveLocations(
-      path: file.path,
-      title: 'Example',
-      registry: '$_key/Score',
-    );
-    await expectLater(
-      launcher.reviewLocations(selected),
-      throwsA(SaveLocationError.registry),
-    );
-    await launcher.server.database.setMapping(
-      1,
-      'One',
-      file.path,
-      selected.title,
-      registryValues: selected.registry,
-    );
-    await expectLater(launcher.saves(), throwsA(SaveLocationError.registry));
-    if (Platform.isWindows) {
-      await file.writeAsString(
-        _manifest.replaceFirst('<base>', '<winDocuments>'),
+  test(
+    'private sessions refuse registry access and redirect profile rules',
+    () async {
+      final launcher = await _open(root, private: true);
+      addTearDown(launcher.server.close);
+      expect(launcher.supportsRegistry, isFalse);
+      final file = File(p.join(root.path, 'manifest.yaml'));
+      await file.writeAsString(_manifest);
+      final selected = SaveLocations(
+        path: file.path,
+        title: 'Example',
+        registry: '$_key/Score',
       );
       await expectLater(
-        launcher.reviewLocations(
-          SaveLocations(path: file.path, title: 'Example'),
-        ),
-        throwsA(SaveLocationError.manifest),
+        launcher.reviewLocations(selected),
+        throwsA(SaveLocationError.registry),
       );
-    }
-  });
+      await launcher.server.database.setMapping(
+        1,
+        'One',
+        file.path,
+        selected.title,
+        registryValues: selected.registry,
+      );
+      await expectLater(launcher.saves(), throwsA(SaveLocationError.registry));
+      if (Platform.isWindows) {
+        await file.writeAsString(
+          _manifest.replaceFirst('<base>', '<winDocuments>'),
+        );
+        final review = await launcher.reviewLocations(
+          SaveLocations(path: file.path, title: 'Example'),
+        );
+        expect(review.patterns, contains('<winDocuments>/slots/*.sav'));
+        await launcher.saveLocations(review);
+        await (await launcher.saves()).validateLocations();
+        expect(launcher.server.trustedMount?.path, root.path);
+        expect(p.isWithin(launcher.server.home.path, launcher.prefix), isTrue);
+      }
+    },
+  );
 
   for (final locale in [AppLocale.en, AppLocale.ja]) {
     testWidgets('review and edit save folders in ${locale.name}', (

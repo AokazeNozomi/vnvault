@@ -8,7 +8,13 @@ The launcher uses Japanese when the device language is Japanese and English othe
 
 Enter the HTTPS server origin, a local profile and an API token with `library.read` and scopes for the actions you use. The server needs a working reverse proxy for `/api/rpc/` and `/api/v1/files/`. For development only, `http://127.0.0.1:8080/` connects directly to RPC and uses port 8082 for file downloads. The last standard server and profile are remembered locally. Tokens last only for this session.
 
-Use a different profile for each account. Profiles separate settings, games, prefixes, saves and queued downloads on disk. Anyone with access to the OS account can open a standard profile offline. Offline play skips cloud sync. Reconnect before playing again to reconcile changes. Conflicts require an explicit decision in Saves.
+Each online login verifies the account through the server's `library.profile` RPC before opening local data. Settings, games, prefixes, saves and queued downloads are separated by server, local profile and authenticated owner. Replacing a token for the same owner keeps those files. Switching owners starts a separate library even under the same local name. Use distinct names if several players need offline access on one device.
+
+**Open offline** selects the last verified owner for that server and local profile. Anyone with access to the OS account can open a Standard profile offline. Offline play skips cloud sync. Reconnect with the same account before playing again to reconcile changes. Conflicts require an explicit decision in Saves.
+
+**Upgrading an older launcher** requires a server with `library.profile`. Back up older local profiles and the encrypted volume before the first online login. Earlier data carries no verified owner and stays in its original folder. It can be opened offline before the first new login. The launcher never assigns those files to an arbitrary account. Restore synced progress from the server.
+
+To find unsynced progress in your backup after signing in, look for the old folder whose name matches the new `.owner` filename without its extension. The folder contains the old library database and any installed games. Keep the backup offline and verify the player and game before transferring any save files. Leave the new profile selector, databases and sync markers in place.
 
 Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a minus sign to exclude it. Search covers locally available metadata subject to the current spoiler and tag policy. A VNDB match adds provider details. The server can also supply a reviewed cover for an unmatched game. Refresh the library while online to update cached details and reviewed covers. Other artwork uses HTTPS URLs supplied by the provider, so the provider can see requests. Offline mode uses eligible cached covers or generated scenery.
 

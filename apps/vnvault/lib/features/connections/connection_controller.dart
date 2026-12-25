@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -14,6 +12,7 @@ import '../../core/profile.dart';
 import '../launcher/runtime.dart';
 import '../library/library_repository.dart';
 import '../work/work_repository.dart';
+import 'profile_location.dart';
 
 part 'connection_controller.g.dart';
 
@@ -84,37 +83,34 @@ class LibraryConnection {
     this.jobs,
     this.preferences,
     this._token,
+    this.client,
+    this.trustedMount,
+    this.verifyStorage,
   ) {
     if (_token.key.isEmpty) artwork.close();
     final direct = origin.scheme == 'http' && origin.port == 8080;
-    final rpc = direct ? origin : origin.resolve('api/rpc/');
-    client = Client(
-      rpc.toString(),
-      connectionTimeout: const Duration(seconds: 20),
-      httpClientOverride: _Client(_token),
-    )..authKeyProvider = _token;
-    // Starting or stopping a hosted game can include a full save transfer.
-    // Keep the normal UI and lock-time detach deadlines independent.
-    controlClient = Client(
-      rpc.toString(),
-      connectionTimeout: const Duration(seconds: 130),
-      httpClientOverride: _Client(_token),
-    )..authKeyProvider = _token;
     installer = GameInstaller(
       root: Directory(p.join(home.path, 'games')),
+      trustedMount: trustedMount,
+      verifyStorage: verifyStorage,
       webBase: direct ? origin.replace(port: 8082) : origin,
       authorization: () async =>
           await _token.authHeaderValue ?? (throw StateError('Disconnected')),
     );
+    // Starting or stopping a hosted game can include a full save transfer.
+    // Keep the normal UI and lock-time detach deadlines independent.
+    controlClient = _rpc(origin, _token, const Duration(seconds: 130));
   }
   final Uri origin;
   final Directory home;
+  final Directory? trustedMount;
+  final Future<void> Function()? verifyStorage;
   final GameRuntime runtime;
   final LibraryDatabase database;
   final WorkDatabase jobs;
   final Preferences preferences;
   final _Token _token;
-  late final Client client;
+  final Client client;
   late final Client controlClient;
   late final GameInstaller installer;
   final artwork = ArtworkClient();
@@ -122,6 +118,15 @@ class LibraryConnection {
   bool get online => !closed && _token.key.isNotEmpty;
   final _pending = <Future<void>>{};
   final _exclusive = <int>{};
+
+  static Client _rpc(Uri origin, _Token token, Duration timeout) {
+    final direct = origin.scheme == 'http' && origin.port == 8080;
+    return Client(
+      (direct ? origin : origin.resolve('api/rpc/')).toString(),
+      connectionTimeout: timeout,
+      httpClientOverride: _Client(token),
+    )..authKeyProvider = token;
+  }
 
   static Future<LibraryConnection> open({
     required Uri origin,
@@ -132,74 +137,76 @@ class LibraryConnection {
     bool inMemory = false,
     String account = 'Player',
     ConnectionAttempt? attempt,
+    Future<void> Function()? verifyStorage,
   }) async {
     attempt?._check();
     final safe = serverOrigin(origin.toString());
-    final namespace = sha256.convert(utf8.encode('$safe\n$account')).toString();
-    final home = Directory(p.join(root.path, namespace));
-    if (!inMemory) {
-      await home.create(recursive: !private);
-      if (private) {
-        if (await FileSystemEntity.type(home.path, followLinks: false) !=
-            FileSystemEntityType.directory) {
-          throw StateError('Unsafe profile directory');
-        }
-        for (final name in ['vault_library.sqlite', 'work.sqlite']) {
-          for (final suffix in ['', '-journal', '-shm', '-wal']) {
-            final type = await FileSystemEntity.type(
-              p.join(home.path, '$name$suffix'),
-              followLinks: false,
-            );
-            if (type != FileSystemEntityType.notFound &&
-                type != FileSystemEntityType.file) {
-              throw StateError('Unsafe profile file');
-            }
-          }
-        }
-      }
-    }
-    attempt?._check();
-    final database = inMemory
-        ? LibraryDatabase.memory()
-        : LibraryDatabase(
-            File(
-              p.join(
-                home.path,
-                private ? 'vault_library.sqlite' : 'library.sqlite',
-              ),
-            ),
-          );
-    final jobs = inMemory
-        ? WorkDatabase.memory()
-        : WorkDatabase(File(p.join(home.path, 'work.sqlite')));
+    final token = _Token(key);
+    final client = _rpc(safe, token, const Duration(seconds: 20));
+    final location = ProfileLocation(root, safe, account, private: private);
+    LibraryDatabase? database;
+    WorkDatabase? jobs;
+    LibraryConnection? connection;
+    attempt?._abort = client.close;
     try {
-      final connection = LibraryConnection._(
+      // Authenticate before touching any cached title, save or queued work.
+      final owner = key.isEmpty ? null : await client.library.profile();
+      attempt?._check();
+      await verifyStorage?.call();
+      attempt?._check();
+      final home = await location.resolve(owner, inMemory: inMemory);
+      attempt?._check();
+      database = inMemory
+          ? LibraryDatabase.memory()
+          : LibraryDatabase(
+              File(
+                p.join(
+                  home.path,
+                  private ? 'vault_library.sqlite' : 'library.sqlite',
+                ),
+              ),
+            );
+      jobs = inMemory
+          ? WorkDatabase.memory()
+          : WorkDatabase(File(p.join(home.path, 'work.sqlite')));
+      connection = LibraryConnection._(
         safe,
         home,
         runtime,
         database,
         jobs,
         await database.preferences(),
-        _Token(key),
+        token,
+        client,
+        private && !inMemory ? root : null,
+        verifyStorage,
       );
       attempt?._abort = connection._closeClients;
-      try {
-        attempt?._check();
-        if (connection.online) {
-          await connection.client.library.list(offset: 0);
-        }
-        attempt?._check();
-        return connection;
-      } catch (_) {
-        connection._closeClients();
-        rethrow;
-      } finally {
-        attempt?._abort = null;
+      attempt?._check();
+      await verifyStorage?.call();
+      attempt?._check();
+      if (private && !inMemory && !runtime.locked) {
+        runtime.usePrivateProfile(home);
       }
+      if (owner != null && !inMemory) {
+        await location.remember(owner, () => attempt?._check());
+      }
+      attempt?._check();
+      return connection;
     } catch (_) {
-      await database.close();
-      await jobs.close();
+      if (connection == null) {
+        token.key = '';
+        client.close();
+      } else {
+        connection._closeClients();
+      }
+      await Future.wait([
+        if (database != null) database.close(),
+        if (jobs != null) jobs.close(),
+      ]);
       rethrow;
+    } finally {
+      attempt?._abort = null;
     }
   }
 

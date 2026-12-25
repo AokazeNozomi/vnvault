@@ -29,7 +29,9 @@ void main() {
         final body =
             jsonDecode(await utf8.decoder.bind(request).join()) as Fields;
         request.response.headers.contentType = ContentType.json;
-        if (request.uri.path == '/api/rpc/library/list') {
+        if (request.uri.path == '/api/rpc/library/profile') {
+          request.response.write(jsonEncode('a' * 64));
+        } else if (request.uri.path == '/api/rpc/library/list') {
           request.response.write(
             jsonEncode([
               for (final id in [1, 2])
@@ -154,7 +156,9 @@ void main() {
       final body =
           jsonDecode(await utf8.decoder.bind(request).join()) as Fields;
       request.response.headers.contentType = ContentType.json;
-      if (request.uri.path == '/api/rpc/library/list') {
+      if (request.uri.path == '/api/rpc/library/profile') {
+        request.response.write(jsonEncode('a' * 64));
+      } else if (request.uri.path == '/api/rpc/library/list') {
         expect(body['offset'], 0);
         request.response.write(
           jsonEncode([
@@ -258,8 +262,8 @@ void main() {
         response.headers.contentType = ContentType.json;
         expect(request.headers.value('Authorization'), 'Bearer sample-session');
         final body = await utf8.decoder.bind(request).join();
-        if (request.uri.path == '/api/rpc/library/list') {
-          response.write('[]');
+        if (request.uri.path == '/api/rpc/library/profile') {
+          response.write(jsonEncode('a' * 64));
         } else {
           expect(request.uri.path, '/api/rpc/play/control');
           final payload = jsonDecode(body) as Map<String, dynamic>;

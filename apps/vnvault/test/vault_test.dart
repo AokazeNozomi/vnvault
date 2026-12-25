@@ -39,6 +39,8 @@ install = Path.cwd()
 root = install.parent
 assert Path(os.environ["HOME"]) == root / "home"
 assert Path(os.environ["TMPDIR"]) == root / "temp"
+for name in ("cache", "config", "data", "state"):
+    assert Path(os.environ["XDG_" + name.upper() + "_HOME"]) == root / name
 if os.fork():
     os._exit(0)
 os.setsid()
@@ -195,6 +197,7 @@ void main() {
       token: token,
     );
     await vault.saveServer(initial);
+    await vault.requireStorage(initial);
     final probe = Completer<bool>();
     disk.probe = probe.future;
     final firstCheck = vault.checkStorage();
@@ -202,6 +205,8 @@ void main() {
     final current = await vault.unlock(password, token: 'next');
     probe.complete(false);
     await firstCheck;
+    await expectLater(vault.requireStorage(initial), throwsStateError);
+    await expectLater(vault.requireStorage(current), throwsStateError);
     expect(vault.session, same(current));
     await vault.checkStorage();
     expect(vault.session, isNull);
@@ -538,34 +543,40 @@ void main() {
         ],
       );
       expect(build.exitCode, 0, reason: build.stderr.toString());
-      final install = await Directory(p.join(temp.path, 'game')).create();
-      await File(p.join(install.path, 'game.exe')).create();
-      await vault.initialize(password, server: server, token: token);
-      final rejected = await runtime.launch(
-        directory: install,
-        executable: 'game.exe',
-        prefix: Directory(p.join(temp.path, 'prefix')),
-        profile: const _HelperProfile(missing: true),
-      );
-      await expectLater(rejected.exitCode, throwsStateError);
-      expect(runtime.running, isFalse);
-      await runtime.launch(
-        directory: install,
-        executable: 'game.exe',
-        prefix: Directory(p.join(temp.path, 'prefix')),
-        profile: const _HelperProfile(),
-      );
-      final ready = File(p.join(install.path, 'ready'));
-      for (var i = 0; i < 100 && !await ready.exists(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+      for (final account in ['first', 'second']) {
+        final owner = await Directory(p.join(temp.path, account)).create();
+        final install = await Directory(p.join(owner.path, 'game')).create();
+        await File(p.join(install.path, 'game.exe')).create();
+        await vault.initialize(password, server: server, token: token);
+        runtime.usePrivateProfile(owner);
+        final rejected = await runtime.launch(
+          directory: install,
+          executable: 'game.exe',
+          prefix: Directory(p.join(owner.path, 'prefix')),
+          profile: const _HelperProfile(missing: true),
+        );
+        await expectLater(rejected.exitCode, throwsStateError);
+        expect(runtime.running, isFalse);
+        await runtime.launch(
+          directory: install,
+          executable: 'game.exe',
+          prefix: Directory(p.join(owner.path, 'prefix')),
+          profile: const _HelperProfile(),
+        );
+        final ready = File(p.join(install.path, 'ready'));
+        for (var i = 0; i < 100 && !await ready.exists(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(await ready.exists(), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(runtime.running, isTrue);
+        await vault.lock();
+        expect(await File(p.join(install.path, 'stopped')).exists(), isTrue);
+        expect(runtime.running, isFalse);
+        expect(disk.events, ['mount', 'close', 'unmount']);
+        expect(await Directory(p.join(temp.path, 'home')).exists(), isFalse);
+        disk.events.clear();
       }
-      expect(await ready.exists(), isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      expect(runtime.running, isTrue);
-      await vault.lock();
-      expect(await File(p.join(install.path, 'stopped')).exists(), isTrue);
-      expect(runtime.running, isFalse);
-      expect(disk.events, ['mount', 'close', 'unmount']);
     },
     skip: !Platform.isLinux,
     timeout: const Timeout(Duration(minutes: 2)),

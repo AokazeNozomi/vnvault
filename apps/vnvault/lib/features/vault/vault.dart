@@ -131,6 +131,22 @@ class VaultController extends ChangeNotifier {
       !server.hasFragment &&
       utf8.encode(jsonEncode({'server': server.toString()})).length <= 4096;
 
+  /// Authentication may have taken long enough for a removable volume to
+  /// disappear. Recheck this exact session before opening any local files.
+  Future<void> requireStorage(VaultSession active) async {
+    if (_disposed || _session != active) {
+      throw StateError('Session unavailable');
+    }
+    final storage = _storage;
+    if (storage is VaultStorageMonitor &&
+        !await storage.attached().timeout(const Duration(seconds: 5))) {
+      throw StateError('Storage unavailable');
+    }
+    if (_disposed || _session != active) {
+      throw StateError('Session unavailable');
+    }
+  }
+
   /// Persist only a verified address, after authentication. Keep the old
   /// address intact if the connection fails, the user locks or a write fails.
   Future<void> saveServer(VaultSession active) async {
@@ -140,12 +156,7 @@ class VaultController extends ChangeNotifier {
       }
     }
 
-    checkSession();
-    final storage = _storage;
-    if (storage is VaultStorageMonitor &&
-        !await storage.attached().timeout(const Duration(seconds: 5))) {
-      throw StateError('Storage unavailable');
-    }
+    await requireStorage(active);
     checkSession();
     final config = File(p.join(active.root.path, 'connection.json'));
     final temp = await active.root.createTemp('.address-');

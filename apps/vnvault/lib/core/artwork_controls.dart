@@ -1,6 +1,8 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'art.dart';
+
 /// Scope cover colors to the current game's controls. The caller passes the
 /// same permitted image provider used by the cover, or null when offline.
 class ArtworkControls extends StatefulWidget {
@@ -61,16 +63,18 @@ class _ArtworkControlsState extends State<ArtworkControls> {
       data: theme.copyWith(colorScheme: colors),
       child: GlassTheme(
         data: GlassTheme.of(context).copyWith(accentColor: colors.primary),
-        child: GlassContainer(
-          padding: const EdgeInsets.all(12),
-          surfaceStyle: solid
-              ? GlassSurfaceStyle.solid
-              : GlassSurfaceStyle.glass,
-          tintColor: Color.alphaBlend(
-            colors.primary.withValues(alpha: .08),
-            colors.surface,
-          ).withValues(alpha: solid ? 1 : .85),
-          child: widget.child,
+        child: RouteGlass(
+          child: GlassContainer(
+            padding: const EdgeInsets.all(12),
+            surfaceStyle: solid
+                ? GlassSurfaceStyle.solid
+                : GlassSurfaceStyle.glass,
+            tintColor: Color.alphaBlend(
+              colors.primary.withValues(alpha: .08),
+              colors.surface,
+            ).withValues(alpha: solid ? 1 : .85),
+            child: widget.child,
+          ),
         ),
       ),
     );

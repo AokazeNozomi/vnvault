@@ -21,12 +21,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LocaleSettings.useDeviceLocale();
   // Desktop release embedders expose shader filters without Flutter GPU.
-  if (!_useFallbackGlass) await LiquidGlass.precache();
+  if (!useFallbackGlass) await LiquidGlass.precache();
   final support = await getApplicationSupportDirectory();
   runApp(TranslationProvider(child: VNVault(support: support)));
 }
-
-bool get _useFallbackGlass => Platform.isLinux || Platform.isWindows;
 
 class VNVault extends StatefulWidget {
   const VNVault({
@@ -54,9 +52,11 @@ class VNVault extends StatefulWidget {
 enum _Startup { checking, blocked, ready }
 
 class _VNVaultState extends State<VNVault> {
-  final _standardRuntime = GameRuntime();
   final _privateRuntime = GameRuntime(private: true);
   LibraryConnection? _standard;
+  ConnectionAttempt? _standardAttempt;
+  Future<void>? _standardOpening;
+  bool _exiting = false;
   LibraryConnection? _unlocked;
   late final _vault = VaultController(
     runtime: _privateRuntime,
@@ -123,24 +123,82 @@ class _VNVaultState extends State<VNVault> {
     _unlocked = null;
   }
 
+  void _cancelStandard() {
+    final attempt = _standardAttempt;
+    _standardAttempt = null;
+    attempt?.cancel();
+  }
+
+  void _showUnlockForm() {
+    if (_exiting || _startup != _Startup.ready) return;
+    _cancelStandard();
+    setState(() => _showUnlock = true);
+  }
+
   Future<void> _connect(Uri origin, String key, String profile) async {
-    final connection = await LibraryConnection.open(
-      origin: origin,
-      root: widget.support,
-      key: key,
-      account: profile,
-      runtime: _standardRuntime,
-    );
-    if (!mounted) {
-      await connection.close();
+    if (!mounted ||
+        _exiting ||
+        _startup != _Startup.ready ||
+        _showUnlock ||
+        _standard != null ||
+        _unlocked != null ||
+        _vault.cleanupRequired) {
       return;
     }
+    _cancelStandard();
+    final attempt = _standardAttempt = ConnectionAttempt();
+    // A replacement form can submit before cancellation finishes. Serialize
+    // database cleanup and last-server writes, even when the login failed.
+    final previous = _standardOpening;
+    final done = Completer<void>();
+    _standardOpening = done.future;
+    LibraryConnection? pending;
     try {
-      await _last.writeAsString('$origin\n$profile');
-    } on FileSystemException {
-      // Read-only profiles may still stream.
+      if (previous != null) await previous;
+      if (_standardAttempt != attempt) return;
+      pending = await LibraryConnection.open(
+        origin: origin,
+        root: widget.support,
+        key: key,
+        account: profile,
+        runtime: GameRuntime(),
+        attempt: attempt,
+      );
+      if (!mounted || _standardAttempt != attempt) return;
+      // There must be no await between checking the form, adopting the
+      // connection and handing responsibility for close() to the app.
+      final connection = pending;
+      setState(() => _standard = connection);
+      pending = null;
+      try {
+        await _last.writeAsString('$origin\n$profile');
+      } on FileSystemException {
+        // Read-only profiles may still stream.
+      }
+    } finally {
+      if (_standardAttempt == attempt) _standardAttempt = null;
+      try {
+        await pending?.close();
+      } finally {
+        if (_standardOpening == done.future) _standardOpening = null;
+        done.complete();
+      }
     }
-    if (mounted) setState(() => _standard = connection);
+  }
+
+  Future<void> _closeStandard() async {
+    _cancelStandard();
+    await Future.wait<void>([?_standardOpening, ?_standard?.close()]);
+  }
+
+  Future<void> _exit() async {
+    _exiting = true;
+    try {
+      await _closeStandard();
+    } on Object {
+      _exiting = false;
+      rethrow;
+    }
   }
 
   Future<void> _unlock(
@@ -213,6 +271,7 @@ class _VNVaultState extends State<VNVault> {
             runtime: _privateRuntime,
             private: true,
             attempt: attempt,
+            verifyStorage: () => _vault.requireStorage(session),
           ).then((connection) async {
             _unlocked = connection;
             if (action == UnlockAction.initialize ||
@@ -239,8 +298,8 @@ class _VNVaultState extends State<VNVault> {
       await _lock();
     } else {
       final old = _standard;
-      setState(() => _standard = null);
-      await old?.close();
+      await _closeStandard();
+      if (mounted && _standard == old) setState(() => _standard = null);
     }
   }
 
@@ -294,7 +353,7 @@ class _VNVaultState extends State<VNVault> {
     if (_unlocked != null || _showUnlock) {
       _conceal();
     } else {
-      setState(() => _showUnlock = true);
+      _showUnlockForm();
     }
   }
 
@@ -304,7 +363,7 @@ class _VNVaultState extends State<VNVault> {
     _attempt?.cancel();
     if (Platform.isIOS) unawaited(_unlocked?.close());
     _vault.removeListener(_changed);
-    unawaited(_standard?.close());
+    unawaited(_exit());
     unawaited(
       _vault.lock().catchError((Object _) {}).whenComplete(_vault.dispose),
     );
@@ -377,11 +436,9 @@ class _VNVaultState extends State<VNVault> {
       ),
       builder: (context, child) => GlassTheme(
         data: const GlassThemeData(accentColor: accent),
-        child: _useFallbackGlass
-            ? GlassLayer(fake: true, child: child!)
-            : child!,
+        child: child!,
       ),
-      home: body,
+      home: RouteGlass(child: body),
     );
     final scoped = current == null || unlock
         ? nav
@@ -393,13 +450,12 @@ class _VNVaultState extends State<VNVault> {
     return VaultGuard(
       controller: _vault,
       onLock: _conceal,
-      onExit: () async => _standard?.close(),
+      onExit: _exit,
       onUnlock: () {
-        if (_startup == _Startup.ready &&
-            (widget.storage != null || VaultController.supported) &&
+        if ((widget.storage != null || VaultController.supported) &&
             _vault.session == null &&
             !_showUnlock) {
-          setState(() => _showUnlock = true);
+          _showUnlockForm();
         }
       },
       child: Platform.isIOS
