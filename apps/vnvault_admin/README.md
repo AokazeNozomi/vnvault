@@ -22,10 +22,14 @@ The server checks authorization for every operation.
   as `[{"folder":"JP/Title","vndbId":"v42"}]`. Use the relative folder shown
   in the library. Manage a title to edit its name, match a VNDB identifier
   directly, search VNDB and review a result, or compose a patched build.
+  Use **Choose SteamGridDB cover** to inspect a thumbnail and set both
+  content ratings. A reviewed selection can be refreshed or removed.
 - **Extensions** lists the repositories configured by the operator. Select
   one to install or update an extension. Review the source before approving.
   Confirm the exact package hash, network hosts and credential destination.
-  If a repository changes between review and installation, review it again.
+  If the repository, installation or credential changes while a confirmation
+  is open, reload and review the current state. See the [administration
+  API](../../docs/site/src/content/docs/administration.md) for payloads.
   The server's repository allowlist remains under operator control. Use
   **Look up** to inspect supported metadata providers without modifying any
   title. DLsite accepts product IDs. ErogameScape accepts a metadata export

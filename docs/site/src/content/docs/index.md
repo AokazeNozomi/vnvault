@@ -16,5 +16,6 @@ VNVault indexes unpacked visual novels and lets you install a verified build loc
 1. Use the [HTTP reference](/http/) for login, scoped keys, health and byte-range downloads. A browser session and a native API key use different authentication flows.
 2. Follow the [download guide](/downloads/) to make [Serverpod calls](/generated/rpc/) with the [Dart client](/dart/). Match the client and server revision.
 3. For a new provider, read the [extension guide](/generated/extensions/) and validate the repository against the [index schema](/index.schema.json).
+4. Use the [administration API](/administration/) to review extensions and artwork, reconcile downloads or manage a hosted session.
 
 The reference site is a separate static build. It can be served without connecting to a library or entering credentials.

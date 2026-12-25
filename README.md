@@ -10,6 +10,8 @@ Use the [deployment guide](deploy/README.md) for the server and browser console.
 
 The launcher supports local installs and remote play. Use a [dedicated host](apps/vnvault_host/README.md) to resume a running process from another client. Review [save conflicts](docs/saves.md), [private storage limits](docs/privacy.md) and [qualification status](docs/PLAN.md) before using personal files. This project is in development.
 
+For API integration, build the [documentation site](docs/site/README.md). It includes the [HTTP contract](docs/site/public/openapi.yaml), generated Serverpod and Dart references, [administration actions](docs/site/src/content/docs/administration.md) and [extension examples](docs/extensions/README.md).
+
 | Workspace member | Purpose |
 | --- | --- |
 | [selkies_dart](packages/selkies_dart/) | Dart WebSocket client, media parser and input forwarding |
@@ -55,10 +57,9 @@ The integration suite requires both decoders and exercises silent Opus packet su
 
 The optional `integration_test/host_test.dart` sends clicks and Space keystrokes to a disposable Selkies desktop. Set `VNVAULT_TEST_HOST` to its WebSocket URL and supply `SELKIES_USER` and `SELKIES_PASSWORD` in the process environment. Run `flutter test integration_test/host_test.dart -d windows` inside the probe. This checks two separate connections through the UI. Verify input delivery at the host.
 
-## Planned Highlights
+## Library and privacy
 
-- **Full VNDB Metadata:** VNDB API v2 (Kana) + nightly tag & trait dumps — characters, portraits, traits, spoiler-filtered tags (`Content` / `Technical` / `Sexual`), per-image sexuality/violence filters, releases, patches, and relations.
-- **Unpacked Library Native:** Indexes unpacked Visual Novel directories, multi-episode structures, and restoration/translation patches directly without requiring re-archiving.
-- **On-Demand Delivery & Save Sync:** Resumable HTTP downloads with integrity checks and automatic cross-device save sync (Steam Deck & Windows).
-- **Steam Deck Gaming Mode First:** Standalone gamepad-first Flutter desktop app launching Windows VNs via `umu-run` / GE-Proton with Japanese locale and per-engine presets.
-- **Plausible-Deniability Vault Privacy:** Dual-tier SFW / Restricted server separation, hidden unlock trigger + PIN, SteamOS `gocryptfs` encrypted local storage, auto-lock on sleep/exit, and zero Steam `steamapps/` footprint for shared-device family privacy.
+- Scan unpacked directories and nested episodes, import existing Playnite matches and prepare [verified game builds](apps/vnvault_server/lib/src/builds/README.md). Keep the source library read-only.
+- Use the VNDB extension for titles, aliases, characters, traits, tags, releases and relations. Filter spoilers and image ratings locally. A reviewed SteamGridDB cover can also be available offline.
+- Install on demand, repair a build, roll back or restore a previous save. Follow [Linux and Steam Deck setup](docs/linux.md) for UMU, GE-Proton and Wine.
+- Keep Standard and Private services separate. Locking closes local games and releases the local mount. A hosted game can remain on its dedicated host. Shared-device privacy still requires the [device checklist](docs/privacy.md). VNVault leaves Steam's manifests and library files alone.

@@ -10,7 +10,7 @@ Enter the HTTPS server origin, a local profile and an API token with `library.re
 
 Use a different profile for each account. Profiles separate settings, games, prefixes, saves and queued downloads on disk. Anyone with access to the OS account can open a standard profile offline. Offline play skips cloud sync. Reconnect before playing again to reconcile changes. Conflicts require an explicit decision in Saves.
 
-Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a minus sign to exclude it. Search covers locally available metadata subject to the current spoiler and tag policy. The server must have a match before metadata is available. Artwork uses HTTPS URLs supplied by the provider, so the provider can see requests. Offline mode uses generated scenery.
+Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a minus sign to exclude it. Search covers locally available metadata subject to the current spoiler and tag policy. A VNDB match adds provider details. The server can also supply a reviewed cover for an unmatched game. Refresh the library while online to update cached details and reviewed covers. Other artwork uses HTTPS URLs supplied by the provider, so the provider can see requests. Offline mode uses eligible cached covers or generated scenery.
 
 ## Playing
 
@@ -18,7 +18,7 @@ See [Linux and Steam Deck setup](../../docs/linux.md) for per-game prefixes, Jap
 
 - Install adds a resumable task. Downloads lists pending and paused tasks. Retry after resolving an error. Patches applies a server-provided overlay to a new revision. Roll back selects the previous installed revision.
 - Play runs the local game on desktop. Linux needs a working UMU and Proton or Wine environment. Adjust the runtime settings before launch. Closing a running local game by locking can lose unsaved progress.
-- Save locations lets you choose a local Ludusavi manifest and enter the exact name of the game in that manifest. Use a trusted file. The selected rules replace automatic discovery for this game and installation. Registry synchronization is disabled in the launcher.
+- Save locations lets you add game-relative folders or choose a trusted Ludusavi manifest and enter the exact game name. Review the matched rules before saving. On Windows, registry sync requires explicit approval of named values. See [Save synchronization](../../docs/saves.md) for limitations and conflict recovery.
 - In a standard profile, Installed offers a separate button for reading installed Steam games and opening them with Steam. VNVault does not edit the Steam library.
 - Stream starts a game on an available host. Close the player to detach or press Shift+Escape. The library shows Resume for the first suspended game it can match. Open a title and select Stream to see other sessions or stop a game. Taking over a running or connecting session requires confirmation. If the session changes, refresh the library and try again.
 - Choose WebRTC only if the host is configured for that transport. WebSocket playback uses native GStreamer. Use software decoding if the local hardware decoder is unavailable.

@@ -107,6 +107,19 @@ the volume.
 
 ## Lock and recovery
 
+At desktop startup, VNVault checks its local mount point and tries a shared
+read lock on the existing session file. It does this even if the mount tools
+are missing, without reading game data, opening the encrypted configuration
+or contacting a server. The launcher shows a neutral retry screen if the
+point is mounted, a session holds the lease or the check cannot finish.
+Close the other session and choose **Retry**. If an earlier crash left a
+mount, check for running games and use the filesystem tool to release it
+before retrying. VNVault never takes ownership of that mount or forces it closed.
+
+The check covers the current desktop account's runtime path and mount
+namespace. Linux needs `XDG_RUNTIME_DIR` to locate that path. An earlier
+session in a different runtime directory or namespace may remain undetected.
+
 On Linux, run `bash tool/test-linux-mount.sh` from the repository root after
 resolving dependencies. It requires a working FUSE device, gocryptfs,
 fusermount3 and mountpoint. The check creates a disposable encrypted

@@ -20,6 +20,14 @@ If package versions, signatures or playback checks fail, keep the existing bundl
 
 Launch the app from `vnvault-deck` so it can find the private tools. Check your library connection first. Add **only that launcher** as a non-Steam shortcut, with the extracted directory as the working directory. Leave Steam's compatibility override off for this native Linux launcher. Map the directional pad, confirm and back to arrows, Enter and Escape in Steam Input. Test in Gaming Mode with the controller.
 
+## Choose a streaming decoder
+
+For WebSocket streams, start with hardware decoding. If a page takes time to appear after advancing dialogue, try **Use software decoding** in Settings and reconnect to the same scene. This setting changes how the Deck decodes the remote video. It does not change how the host runs the game.
+
+On the tested SteamOS 3.9.10 Deck, the VA-API decoder (`vah264dec`) held a single H.264 test frame until it received another frame. The software decoder (`avdec_h264`) returned the first frame on its own. The setup checks end the input stream after the test frame, which lets both decoders finish.
+
+In a live Selkies 2.3.1 test with a synthetic scene, each screen change produced several video frames. VA-API showed the initial image and all three changes, including the final image after transmission went idle. For a live comparison use the [Linux streaming probe](../tool/package-desktop.md#linux-streaming-probe) and leave the screen still after each page change. WebRTC chooses its own decoder.
+
 ## Choose a runner
 
 Start with UMU and a GE-Proton version already available to your user. Select the Proton directory in settings. The default `GE-Proton` selector can download a runtime. To pin a version for consistent offline operation, choose its full path. See the [UMU launch options](https://github.com/Open-Wine-Components/umu-launcher#how-to-use) for runner behavior. Wine is a separate option. The local and hosted launchers build arguments from the same profile. Each game needs its own writable prefix. Keep a private title's files, prefix and saves on the mounted volume.

@@ -10,7 +10,9 @@ Each extension is a UTF-8 JavaScript function expression. The server executes it
 4. To permit additional repositories, list their exact HTTPS URLs ending in `/index.json` in `EXTENSION_REPOSITORIES`. List approved provider or purchase download hostnames separately in `EXTENSION_HOSTS`. Both settings accept comma-separated values. Approve a repository only after reviewing its code and hosting account. An index hash detects mismatched files. It cannot establish publisher trust.
 5. In the admin interface, select the repository, inspect the provider and install it. Reinstall from the same repository to update and keep the prior enabled state. To change the repository or credential host, remove the old installation first. Removing a provider deletes its credential. Disabling it preserves the credential.
 
-The console submits the reviewed source digest and a separate server-computed manifest digest. If the source, permissions or identity change before installation, refresh the repository and review again. Existing installations remain active on a failed update. Refresh store catalogs after upgrading to the new manifest-bound snapshot format.
+The console submits the reviewed source digest and a separate server-computed manifest digest. It also includes a revision of the installed package and its credential. A reinstall, credential change or state change invalidates an old confirmation even if the package version is identical. Reload the catalog and review the new state before confirming. Existing installations remain active on a failed update. Refresh store catalogs after upgrading to the manifest-bound snapshot format.
+
+Custom clients use `admin.execute` with `installApproved`, `configureApproved` or `credentialApproved`. Include `expectedApproval` and `expectedRevision` in all three. Installation also requires `expectedDigest`. Set `expectedRevision` explicitly to null for a first installation. The previous extension endpoints reject unreviewed changes.
 
 An installation with `CONTENT_POLICY=standard_only` (the default) omits adult providers and rejects flagged content. Only `unrestricted` opts out. Store APIs may omit content ratings. Review purchases before exposing them in a shared library.
 
@@ -54,6 +56,14 @@ Use `search` with `query`, `details` with `id`, or `sync` for an owned catalog. 
 | DLsite, JAST USA, MangaGamer and Denpasoft / Sekai Project | Approved purchase export | Local catalog and verified HTTPS download |
 
 Reinstall older bundled stores to use these features. Account-backed operations have fixture coverage and still need validation with authorized accounts. Steam remains catalog-only. Do not supply Steam passwords, browser cookies or publisher credentials.
+
+### Reviewed covers
+
+Install and configure the SteamGridDB metadata extension. In the console, open a library entry, choose a cover and search by game name. Select a provider result and inspect the available thumbnails. The server accepts SteamGridDB thumbnails up to 512 KiB from its approved CDN hosts. An unavailable or excluded candidate can be skipped. The provider credential stays on the server.
+
+Review the image and assign both the sexual-content and violence levels from 0 to 2. Standard instances require a sexual-content level of zero. A changed rendition or a competing edit requires another review. A successful selection caches the exact reviewed thumbnail for that library entry. A VNDB match is optional, and another edition keeps its own selection.
+
+Use **Refresh cover** to review a new rendition or **Remove cover** to return to provider artwork. Refresh the launcher library or open the entry while online to update a cached selection. Offline clients keep their last synchronized copy and apply the current image filters on every display.
 
 ### ErogameScape records
 

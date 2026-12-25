@@ -8,9 +8,16 @@ export default defineConfig({
       title: 'VNVault',
       sidebar: [
         { label: 'Start here', slug: '' },
-        { label: 'Guides', items: ['downloads', 'generated/linux', 'generated/privacy', 'generated/saves', 'generated/extensions'] },
+        { label: 'Play', items: ['generated/launcher', 'generated/linux', 'generated/privacy', 'generated/saves'] },
+        { label: 'Operate', items: [
+          'generated/deployment', 'generated/distribution', 'generated/host', 'generated/extensions',
+        ] },
+        { label: 'Develop', items: [
+          'downloads', 'generated/packaging', 'generated/streaming', 'generated/playback',
+        ] },
         { label: 'Reference', items: [
           'generated/rpc',
+          'administration',
           { label: 'HTTP · Scalar', link: '/http/' },
           { label: 'Dart client', link: '/dart/' },
           { label: 'OpenAPI specification', link: '/openapi.yaml' },

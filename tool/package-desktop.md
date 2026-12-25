@@ -142,6 +142,32 @@ respectively. Choose **Connect to Selkies** for the
 starts the software test automatically with a delay before the first packet
 so Flutter paints the empty texture. It cannot certify hardware playback.
 
+### Steam Deck handoff observer
+
+For the isolated Windows to Deck fixture, put both Linux archives, their
+checksums, `tool/observe-steamdeck.sh` and `tool/observe-markers.py` together in
+one fresh user-owned directory on the Deck. Use the same prerequisites as
+`test-steamdeck.sh` plus Python 3 and libX11. Prepare this directory once.
+
+```sh
+sha256sum -c vnvault-linux-x64.tar.gz.sha256
+sha256sum -c stream_probe-linux-x64.tar.gz.sha256
+mkdir -m 700 launcher probe
+tar -xzf vnvault-linux-x64.tar.gz -C launcher
+tar -xzf stream_probe-linux-x64.tar.gz -C probe
+./launcher/vnvault-deck --setup
+```
+
+The handoff runner invokes `bash /absolute/path/observe-steamdeck.sh PORT`
+over SSH with the dedicated Selkies port forwarded to Deck loopback. It
+waits for `ready`, sends one short-lived grant over stdin, waits for
+`observed` and sends `stop`. Keep this pipe private. Never pass a grant on
+the command line. The helper uses an isolated virtual desktop with the
+packaged probe at its default window size. It samples two pixels in the
+synthetic fixture, checks the marker left by Windows, sends one Space
+keypress and verifies the changed marker. It records no screenshots.
+This check uses muted WebSocket playback and simulated keyboard input.
+
 ## Qualification
 
 Check that GStreamer resolves hardware decoders on the target as described
