@@ -343,8 +343,20 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
     super.dispose();
   }
 
+  // Navigator completes the push future before the outgoing route is
+  // disposed. Release input, timers and playback at pop, before the owner
+  // can detach the host lease during the reverse transition.
+  void _onPop(bool didPop, Object? _) {
+    if (!didPop || _stopped || !mounted) return;
+    unawaited(_stop());
+    setState(() {});
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PopScope<Object?>(onPopInvokedWithResult: _onPop, child: _surface());
+
+  Widget _surface() {
     final rtc = _rtc;
     final controls = _session?.controls ?? rtc?.controls;
     if (_stopped || controls == null || rtc != null && !rtc.initialized) {

@@ -515,6 +515,8 @@ Future<String?> _playRemote(
     }
     final lost = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
+        // The outgoing surface must clear as soon as playback stops.
+        allowSnapshotting: false,
         builder: (context) => GamepadPlayback(
           child: _Player(
             endpoint: endpoint,

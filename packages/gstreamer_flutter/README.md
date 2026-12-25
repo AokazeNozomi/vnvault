@@ -48,11 +48,19 @@ The default transport uses the packet player above. A deliberate `webRtc: true` 
 
 `SelkiesPlayer` requests 30 fps on either transport. Pass `frameRate: SelkiesFrameRate.fps60` when attaching to request 60 fps. The host can cap the rate, and a static image may need very few frames.
 
-D3D11 and VA-API can show the previous page while holding the final H.264 frame. For WebSocket hardware playback, the first frame after a pause or a button press starts a 70 ms check. A following frame cancels it. If the decoder has produced a picture but trails the accepted frame count, the player requests one keyframe. After a new press, the player can recheck once at the shared 300 ms recovery limit. Another frame or a disconnect cancels the pending check. The regular poll also checks after 500 ms of inactivity.
+### Still pages
+
+Some D3D11 and VA-API streams hold the latest page until another picture arrives. In GStreamer 1.28.5 the H.264 decoder [sizes its decoded picture buffer from the stream](https://github.com/GStreamer/gstreamer/blob/1.28.5/subprojects/gst-plugins-bad/gst-libs/gst/codecs/gsth264decoder.c#L2316-L2329) and [skips early display when that buffer is full](https://github.com/GStreamer/gstreamer/blob/1.28.5/subprojects/gst-plugins-bad/gst-libs/gst/codecs/gsth264picture.c#L673-L688). One slot can leave a paused game showing the previous line of dialogue.
+
+The native desktop hardware path gives the decoder a spare slot by changing `max_dec_frame_buffering` from 1 to 2 in its private copy of the sequence parameter set. It requires a single leading SPS, a normal slice header, progressive Baseline, Main or High video, at most one reference picture and explicit zero reordering. The player checks the field again after the one-bit change. Coded pictures, timing, colors and caller buffers stay intact. Software, WebRTC and Apple decoding keep their original input.
+
+For hardware WebSocket playback, the player also checks for a buffered picture after a pause or a button press. Frames arriving within 70 ms of the first frame following a press restart the check so a picture already in flight cannot hide a new page. After 70 ms of quiet, the player requests one keyframe only if the decoder has produced a picture and still trails the accepted frame count. A new press can trigger one retry at the shared 300 ms recovery limit. Continuous video and disconnect cancel pending checks. The regular poll also checks after 500 ms of inactivity.
 
 The reply burst cannot trigger its own refresh. A new page after a press, a separate burst, sustained playback or pipeline recovery can rearm the check. If the host ignores the request, the old page may remain visible until more video arrives.
 
-The widget forwards focused keyboard, pointer, touch and standard gamepad events. The host must support a virtual controller for gamepad input. Focus loss, controller revocation and changing sessions release held inputs. A hidden or paused app closes the local attachment. Host-side session suspension and vault locking remain responsibilities of the launcher.
+### Input and lifecycle
+
+The widget forwards focused keyboard, pointer, touch and standard gamepad events. The host must support a virtual controller for gamepad input. Focus loss, controller revocation and changing sessions release held inputs. A hidden or paused app closes the local attachment. Popping the playback route starts closing the attachment immediately, before the outgoing transition completes. Host-side session suspension and vault locking remain responsibilities of the launcher.
 
 Pass an optional `onSample` callback for structured playback counters. Each `PlaybackSample` describes one attachment and excludes media, input, credentials and endpoints. Missing native counters are null. The widget does not store samples or write files. See the [probe comparison guide](../../apps/stream_probe/README.md#capturing-comparison-data) for export and external measurements.
 
