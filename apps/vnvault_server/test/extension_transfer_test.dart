@@ -276,4 +276,75 @@ void main() {
       }
     },
   );
+
+  test(
+    'expectedHash null computes streaming SHA-256 and renames atomically',
+    () async {
+      final result = await fixture([
+        _Response(200, 4, [
+          [1, 2],
+          [3, 4],
+        ]),
+      ], () => server.download(url, null, temp));
+      expect(result.path, endsWith(hash));
+      expect(await result.readAsBytes(), [1, 2, 3, 4]);
+      expect(await result.parent.list().toList(), hasLength(1));
+      expect(
+        calls.single.headers.value(HttpHeaders.authorizationHeader),
+        isNull,
+      );
+      expect(calls.single.headers.value(HttpHeaders.cookieHeader), isNull);
+    },
+  );
+
+  test(
+    'expectedHash null cleans up pending file on interruption or cancel',
+    () async {
+      var checks = 0;
+      await expectLater(
+        fixture(
+          [
+            _Response(200, 4, [
+              [1, 2],
+              [3, 4],
+            ]),
+          ],
+          () =>
+              server.download(url, null, temp, cancelled: () => ++checks >= 4),
+        ),
+        throwsStateError,
+      );
+      expect(await temp.list().toList(), isEmpty);
+    },
+  );
+
+  test(
+    'cookie authorization sets Cookie header and never Authorization',
+    () async {
+      final signed = await fixture(
+        [
+          _Response(
+            302,
+            0,
+            [],
+            location: 'https://files.example.com/archive?signature=hidden',
+          ),
+        ],
+        () => server.resolveDownload(
+          url,
+          authorization: 'Cookie sid=abc123; locale=en',
+        ),
+      );
+      expect(signed.path, '/archive');
+      expect(calls.single.followRedirects, isFalse);
+      expect(
+        calls.single.headers.value(HttpHeaders.cookieHeader),
+        'sid=abc123; locale=en',
+      );
+      expect(
+        calls.single.headers.value(HttpHeaders.authorizationHeader),
+        isNull,
+      );
+    },
+  );
 }

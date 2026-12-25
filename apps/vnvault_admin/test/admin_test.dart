@@ -175,6 +175,15 @@ class Harness {
           if (action == 'removeStaged') staged.clear();
           return rpc({'ok': !damaged});
         }
+        if (action == 'promoteStaged') {
+          return rpc({
+            'ok': true,
+            'destination': payload['destinationKind'] == 'patch'
+                ? 'Patches/Series/One/${payload['targetName']}'
+                : 'managed/${payload['targetName']}',
+            'files': 2,
+          });
+        }
         if (action == 'stop' || action == 'detach') {
           if (payload['generation'] != generation) {
             return http.Response('', 409);
@@ -893,6 +902,68 @@ void main() {
       );
       expect(server.staged, isEmpty);
       expect(find.textContaining('no staged downloads'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'storage promote dialogs validate inputs and submit promoteStaged',
+    (tester) async {
+      final server = Harness();
+      final item = {'id': 'abc', 'sha256': 'f' * 64, 'stamp': 'stamp'};
+      server.staged.add({
+        ...item,
+        'bytes': 512,
+        'modified': '2026-01-01T00:00:00Z',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Storage'));
+
+      await openDialog(tester, find.text('Promote to library'));
+      await tester.enterText(inDialog(find.byType(TextFormField)), '../escape');
+      await openDialog(
+        tester,
+        inDialog(find.widgetWithText(FilledButton, 'Promote to library')),
+      );
+      expect(server.operations.where((o) => o.$1 == 'promoteStaged'), isEmpty);
+
+      await tester.enterText(inDialog(find.byType(TextFormField)), 'MyGame');
+      await tap(
+        tester,
+        inDialog(find.widgetWithText(FilledButton, 'Promote to library')),
+      );
+      expect(
+        server.operations.where((o) => o.$1 == 'promoteStaged').single.$2,
+        {...item, 'destinationKind': 'game', 'targetName': 'MyGame'},
+      );
+      expect(
+        find.text('Staged file promoted into the library.'),
+        findsOneWidget,
+      );
+
+      await openDialog(tester, find.text('Promote as patch'));
+      final fields = inDialog(find.byType(TextFormField));
+      await tester.enterText(fields.at(0), '0');
+      await tester.enterText(fields.at(1), 'EnglishPatch');
+      await openDialog(
+        tester,
+        inDialog(find.widgetWithText(FilledButton, 'Promote as patch')),
+      );
+      expect(
+        server.operations.where((o) => o.$1 == 'promoteStaged'),
+        hasLength(1),
+      );
+
+      await tester.enterText(fields.at(0), '42');
+      await tap(
+        tester,
+        inDialog(find.widgetWithText(FilledButton, 'Promote as patch')),
+      );
+      expect(server.operations.where((o) => o.$1 == 'promoteStaged').last.$2, {
+        ...item,
+        'destinationKind': 'patch',
+        'entryId': 42,
+        'targetName': 'EnglishPatch',
+      });
     },
   );
 

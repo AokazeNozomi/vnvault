@@ -78,9 +78,36 @@ List<dynamic> parseMetadataExportRows(String credential) {
   }
 }
 
-String? authorizationHeaderFor(Json data, Uri uri, String? value) {
+final cookiePattern = RegExp(r'^[\x21-\x7e ]{1,8192}$');
+
+String? authorizationHeaderFor(
+  Json data,
+  Uri uri,
+  String? value, {
+  String? cookie,
+}) {
   if (data['authHost'] != uri.host) return null;
+  if (cookie != null) {
+    final trimmed = cookie.trim();
+    if (trimmed.isEmpty || !cookiePattern.hasMatch(cookie)) return null;
+    return 'Cookie $trimmed';
+  }
   if (value == null) return null;
+  if (data['kind'] == 'store' && value.trimLeft().startsWith('{')) {
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is Json && decoded['cookie'] is String) {
+        final rawCookie = decoded['cookie'] as String;
+        final trimmed = rawCookie.trim();
+        if (trimmed.isEmpty || !cookiePattern.hasMatch(rawCookie)) {
+          return null;
+        }
+        return 'Cookie $trimmed';
+      }
+    } on FormatException {
+      return null;
+    }
+  }
   final id = data['id'];
   if (id == 'store-steam' && data['repository'] == 'bundled') {
     return 'Steam ${value.split(':').last}';

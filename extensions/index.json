@@ -64,77 +64,87 @@
       "id": "store-itch",
       "kind": "store",
       "name": "itch.io",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "hosts": [
         "api.itch.io"
       ],
       "authHost": "api.itch.io",
       "isAdult": false,
-      "sha256": "f1b2e3f692bfcea409129b33b5d81ac8561b99c6e100c8e6ff30cab863bde719"
+      "sha256": "201f75f87580b9cc2571ffcc3681f9a16ccb9e56a0c5fe91782e8092ca87c046"
     },
     {
       "id": "store-steam",
       "kind": "store",
       "name": "Steam",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "hosts": [
         "api.steampowered.com"
       ],
       "authHost": "api.steampowered.com",
       "isAdult": false,
-      "sha256": "99c713a65e32f540701f4b905ff2fc0718e9a3ad49093c28617cd779f9586eb9"
+      "sha256": "5827e951f38ecafb773374c1684e7a8a9b76c297455d8e9494cd13e183693140"
     },
     {
       "id": "store-gog",
       "kind": "store",
       "name": "GOG",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "hosts": [
-        "www.gog.com"
+        "www.gog.com",
+        "embed.gog.com"
       ],
       "authHost": "www.gog.com",
       "isAdult": false,
-      "sha256": "e3f75e9f57d0887c7a78ab8403f5d3eefb826f7730d255cd5717eee0a525767c"
+      "sha256": "c9e186428f95bbfff92fd1f2efbd93fd15c81a4d94fdbb6140c360064fc3b302"
     },
     {
       "id": "store-dlsite",
       "kind": "store",
       "name": "DLsite",
-      "version": "1.0.0",
-      "hosts": [],
-      "authHost": null,
+      "version": "1.1.0",
+      "hosts": [
+        "www.dlsite.com",
+        "play.dlsite.com"
+      ],
+      "authHost": "www.dlsite.com",
       "isAdult": false,
-      "sha256": "939f6a0ed1c61cb9d05edb508b24eef1de41f1411b43fb8df11f96f687949efb"
+      "sha256": "082eded9167913e8018b6de12599af865e64ddf15f8bb40448d13dd428ee70a3"
     },
     {
       "id": "store-denpasoft",
       "kind": "store",
       "name": "Denpasoft / Sekai Project",
-      "version": "1.0.0",
-      "hosts": [],
-      "authHost": null,
+      "version": "1.1.0",
+      "hosts": [
+        "denpasoft.com"
+      ],
+      "authHost": "denpasoft.com",
       "isAdult": true,
-      "sha256": "dfcecbaeef1a7923d2de758bf9f6cc9e683446db41a099f91d82247c765f620a"
+      "sha256": "75027df1b29b1b7be9e5193f20e560342a65893e1ea32fb5a346c0f0ccff72bd"
     },
     {
       "id": "store-jast",
       "kind": "store",
       "name": "JAST USA",
-      "version": "1.0.0",
-      "hosts": [],
-      "authHost": null,
+      "version": "1.1.0",
+      "hosts": [
+        "app.jastusa.com"
+      ],
+      "authHost": "app.jastusa.com",
       "isAdult": false,
-      "sha256": "a1a85068d84357830c124db56ae803e49977d3d897f791da031ff049594a830b"
+      "sha256": "72621b88d84361536df4d775ceaba76f18d03eda3fad3ed9c02d4490fdec70ed"
     },
     {
       "id": "store-mangagamer",
       "kind": "store",
       "name": "MangaGamer",
-      "version": "1.0.0",
-      "hosts": [],
-      "authHost": null,
+      "version": "1.1.0",
+      "hosts": [
+        "www.mangagamer.com"
+      ],
+      "authHost": "www.mangagamer.com",
       "isAdult": false,
-      "sha256": "5de1ee73707cfac43d11a69c0bc9af47b07c4c30d139b68780193a52a66f63a1"
+      "sha256": "93e7cdacca32f7e816625f0ec78a4fc71653e07eee963342df72123f29d4efcd"
     }
   ]
 }

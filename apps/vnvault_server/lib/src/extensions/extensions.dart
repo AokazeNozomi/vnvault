@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'manifest.dart';
 import 'runner.dart';
 import 'secret_store.dart';
+import 'steam_depot.dart';
 import 'store_account.dart';
 import 'store_catalog_cache.dart';
 import 'transport.dart';
@@ -31,6 +32,7 @@ class Extensions {
     this.allowedHosts = const {},
     this.standardOnly = true,
     this.secretKey,
+    this.steamDepot,
     ProviderTransport? transport,
   }) : _transport = transport ?? ProviderTransport(),
        _secrets = ExtensionSecretStore(root: root, secretKey: secretKey) {
@@ -79,6 +81,7 @@ class Extensions {
       allowedHosts: list('EXTENSION_HOSTS'),
       standardOnly: env['CONTENT_POLICY'] != 'unrestricted',
       secretKey: key,
+      steamDepot: SteamDepotDownloader.fromEnvironment(env),
     );
   }
 
@@ -90,6 +93,7 @@ class Extensions {
   final Set<String> repositories, allowedHosts;
   final bool standardOnly;
   final SecretKey? secretKey;
+  final SteamDepotDownloader? steamDepot;
 
   final _busy = <String>{};
 
@@ -345,7 +349,7 @@ class Extensions {
       final account = StoreAccount.parse(data, credential, allowedHosts);
       if (data['authHost'] != null &&
           data['version'] == '1.0.0' &&
-          (account.token == null || account.purchases.isNotEmpty)) {
+          (!account.hasSession || account.purchases.isNotEmpty)) {
         throw StateError('Update the store extension first');
       }
     } else if (data['authHost'] == null ||
@@ -453,7 +457,7 @@ class Extensions {
           'records': parseMetadataExportRows(credential ?? '[]'),
         if (account != null) ...{
           'owned': account.redacted(standardOnly: standardOnly),
-          'exportOnly': token == null,
+          'exportOnly': !account.hasSession,
         },
       },
       configured: credential != null,
@@ -462,7 +466,12 @@ class Extensions {
         return _transport.read(
           uri,
           body: body,
-          authorization: authorizationHeaderFor(data, uri, token),
+          authorization: authorizationHeaderFor(
+            data,
+            uri,
+            token,
+            cookie: account?.cookie,
+          ),
         );
       },
     );
@@ -472,11 +481,40 @@ class Extensions {
     if (operation == 'download' && account != null) {
       if (result['id'] != input['id']) throw StateError('Invalid product');
       final product = account.purchases[input['id']];
-      if (product == null) throw StateError('No approved product');
-      if (product['uploadId'] case final String uploadId) {
+      if (account.purchases.isNotEmpty && product == null) {
+        throw StateError('No approved product');
+      }
+      if (product != null) {
+        if (product['uploadId'] case final String uploadId) {
+          final key = result['downloadKeyId'] as String?;
+          if (result['uploadId'] != uploadId ||
+              key == null ||
+              !RegExp(r'^[1-9]\d{0,15}$').hasMatch(key)) {
+            throw StateError('No authorized upload');
+          }
+          final uri = Uri.https('api.itch.io', '/uploads/$uploadId/download', {
+            'download_key_id': key,
+          });
+          final url = await _transport.resolveDownload(
+            uri,
+            authorization: authorizationHeaderFor(
+              data,
+              uri,
+              token,
+              cookie: account.cookie,
+            )!,
+          );
+          return {...product, 'url': url.toString(), 'type': 'https'};
+        }
+        return {...product, 'type': 'https'};
+      }
+      if (!account.hasSession) throw StateError('No approved product');
+      if (data['id'] == 'store-itch') {
+        final uploadId = result['uploadId'] as String?;
         final key = result['downloadKeyId'] as String?;
-        if (result['uploadId'] != uploadId ||
+        if (uploadId == null ||
             key == null ||
+            !RegExp(r'^[1-9]\d{0,15}$').hasMatch(uploadId) ||
             !RegExp(r'^[1-9]\d{0,15}$').hasMatch(key)) {
           throw StateError('No authorized upload');
         }
@@ -485,19 +523,67 @@ class Extensions {
         });
         final url = await _transport.resolveDownload(
           uri,
-          authorization: authorizationHeaderFor(data, uri, token)!,
+          authorization: authorizationHeaderFor(
+            data,
+            uri,
+            token,
+            cookie: account.cookie,
+          )!,
         );
-        return {...product, 'url': url.toString(), 'type': 'https'};
+        return {
+          'id': input['id'],
+          'url': url.toString(),
+          'sha256': null,
+          'type': 'https',
+        };
       }
-      return {...product, 'type': 'https'};
+      if (result['type'] == 'resolve') {
+        final resolveRaw = result['resolveUrl'] as String?;
+        final authHost = data['authHost'] as String?;
+        if (resolveRaw == null || authHost == null) {
+          throw StateError('No supported download');
+        }
+        final resolveUri = Uri.parse(resolveRaw);
+        ProviderTransport.allow(resolveUri, {authHost});
+        if (data['id'] == 'store-gog' &&
+            !resolveUri.path.startsWith('/downloads/')) {
+          throw StateError('Invalid download destination');
+        }
+        final auth = authorizationHeaderFor(
+          data,
+          resolveUri,
+          token,
+          cookie: account.cookie,
+        );
+        if (auth == null) throw StateError('No authorization for download');
+        final url = await _transport.resolveDownload(
+          resolveUri,
+          authorization: auth,
+        );
+        return {
+          'id': input['id'],
+          'url': url.toString(),
+          'sha256': null,
+          'type': 'https',
+        };
+      }
+      if (result['type'] == 'https' && result['url'] is String) {
+        return {
+          'id': input['id'],
+          'url': result['url'] as String,
+          'sha256': null,
+          'type': 'https',
+        };
+      }
+      throw StateError('No supported download');
     }
     if (account != null &&
-        account.token != null &&
+        account.hasSession &&
         (operation == 'sync' || operation == 'catalog')) {
       for (final row in (result['items'] as List<dynamic>).cast<Json>()) {
         final product = account.purchases[row['id']];
         if (product?['isAdult'] == true) row['isAdult'] = true;
-        row['canDownload'] = product != null;
+        row['canDownload'] = account.purchases.isEmpty ? true : product != null;
       }
     }
     if (result['items'] case final List<dynamic> rows when standardOnly) {
@@ -536,6 +622,25 @@ class Extensions {
       'id': productId,
       if (product.containsKey('catalogPage')) 'page': product['catalogPage'],
     });
+    if (result['type'] == 'steamDepot' && result['id'] == productId) {
+      final depot = steamDepot;
+      if (depot == null ||
+          data['id'] != 'store-steam' ||
+          data['repository'] != 'bundled') {
+        throw StateError('No supported download');
+      }
+      final credential = await _secrets.readCredential(data);
+      if (credential == null) throw StateError('Store unavailable');
+      final parts = credential.split(':');
+      if (parts.length != 2) throw StateError('Invalid store credential');
+      return depot.download(
+        appId: productId,
+        username: parts[0],
+        token: parts[1],
+        stage: stage,
+        cancelled: cancelled,
+      );
+    }
     if (result['type'] != 'https' || result['id'] != productId) {
       throw StateError('No supported download');
     }
@@ -550,7 +655,7 @@ class Extensions {
     if (cancelled?.call() == true) throw StateError('Download cancelled');
     return _transport.download(
       uri,
-      result['sha256'] as String,
+      result['sha256'] as String?,
       stage,
       authorization: approved
           ? null

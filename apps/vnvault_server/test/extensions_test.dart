@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,7 +7,10 @@ import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
+import 'package:vnvault_server/src/extensions/manifest.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
+import 'package:vnvault_server/src/extensions/steam_depot.dart';
+import 'package:vnvault_server/src/extensions/store_account.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
 
 class _Fixture extends ProviderTransport {
@@ -39,15 +43,55 @@ class _Fixture extends ProviderTransport {
   @override
   Future<File> download(
     Uri uri,
-    String hash,
+    String? expectedHash,
     Directory stage, {
     String? authorization,
     bool Function()? cancelled,
   }) async {
     auth = authorization;
     requested = uri;
-    return File(p.join(stage.path, hash));
+    return File(p.join(stage.path, expectedHash ?? '0' * 64));
   }
+}
+
+class _SinkConsumer implements StreamConsumer<List<int>> {
+  _SinkConsumer(this.buffer);
+  final List<int> buffer;
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    await for (final chunk in stream) {
+      buffer.addAll(chunk);
+    }
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+class _FakeProcess implements Process {
+  _FakeProcess(List<int> stdinBuffer, {required int exitCodeValue})
+    : stdin = IOSink(_SinkConsumer(stdinBuffer)),
+      _exitCode = exitCodeValue;
+
+  @override
+  final IOSink stdin;
+  final int _exitCode;
+
+  @override
+  Future<int> get exitCode async => _exitCode;
+
+  @override
+  Stream<List<int>> get stdout => const Stream.empty();
+
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+
+  @override
+  int get pid => 0;
 }
 
 void main() {
@@ -520,19 +564,36 @@ void main() {
 
   test('index covers packaged sources with exact matching digests', () async {
     final manager = build(sources, standardOnly: false);
+    final indexFile = File(p.join(sources.path, 'index.json'));
+    final rawIndex = await indexFile.readAsString();
+    expect(rawIndex, isNot(contains('\r')));
     final rows =
         (await manager.repository('bundled'))['extensions'] as List<Json>;
+    expect(rows, hasLength(12));
     final ids = rows.map((e) => e['id']).toSet();
     expect(
       ids,
       containsAll([
         'metadata-vndb',
+        'metadata-bangumi',
+        'metadata-dlsite',
+        'metadata-erogamescape',
+        'metadata-steamgriddb',
         'store-steam',
         'store-itch',
+        'store-gog',
         'store-dlsite',
+        'store-denpasoft',
+        'store-jast',
+        'store-mangagamer',
       ]),
     );
     for (final row in rows) {
+      final source = await File(
+        p.join(sources.path, 'sources', '${row['id']}.js'),
+      ).readAsString();
+      expect(source, isNot(contains('\r')));
+      expect(sha256.convert(utf8.encode(source)).toString(), row['sha256']);
       await manager.install('bundled', row['id'] as String);
     }
     expect((await manager.catalog())['extensions'], hasLength(rows.length));
@@ -619,6 +680,298 @@ void main() {
     },
     skip: !bundled,
   );
+
+  test(
+    'StoreAccount supports cookie envelopes, rejects CR/LF and redacts safely',
+    () {
+      const storeData = <String, dynamic>{
+        'id': 'store-dlsite',
+        'kind': 'store',
+        'repository': 'bundled',
+        'authHost': 'www.dlsite.com',
+        'hosts': ['www.dlsite.com', 'play.dlsite.com'],
+      };
+      final liveOnly = StoreAccount.parse(
+        storeData,
+        jsonEncode({'cookie': '  __DLsite_SID=abc123; locale=en_US  '}),
+        {host},
+      );
+      expect(liveOnly.token, isNull);
+      expect(liveOnly.cookie, '__DLsite_SID=abc123; locale=en_US');
+      expect(liveOnly.hasSession, isTrue);
+      expect(liveOnly.purchases, isEmpty);
+
+      final withPurchases = StoreAccount.parse(
+        storeData,
+        jsonEncode({
+          'cookie': 'sid=secret-cookie',
+          'purchases': [
+            approved('RJ01520493', adult: false),
+            approved('RJ09999999', adult: true),
+          ],
+        }),
+        {host},
+      );
+      expect(withPurchases.cookie, 'sid=secret-cookie');
+      expect(withPurchases.redacted(standardOnly: true), [
+        {'id': 'RJ01520493', 'title': 'Approved RJ01520493', 'isAdult': false},
+      ]);
+      expect(
+        jsonEncode(withPurchases.redacted(standardOnly: false)),
+        isNot(contains('hidden')),
+      );
+
+      for (final bad in [
+        {'cookie': ''},
+        {'cookie': '   '},
+        {'cookie': 'sid=bad\r\nX-Injected: 1'},
+        {'cookie': 'sid=bad\nX-Injected: 1'},
+        {'cookie': 'sid=bad\u0000value'},
+        {'cookie': 'sid=ok', 'token': 'ambiguous'},
+        <String, dynamic>{},
+      ]) {
+        expect(
+          () => StoreAccount.parse(storeData, jsonEncode(bad), {host}),
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.source, 'source', isNull)
+                .having(
+                  (e) => e.toString(),
+                  'message',
+                  isNot(contains('X-Injected')),
+                )
+                .having(
+                  (e) => e.toString(),
+                  'message',
+                  isNot(contains('ambiguous')),
+                ),
+          ),
+        );
+      }
+
+      // Cookie header only on authHost, never on CDN hosts.
+      expect(
+        authorizationHeaderFor(
+          storeData,
+          Uri.https('www.dlsite.com', '/home/api/=/purchases.json'),
+          null,
+          cookie: 'sid=abc',
+        ),
+        'Cookie sid=abc',
+      );
+      expect(
+        authorizationHeaderFor(
+          storeData,
+          Uri.https(host, '/signed-download'),
+          null,
+          cookie: 'sid=abc',
+        ),
+        isNull,
+      );
+      expect(
+        authorizationHeaderFor(
+          storeData,
+          Uri.https('www.dlsite.com', '/home/api/=/purchases.json'),
+          jsonEncode({'cookie': 'sid=from-envelope'}),
+        ),
+        'Cookie sid=from-envelope',
+      );
+      expect(
+        authorizationHeaderFor(
+          storeData,
+          Uri.https('www.dlsite.com', '/home/api/=/purchases.json'),
+          null,
+          cookie: 'sid=bad\r\nvalue',
+        ),
+        isNull,
+      );
+      // Existing Steam, VNDB, and default Bearer headers stay intact.
+      expect(
+        authorizationHeaderFor(
+          {
+            'id': 'store-steam',
+            'kind': 'store',
+            'repository': 'bundled',
+            'authHost': 'api.steampowered.com',
+          },
+          Uri.https('api.steampowered.com', '/test'),
+          '76561198000000001:mykey',
+        ),
+        'Steam mykey',
+      );
+      expect(
+        authorizationHeaderFor(
+          {
+            'id': 'metadata-vndb',
+            'kind': 'metadata',
+            'repository': 'bundled',
+            'authHost': 'api.vndb.org',
+          },
+          Uri.https('api.vndb.org', '/kana/vn'),
+          'vndb-token',
+        ),
+        'Token vndb-token',
+      );
+      expect(
+        authorizationHeaderFor(
+          {
+            'id': 'store-jast',
+            'kind': 'store',
+            'repository': 'bundled',
+            'authHost': 'app.jastusa.com',
+          },
+          Uri.https(
+            'app.jastusa.com',
+            '/api/v2/shop/account/user-games-translations',
+          ),
+          'jast-token',
+        ),
+        'Bearer jast-token',
+      );
+      expect(
+        authorizationHeaderFor(
+          {
+            'id': 'store-jast',
+            'kind': 'store',
+            'repository': 'bundled',
+            'authHost': 'app.jastusa.com',
+          },
+          Uri.https(host, '/cdn/file'),
+          'jast-token',
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test('SteamDepotDownloader validates inputs, scrubs env, keeps secrets off argv and cleans up', () async {
+    expect(SteamDepotDownloader.fromEnvironment({}), isNull);
+    expect(
+      SteamDepotDownloader.fromEnvironment({'DEPOT_DOWNLOADER_BIN': ''}),
+      isNull,
+    );
+    expect(
+      () => SteamDepotDownloader.validateExecutable('relative/DepotDownloader'),
+      throwsStateError,
+    );
+    expect(
+      () => SteamDepotDownloader.validateExecutable(
+        p.join(temp.path, 'missing-bin'),
+      ),
+      throwsStateError,
+    );
+    for (final badId in ['', '0', '-1', '../123', '12a', '12345678901']) {
+      expect(
+        () => SteamDepotDownloader.buildArguments(
+          appId: badId,
+          outputDirectory: temp.path,
+        ),
+        throwsFormatException,
+      );
+    }
+    final scrubbed = SteamDepotDownloader.scrubbedEnvironment({
+      'PATH': '/usr/bin',
+      'LANG': 'C.UTF-8',
+      'HOME': '/tmp/home',
+      'TMPDIR': '/tmp',
+      'EXTENSION_SECRET_KEY': 'must-not-leak',
+      'AWS_SECRET_ACCESS_KEY': 'must-not-leak',
+    });
+    expect(scrubbed, {
+      'PATH': '/usr/bin',
+      'LANG': 'C.UTF-8',
+      'HOME': '/tmp/home',
+      'TMPDIR': '/tmp',
+    });
+
+    final fakeBin = await File(p.join(temp.path, 'fake-depot'))
+        .writeAsString('#!/bin/sh\n');
+    final stage = await Directory(p.join(temp.path, 'stage')).create();
+    List<String>? seenArgs;
+    Map<String, String>? seenEnv;
+    bool? seenIncludeParent;
+    final stdinLines = <int>[];
+    final payload = utf8.encode('depot-contents');
+    final expectedDigest = sha256.convert(payload).toString();
+    final credDirBefore = Directory.systemTemp
+        .listSync()
+        .where((e) => p.basename(e.path).startsWith('vnv-steam-cred-'))
+        .map((e) => e.path)
+        .toSet();
+
+    final downloader = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin', 'SECRET_ENV': 'should-be-dropped'},
+      startProcess:
+          (
+            exec,
+            args, {
+            required environment,
+            required includeParentEnvironment,
+          }) async {
+            seenArgs = args;
+            seenEnv = environment;
+            seenIncludeParent = includeParentEnvironment;
+            final outDirIndex = args.indexOf('-dir');
+            final outDir = args[outDirIndex + 1];
+            await File(p.join(outDir, 'game.bin')).writeAsBytes(payload);
+            return _FakeProcess(stdinLines, exitCodeValue: 0);
+          },
+    );
+
+    final staged = await downloader.download(
+      appId: '220',
+      username: 'steamuser',
+      token: 'super-secret-token',
+      stage: stage,
+    );
+    expect(seenIncludeParent, isFalse);
+    expect(seenEnv, {'PATH': '/usr/bin'});
+    expect(seenArgs, isNotNull);
+    expect(seenArgs!.join(' '), isNot(contains('steamuser')));
+    expect(seenArgs!.join(' '), isNot(contains('super-secret-token')));
+    expect(utf8.decode(stdinLines), 'steamuser\nsuper-secret-token\n');
+    expect(p.basename(staged.path), expectedDigest);
+    expect(p.equals(staged.parent.parent.path, stage.path), isTrue);
+    expect(await staged.readAsBytes(), payload);
+    expect(await staged.parent.list().toList(), hasLength(1));
+
+    final credDirAfter = Directory.systemTemp
+        .listSync()
+        .where((e) => p.basename(e.path).startsWith('vnv-steam-cred-'))
+        .map((e) => e.path)
+        .toSet();
+    expect(credDirAfter, credDirBefore);
+
+    // Verify cleanup when process exits non-zero.
+    final failing = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin'},
+      startProcess: (
+        exec,
+        args, {
+        required environment,
+        required includeParentEnvironment,
+      }) async => _FakeProcess(<int>[], exitCodeValue: 1),
+    );
+    final stageFail = await Directory(p.join(temp.path, 'stage-fail')).create();
+    await expectLater(
+      failing.download(
+        appId: '220',
+        username: 'steamuser',
+        token: 'super-secret-token',
+        stage: stageFail,
+      ),
+      throwsStateError,
+    );
+    expect(await stageFail.list().toList(), isEmpty);
+    final credDirAfterFail = Directory.systemTemp
+        .listSync()
+        .where((e) => p.basename(e.path).startsWith('vnv-steam-cred-'))
+        .map((e) => e.path)
+        .toSet();
+    expect(credDirAfterFail, credDirBefore);
+  });
 
   group('native QuickJS', () {
     test('ErogameScape validates offline records before replacing a private import', () async {

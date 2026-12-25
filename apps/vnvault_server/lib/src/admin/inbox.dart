@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
+import '../builds/archive_extractor.dart';
+import '../builds/patch.dart';
 import '../builds/paths.dart';
 import 'downloads.dart';
 
@@ -169,6 +171,193 @@ class StoreInbox {
       return actual.toString() == digest;
     } finally {
       _checking = false;
+    }
+  }
+
+  /// Verify a staged archive, extract it safely on the library volume, and
+  /// atomically move it into either `managed/<targetName>` or
+  /// `Patches/<entryFolder>/<targetName>` without overwriting existing data.
+  Future<({String destination, int files})> promote(
+    String id,
+    String digest,
+    String stamp, {
+    required String destinationKind,
+    required String targetName,
+    String? entryFolder,
+    String? sevenZipPath,
+    String? innoExtractPath,
+  }) async {
+    if (_checking) throw StateError('Inbox busy');
+    _checking = true;
+    PatchWorkspace? workspace;
+    Directory? assembled;
+    try {
+      if (!_id.hasMatch(id) ||
+          !_digest.hasMatch(digest) ||
+          !portableName(targetName)) {
+        throw const FormatException('Invalid promotion target');
+      }
+      final String parentRelative;
+      switch (destinationKind) {
+        case 'game':
+          parentRelative = 'managed';
+        case 'patch':
+          if (entryFolder == null || !portablePath(entryFolder)) {
+            throw const FormatException('Invalid promotion target');
+          }
+          parentRelative = 'Patches/$entryFolder';
+        default:
+          throw const FormatException('Invalid promotion target');
+      }
+      final targetRelative = '$parentRelative/$targetName';
+      final root = await _root();
+      if (!library.isAbsolute ||
+          await FileSystemEntity.type(library.path, followLinks: false) !=
+              FileSystemEntityType.directory) {
+        throw const FileSystemException('Unavailable library');
+      }
+      final libraryRoot = await library.resolveSymbolicLinks();
+      if (!path.equals(library.path, libraryRoot)) {
+        throw const FileSystemException('Unsafe library');
+      }
+      final parentPath = path.joinAll([
+        libraryRoot,
+        ...parentRelative.split('/'),
+      ]);
+      final targetPath = path.join(parentPath, targetName);
+      final ancestor = await _verifiedAncestor(libraryRoot, parentRelative);
+      if (await FileSystemEntity.type(targetPath, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        throw StateError('Destination already exists');
+      }
+
+      final name = 'vnv-$id-$digest';
+      if ((await _describe(root, name))['stamp'] != stamp) {
+        throw StateError('Review this item again');
+      }
+      final stagedFile = File(path.join(root, name));
+      final actual = await sha256.bind(stagedFile.openRead()).single;
+      if ((await _describe(root, name))['stamp'] != stamp) {
+        throw StateError('Inbox item changed');
+      }
+      if (actual.toString() != digest) {
+        throw const FormatException('Checksum mismatch');
+      }
+
+      workspace = PatchWorkspace(tempParent: Directory(ancestor));
+      final extracted = await workspace.extract(
+        stagedFile.path,
+        sevenZipPath: sevenZipPath,
+        innoExtractPath: innoExtractPath,
+      );
+      final stripped = stripSingleWrapperDirectory(extracted);
+      if (stripped.isEmpty) {
+        throw const FormatException('Archive is empty');
+      }
+      final seen = <String>{};
+      final parents = <String>{};
+      final sortedNames = stripped.keys.toList()..sort();
+      for (final rel in sortedNames) {
+        if (!portablePath(rel) || rel.split('/').any(excludedFromBuild)) {
+          throw const FormatException('Unsafe archive entry');
+        }
+        final lower = rel.toLowerCase();
+        if (!seen.add(lower) || parents.contains(lower)) {
+          throw const FormatException('Ambiguous archive entry');
+        }
+        for (
+          var i = lower.indexOf('/');
+          i >= 0;
+          i = lower.indexOf('/', i + 1)
+        ) {
+          final prefix = lower.substring(0, i);
+          if (seen.contains(prefix)) {
+            throw const FormatException('Ambiguous archive directory');
+          }
+          parents.add(prefix);
+        }
+      }
+
+      await _ensureSafeDirectory(libraryRoot, parentRelative);
+      if (await FileSystemEntity.type(targetPath, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        throw StateError('Destination already exists');
+      }
+      assembled = await Directory(parentPath).createTemp('.vnvault-promote-');
+      final assembledRoot = await assembled.resolveSymbolicLinks();
+      for (final rel in sortedNames) {
+        final source = stripped[rel]!;
+        if (await FileSystemEntity.type(source.path, followLinks: false) !=
+            FileSystemEntityType.file) {
+          throw const FormatException('Unsafe extracted file');
+        }
+        final destination = path.joinAll([assembledRoot, ...rel.split('/')]);
+        await Directory(path.dirname(destination)).create(recursive: true);
+        await source.rename(destination);
+      }
+
+      if ((await _describe(root, name))['stamp'] != stamp) {
+        throw StateError('Inbox item changed');
+      }
+      if (await FileSystemEntity.type(targetPath, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        throw StateError('Destination already exists');
+      }
+      await assembled.rename(targetPath);
+      assembled = null;
+      return (destination: targetRelative, files: sortedNames.length);
+    } finally {
+      try {
+        await assembled?.delete(recursive: true);
+      } on FileSystemException {
+        // Best-effort cleanup of staging directory.
+      }
+      await workspace?.dispose();
+      _checking = false;
+    }
+  }
+
+  Future<String> _verifiedAncestor(
+    String libraryRoot,
+    String relativePath,
+  ) async {
+    var current = libraryRoot;
+    for (final segment in relativePath.split('/')) {
+      final candidate = path.join(current, segment);
+      final type = await FileSystemEntity.type(candidate, followLinks: false);
+      if (type == FileSystemEntityType.notFound) break;
+      if (type != FileSystemEntityType.directory) {
+        throw const FileSystemException('Unsafe destination');
+      }
+      final resolved = await Directory(candidate).resolveSymbolicLinks();
+      if (!path.isWithin(libraryRoot, resolved) ||
+          !path.equals(resolved, candidate)) {
+        throw const FileSystemException('Unsafe destination');
+      }
+      current = resolved;
+    }
+    return current;
+  }
+
+  Future<void> _ensureSafeDirectory(
+    String libraryRoot,
+    String relativePath,
+  ) async {
+    var current = libraryRoot;
+    for (final segment in relativePath.split('/')) {
+      final candidate = path.join(current, segment);
+      final type = await FileSystemEntity.type(candidate, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        await Directory(candidate).create();
+      } else if (type != FileSystemEntityType.directory) {
+        throw const FileSystemException('Unsafe destination');
+      }
+      final resolved = await Directory(candidate).resolveSymbolicLinks();
+      if (!path.isWithin(libraryRoot, resolved) ||
+          !path.equals(resolved, candidate)) {
+        throw const FileSystemException('Unsafe destination');
+      }
+      current = resolved;
     }
   }
 }

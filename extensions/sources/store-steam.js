@@ -1,6 +1,15 @@
 (api, operation, input) => {
-  if (!['catalog','sync'].includes(operation) || !/^\d{17}$/.test(input.steamId) || !api.secrets()) {
+  if (!/^\d{17}$/.test(input.steamId) || !api.secrets()) {
     throw Error('Requires Steam ID and Web API key');
+  }
+  if (operation === 'download') {
+    if (typeof input.id !== 'string' || !/^[1-9]\d{0,9}$/.test(input.id)) {
+      throw Error('Invalid Steam app ID');
+    }
+    return {type: 'steamDepot', id: input.id};
+  }
+  if (!['catalog','sync'].includes(operation)) {
+    throw Error('Unsupported operation');
   }
   const url = 'https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?include_appinfo=1&steamid=' + input.steamId;
   const {response} = JSON.parse(api.http(url));

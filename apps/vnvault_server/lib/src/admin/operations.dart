@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:serverpod/serverpod.dart';
 
 import '../builds/catalog.dart';
+import '../builds/paths.dart';
 import '../extensions/extensions.dart';
 import '../generated/protocol.dart';
 import '../library/cover.dart';
@@ -180,6 +181,15 @@ bool _validOperation(String action, Map<String, dynamic> request) {
       reference &&
           _validReview(request['sha256']) &&
           _validReview(request['stamp']),
+    'promoteStaged' =>
+      reference &&
+          _validReview(request['sha256']) &&
+          _validReview(request['stamp']) &&
+          const {'game', 'patch'}.contains(request['destinationKind']) &&
+          request['targetName'] is String &&
+          portableName(request['targetName'] as String) &&
+          (request['destinationKind'] != 'patch' ||
+              (request['entryId'] is int && (request['entryId'] as int) > 0)),
     'previewCover' => cover,
     'saveCover' =>
       cover &&
@@ -335,6 +345,41 @@ Future<Map<String, dynamic>> _perform(
       return {};
     case 'rescan':
       return {'count': await importLibrary(session, root)};
+    case 'promoteStaged':
+      final inbox = _inbox;
+      if (inbox == null) throw StateError('Configure STORE_INBOX');
+      final stagedId = id as String;
+      if (_downloads.active(stagedId)) {
+        throw StateError('Download still active');
+      }
+      final destinationKind = values['destinationKind'] as String;
+      final targetName = values['targetName'] as String;
+      String? entryFolder;
+      if (destinationKind == 'patch') {
+        final entry = await LibraryEntry.db.findById(
+          session,
+          values['entryId'] as int,
+        );
+        if (entry == null) throw StateError('Unknown title');
+        entryFolder = entry.folder;
+      }
+      final promoted = await inbox.promote(
+        stagedId,
+        values['sha256'] as String,
+        values['stamp'] as String,
+        destinationKind: destinationKind,
+        targetName: targetName,
+        entryFolder: entryFolder,
+      );
+      final indexed = destinationKind == 'game'
+          ? await importLibrary(session, root)
+          : null;
+      return {
+        'ok': true,
+        'destination': promoted.destination,
+        'files': promoted.files,
+        'indexed': ?indexed,
+      };
     case 'match':
       return matchTitle(session, id as int, checkedVndbId(values['vndbId']));
     case 'override':

@@ -1,12 +1,69 @@
 (api, operation, input) => {
-  if (!api.secrets()) throw Error('Provide a purchase export');
+  if (!api.secrets()) throw Error('Provide a session cookie or purchase export');
+  const page = Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+  const owned = Array.isArray(input.owned) ? input.owned : [];
+  const selected = owned.find(row => row.id === input.id);
+  if (input.exportOnly) {
+    if (operation === 'download') {
+      if (!selected) throw Error('Unknown purchase');
+      return {id: selected.id};
+    }
+    if (!['sync', 'catalog'].includes(operation)) throw Error('Unsupported operation');
+    api.emitBatch(owned.slice((page - 1) * 100, page * 100));
+    return {store: 'DLsite', more: owned.length > page * 100};
+  }
+  const assertSession = body => {
+    const sample = String(body || '').slice(0, 4096).toLowerCase();
+    if (!sample.trim() ||
+        sample.includes('captcha') ||
+        sample.includes('cf-challenge') ||
+        sample.includes('cloudflare') ||
+        sample.includes('login_id') ||
+        sample.includes('/login/')) {
+      throw Error('DLsite session expired or challenged; re-import your session cookie or use purchase export JSON');
+    }
+  };
   if (operation === 'download') {
-    const product = input.owned.find(row => row.id === input.id);
-    if (!product) throw Error('Unknown purchase');
-    return {id: product.id};
+    if (owned.length > 0) {
+      if (!selected) throw Error('No approved file');
+      return {id: selected.id};
+    }
+    const id = typeof input.id === 'string' ? input.id.trim().toUpperCase() : '';
+    if (!/^[RBV]J\d{6,8}$/.test(id)) throw Error('Invalid DLsite product ID');
+    const html = api.http('https://www.dlsite.com/home/download/=/product_id/' + id + '.html');
+    assertSession(html);
+    const links = api.html(html, 'a');
+    const target = links.find(link =>
+      typeof link.href === 'string' &&
+      (link.href.startsWith('https://www.dlsite.com/') || link.href.startsWith('/')) &&
+      link.href.includes('download')
+    );
+    if (!target) throw Error('DLsite download link unavailable; session may be expired');
+    const resolveUrl = target.href.startsWith('/')
+      ? 'https://www.dlsite.com' + target.href
+      : target.href;
+    return {id, type: 'resolve', resolveUrl};
   }
   if (!['sync', 'catalog'].includes(operation)) throw Error('Unsupported operation');
-  const page = Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
-  api.emitBatch(input.owned.slice((page - 1) * 100, page * 100));
-  return {store: 'DLsite', more: input.owned.length > page * 100};
+  const raw = api.http('https://www.dlsite.com/home/api/=/purchases.json?page=' + page);
+  const trimmed = String(raw || '').trimLeft();
+  if (trimmed.startsWith('<')) assertSession(trimmed);
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw Error('DLsite session expired or challenged; re-import your session cookie or use purchase export JSON');
+  }
+  const rows = Array.isArray(data) ? data : Array.isArray(data?.works) ? data.works : null;
+  if (!rows) throw Error('Invalid catalog');
+  const items = rows.map(row => {
+    const id = String(row?.workno ?? row?.product_id ?? '').trim().toUpperCase();
+    const title = String(row?.work_name ?? row?.title ?? id).trim();
+    if (!/^[RBV]J\d{6,8}$/.test(id) || !title) throw Error('Invalid product');
+    const age = row?.age_category_string ?? row?.age_category;
+    const isAdult = age !== 'general' && age !== 1;
+    return {id, title, isAdult};
+  });
+  api.emitBatch(items);
+  return {store: 'DLsite', more: Boolean(data?.has_more ?? (rows.length >= 100))};
 }

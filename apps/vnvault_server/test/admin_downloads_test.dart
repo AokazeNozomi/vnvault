@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/admin/downloads.dart';
@@ -267,5 +268,187 @@ void main() {
       );
       expect(await outside.readAsString(), 'keep');
     }, skip: Platform.isWindows ? 'Windows requires link privileges' : false);
+
+    Future<({String sha, String stamp})> stageBytes(
+      String jobId,
+      List<int> bytes,
+    ) async {
+      final sha = sha256.convert(bytes).toString();
+      await inbox.stage(jobId, () => false, (stage) async {
+        final sub = await stage.createTemp('store-');
+        return File('${sub.path}/$sha').writeAsBytes(bytes);
+      });
+      final rows = await items();
+      final row = rows.singleWhere((r) => r['id'] == jobId);
+      return (sha: sha, stamp: row['stamp']! as String);
+    }
+
+    List<int> makeZip(Map<String, String> entries) {
+      final archive = Archive();
+      for (final entry in entries.entries) {
+        archive.addFile(ArchiveFile.string(entry.key, entry.value));
+      }
+      return ZipEncoder().encode(archive);
+    }
+
+    test('promotes a game archive to managed/<targetName> stripping a single wrapper', () async {
+      final staged = await stageBytes(
+        id,
+        makeZip({
+          'WrappedGame/game.exe': 'MZ-game',
+          'WrappedGame/data/script.txt': 'line-1',
+        }),
+      );
+      final promoted = await inbox.promote(
+        id,
+        staged.sha,
+        staged.stamp,
+        destinationKind: 'game',
+        targetName: 'MyGame',
+      );
+      expect(promoted.destination, 'managed/MyGame');
+      expect(promoted.files, 2);
+      expect(
+        await File('${library.path}/managed/MyGame/game.exe').readAsString(),
+        'MZ-game',
+      );
+      expect(
+        await File('${library.path}/managed/MyGame/data/script.txt')
+            .readAsString(),
+        'line-1',
+      );
+      // Staged archive remains in inbox and no temp dirs linger.
+      expect(await items(), hasLength(1));
+      final managedEntries = await Directory('${library.path}/managed')
+          .list(followLinks: false)
+          .toList();
+      expect(managedEntries, hasLength(1));
+    });
+
+    test(
+      'promotes a patch archive to Patches/<entry.folder>/<targetName>',
+      () async {
+        final staged = await stageBytes(
+          id,
+          makeZip({'game.exe': 'patched', 'sub/tl.bin': 'en'}),
+        );
+        final promoted = await inbox.promote(
+          id,
+          staged.sha,
+          staged.stamp,
+          destinationKind: 'patch',
+          targetName: 'English-v1',
+          entryFolder: 'Series/One',
+        );
+        expect(promoted.destination, 'Patches/Series/One/English-v1');
+        expect(promoted.files, 2);
+        expect(
+          await File('${library.path}/Patches/Series/One/English-v1/game.exe')
+              .readAsString(),
+          'patched',
+        );
+        expect(
+          await File('${library.path}/Patches/Series/One/English-v1/sub/tl.bin')
+              .readAsString(),
+          'en',
+        );
+      },
+    );
+
+    test(
+      'refuses stale stamp, existing destination, corrupt and unsafe archives',
+      () async {
+        final staged = await stageBytes(id, makeZip({'game.exe': 'ok'}));
+        await expectLater(
+          inbox.promote(
+            id,
+            staged.sha,
+            '0' * 64,
+            destinationKind: 'game',
+            targetName: 'Stale',
+          ),
+          throwsStateError,
+        );
+        expect(await Directory('${library.path}/managed').exists(), isFalse);
+
+        final existing = Directory('${library.path}/managed/Existing')
+          ..createSync(recursive: true);
+        final keep = await File('${existing.path}/keep.txt')
+            .writeAsString('stay');
+        await expectLater(
+          inbox.promote(
+            id,
+            staged.sha,
+            staged.stamp,
+            destinationKind: 'game',
+            targetName: 'Existing',
+          ),
+          throwsStateError,
+        );
+        expect(await keep.readAsString(), 'stay');
+
+        final corruptId = 'e' * 32;
+        final corrupt = await stageBytes(corruptId, utf8.encode('not-a-zip'));
+        await expectLater(
+          inbox.promote(
+            corruptId,
+            corrupt.sha,
+            corrupt.stamp,
+            destinationKind: 'patch',
+            targetName: 'Bad',
+            entryFolder: 'Series/Two',
+          ),
+          throwsFormatException,
+        );
+        expect(await Directory('${library.path}/Patches').exists(), isFalse);
+
+        final unsafeId = 'f' * 32;
+        final unsafe = await stageBytes(
+          unsafeId,
+          makeZip({'../escape.exe': 'bad'}),
+        );
+        await expectLater(
+          inbox.promote(
+            unsafeId,
+            unsafe.sha,
+            unsafe.stamp,
+            destinationKind: 'game',
+            targetName: 'Unsafe',
+          ),
+          throwsFormatException,
+        );
+        expect(
+          await Directory('${library.path}/managed/Unsafe').exists(),
+          isFalse,
+        );
+
+        // Invalid target names and checksum mismatch fail closed.
+        await expectLater(
+          inbox.promote(
+            id,
+            staged.sha,
+            staged.stamp,
+            destinationKind: 'game',
+            targetName: '../bad',
+          ),
+          throwsFormatException,
+        );
+        await File('${destination.path}/vnv-$id-${staged.sha}')
+            .writeAsString('tampered');
+        final tamperedStamp =
+            (await items()).singleWhere((r) => r['id'] == id)['stamp']!
+                as String;
+        await expectLater(
+          inbox.promote(
+            id,
+            staged.sha,
+            tamperedStamp,
+            destinationKind: 'game',
+            targetName: 'Tampered',
+          ),
+          throwsFormatException,
+        );
+      },
+    );
   });
 }

@@ -43,7 +43,7 @@ RUN sh /runtime/build.sh /vnvault-qjs
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl xdelta3 && rm -rf /var/lib/apt/lists/* && \
+    ca-certificates curl xdelta3 7zip innoextract && rm -rf /var/lib/apt/lists/* && \
     install -d -o 1000 -g 10000 -m 0700 /data /data/extensions /data/inbox /scratch
 WORKDIR /opt/vnvault
 COPY --from=worker /vnvault-qjs /usr/local/bin/vnvault-qjs

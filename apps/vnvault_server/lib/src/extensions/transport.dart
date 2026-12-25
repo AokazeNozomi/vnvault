@@ -118,6 +118,11 @@ class ProviderTransport {
       );
       if (authorization != null && authorization.startsWith('Steam ')) {
         request.headers.set('x-webapi-key', authorization.substring(6));
+      } else if (authorization != null && authorization.startsWith('Cookie ')) {
+        request.headers.set(
+          HttpHeaders.cookieHeader,
+          authorization.substring(7),
+        );
       } else if (authorization != null) {
         request.headers.set(HttpHeaders.authorizationHeader, authorization);
       }
@@ -150,7 +155,7 @@ class ProviderTransport {
     });
   }
 
-  /// Only the account API receives the bearer credential. The caller checks
+  /// Only the account API receives the account credential. The caller checks
   /// the returned HTTPS destination against its separate CDN allowlist.
   Future<Uri> resolveDownload(Uri uri, {required String authorization}) =>
       _request(uri, null, authorization, const Duration(seconds: 25), (
@@ -227,14 +232,17 @@ class ProviderTransport {
 
   /// Write a verified artifact under a private staging directory. No caller
   /// controlled filename, destination overwrite or executable invocation.
+  /// When [expectedHash] is omitted for live authenticated downloads, compute
+  /// the streaming SHA-256 after transfer and rename into `<computedDigest>`.
   Future<File> download(
     Uri uri,
-    String hash,
+    String? expectedHash,
     Directory stage, {
     String? authorization,
     bool Function()? cancelled,
   }) async {
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+    if (expectedHash != null &&
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedHash)) {
       throw const FormatException('Invalid hash');
     }
     void checkCancelled() {
@@ -243,7 +251,8 @@ class ProviderTransport {
 
     checkCancelled();
     final folder = await stage.createTemp('store-');
-    final file = File('${folder.path}/$hash');
+    final file = File('${folder.path}/${expectedHash ?? 'pending.part'}');
+    File? finalFile;
     try {
       // Keep partial bytes only for this authorized operation. A retry must
       // start at the exact byte offset and serve the rest of the same size.
@@ -325,14 +334,23 @@ class ProviderTransport {
             }),
           )
           .single;
-      if (digest.toString() != hash) {
+      final computed = digest.toString();
+      if (expectedHash != null && computed != expectedHash) {
         throw StateError('Product digest mismatch');
       }
       checkCancelled();
+      if (expectedHash == null) {
+        final target = File('${folder.path}/$computed');
+        finalFile = await file.rename(target.path);
+        return finalFile;
+      }
       return file;
     } catch (_) {
+      if (finalFile != null && await finalFile.exists()) {
+        await finalFile.delete();
+      }
       if (await file.exists()) await file.delete();
-      await folder.delete();
+      if (await folder.exists()) await folder.delete();
       rethrow;
     }
   }

@@ -1,12 +1,65 @@
 (api, operation, input) => {
-  if (!api.secrets()) throw Error('Provide a purchase export');
+  if (!api.secrets()) throw Error('Provide a session cookie or purchase export');
+  const page = Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+  const owned = Array.isArray(input.owned) ? input.owned : [];
+  const selected = owned.find(row => row.id === input.id);
+  if (input.exportOnly) {
+    if (operation === 'download') {
+      if (!selected) throw Error('Unknown purchase');
+      return {id: selected.id};
+    }
+    if (!['sync', 'catalog'].includes(operation)) throw Error('Unsupported operation');
+    api.emitBatch(owned.slice((page - 1) * 100, page * 100));
+    return {store: 'MangaGamer', more: owned.length > page * 100};
+  }
+  const assertSession = body => {
+    const sample = String(body || '').slice(0, 4096).toLowerCase();
+    if (!sample.trim() ||
+        sample.includes('captcha') ||
+        sample.includes('cf-challenge') ||
+        sample.includes('cloudflare') ||
+        sample.includes('name="password"') ||
+        sample.includes('/user/login')) {
+      throw Error('MangaGamer session expired or challenged; re-import your session cookie or use purchase export JSON');
+    }
+  };
   if (operation === 'download') {
-    const product = input.owned.find(row => row.id === input.id);
-    if (!product) throw Error('Unknown purchase');
-    return {id: product.id};
+    if (owned.length > 0) {
+      if (!selected) throw Error('No approved file');
+      return {id: selected.id};
+    }
+    const id = typeof input.id === 'string' ? input.id.trim() : '';
+    if (!id || id.length > 128 || /[^a-zA-Z0-9._-]/.test(id)) {
+      throw Error('Invalid MangaGamer product ID');
+    }
+    const html = api.http('https://www.mangagamer.com/user/download');
+    assertSession(html);
+    const links = api.html(html, 'a');
+    const match = links.find(link =>
+      typeof link.href === 'string' &&
+      link.href.includes(id) &&
+      (link.href.startsWith('/user/download') || link.href.startsWith('https://www.mangagamer.com/user/download'))
+    );
+    if (!match) throw Error('MangaGamer download link unavailable; session may be expired');
+    const resolveUrl = match.href.startsWith('/')
+      ? 'https://www.mangagamer.com' + match.href
+      : match.href;
+    return {id, type: 'resolve', resolveUrl};
   }
   if (!['sync', 'catalog'].includes(operation)) throw Error('Unsupported operation');
-  const page = Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
-  api.emitBatch(input.owned.slice((page - 1) * 100, page * 100));
-  return {store: 'MangaGamer', more: input.owned.length > page * 100};
+  const html = api.http('https://www.mangagamer.com/user/download');
+  assertSession(html);
+  const links = api.html(html, 'a');
+  const items = [];
+  const seen = new Set();
+  for (const link of links) {
+    const href = typeof link.href === 'string' ? link.href : '';
+    const title = String(link.text || '').trim();
+    const match = href.match(/\/user\/download\/([a-zA-Z0-9._-]{1,128})/);
+    if (!match || !title || seen.has(match[1])) continue;
+    seen.add(match[1]);
+    items.push({id: match[1], title, isAdult: false});
+  }
+  api.emitBatch(items.slice((page - 1) * 100, page * 100));
+  return {store: 'MangaGamer', more: items.length > page * 100};
 }

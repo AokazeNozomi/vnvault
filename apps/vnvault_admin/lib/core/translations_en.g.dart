@@ -136,6 +136,33 @@ class Translations$console$en {
 	/// en: 'Staged file deleted.'
 	String get removed => 'Staged file deleted.';
 
+	/// en: 'Promote to library'
+	String get promoteGame => 'Promote to library';
+
+	/// en: 'Promote as patch'
+	String get promotePatch => 'Promote as patch';
+
+	/// en: 'Verify the SHA-256 checksum, unpack safely, and place the files in managed/$target. Existing folders are never overwritten.'
+	String promoteGameHelp({required Object target}) => 'Verify the SHA-256 checksum, unpack safely, and place the files in managed/${target}. Existing folders are never overwritten.';
+
+	/// en: 'Verify the SHA-256 checksum, unpack safely, and place the files as a patch folder for the chosen library entry ID.'
+	String get promotePatchHelp => 'Verify the SHA-256 checksum, unpack safely, and place the files as a patch folder for the chosen library entry ID.';
+
+	/// en: 'Target folder name'
+	String get targetFolder => 'Target folder name';
+
+	/// en: 'Library entry ID'
+	String get entryId => 'Library entry ID';
+
+	/// en: 'Enter a simple folder name without slashes or reserved characters.'
+	String get invalidTargetName => 'Enter a simple folder name without slashes or reserved characters.';
+
+	/// en: 'Enter a positive numeric library entry ID.'
+	String get invalidEntryId => 'Enter a positive numeric library entry ID.';
+
+	/// en: 'Staged file promoted into the library.'
+	String get promoted => 'Staged file promoted into the library.';
+
 	/// en: 'Job history'
 	String get jobHistory => 'Job history';
 
@@ -388,6 +415,15 @@ extension on Translations {
 			'console.removeStaged' => 'Delete staged file',
 			'console.removeWarning' => ({required Object size}) => 'Permanently delete this ${size} download from the server inbox? The library will stay unchanged.',
 			'console.removed' => 'Staged file deleted.',
+			'console.promoteGame' => 'Promote to library',
+			'console.promotePatch' => 'Promote as patch',
+			'console.promoteGameHelp' => ({required Object target}) => 'Verify the SHA-256 checksum, unpack safely, and place the files in managed/${target}. Existing folders are never overwritten.',
+			'console.promotePatchHelp' => 'Verify the SHA-256 checksum, unpack safely, and place the files as a patch folder for the chosen library entry ID.',
+			'console.targetFolder' => 'Target folder name',
+			'console.entryId' => 'Library entry ID',
+			'console.invalidTargetName' => 'Enter a simple folder name without slashes or reserved characters.',
+			'console.invalidEntryId' => 'Enter a positive numeric library entry ID.',
+			'console.promoted' => 'Staged file promoted into the library.',
 			'console.jobHistory' => 'Job history',
 			'console.jobHelp' => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.',
 			'console.jobEmpty' => 'No jobs recorded.',

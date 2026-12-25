@@ -36,6 +36,7 @@ enum Operation {
   inbox,
   verifyStaged,
   removeStaged,
+  promoteStaged,
 }
 
 enum Permission {

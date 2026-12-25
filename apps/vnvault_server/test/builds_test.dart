@@ -4,8 +4,10 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
+import 'package:vnvault_server/src/builds/archive_extractor.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
+import 'package:vnvault_server/src/builds/patch.dart';
 import 'package:vnvault_server/src/builds/reviewed_patch.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 
@@ -484,4 +486,293 @@ void main() {
     },
     skip: Platform.isWindows,
   );
+
+  group('archive extractor pre-flight parsing', () {
+    String sevenZip(List<Map<String, String>> blocks) {
+      final buf = StringBuffer()
+        ..writeln('7-Zip 23.01')
+        ..writeln('--')
+        ..writeln('Path = sample.7z')
+        ..writeln('Type = 7z')
+        ..writeln()
+        ..writeln('----------');
+      for (final block in blocks) {
+        for (final entry in block.entries) {
+          buf.writeln('${entry.key} = ${entry.value}');
+        }
+        buf.writeln();
+      }
+      return buf.toString();
+    }
+
+    test('PatchPlan.isArchive recognizes zip, 7z, rar and exe only', () {
+      for (final name in ['a.zip', 'a.7Z', 'a.rar', 'a.exe']) {
+        expect(PatchPlan.isArchive(name), isTrue, reason: name);
+      }
+      for (final name in ['a.vvpatch', 'a.txt', 'a.tar', 'a']) {
+        expect(PatchPlan.isArchive(name), isFalse, reason: name);
+      }
+    });
+
+    test(
+      'parseSevenZipListing accepts valid entries and skips directories',
+      () {
+        final output = sevenZip([
+          {
+            'Path': 'sub',
+            'Size': '0',
+            'Attributes': 'D',
+            'Folder': '+',
+            'Encrypted': '-',
+          },
+          {
+            'Path': 'sub/game.exe',
+            'Size': '12',
+            'Attributes': 'A',
+            'Folder': '-',
+            'Encrypted': '-',
+          },
+          {
+            'Path': 'readme.txt',
+            'Size': '8',
+            'Attributes': 'A -rw-r--r--',
+            'Encrypted': '-',
+          },
+        ]);
+        final entries = parseSevenZipListing(output, 20);
+        expect(entries.map((e) => (e.name, e.size, e.isDirectory)), [
+          ('sub/game.exe', 12, false),
+          ('readme.txt', 8, false),
+        ]);
+
+        final winOutput = sevenZip([
+          {'Path': r'sub\data.bin', 'Size': '5', 'Attributes': 'A'},
+        ]);
+        expect(
+          parseSevenZipListing(
+            winOutput,
+            10,
+            windowsSeparators: true,
+          ).single.name,
+          'sub/data.bin',
+        );
+        expect(
+          () => parseSevenZipListing(winOutput, 10, windowsSeparators: false),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test(
+      'parseSevenZipListing rejects unsafe paths, links, encryption and bombs',
+      () {
+        final unsafeCases = <String, (String, int)>{
+          'missing separator': ('Path = a.txt\nSize = 1\n', 100),
+          'traversal': (
+            sevenZip([
+              {'Path': '../evil.exe', 'Size': '1', 'Encrypted': '-'},
+            ]),
+            100,
+          ),
+          'absolute': (
+            sevenZip([
+              {'Path': '/etc/passwd', 'Size': '1', 'Encrypted': '-'},
+            ]),
+            100,
+          ),
+          'encrypted': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1', 'Encrypted': '+'},
+            ]),
+            100,
+          ),
+          'posix hex symlink': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Mode': '0xA000'},
+            ]),
+            100,
+          ),
+          'posix octal symlink': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Mode': '120777'},
+            ]),
+            100,
+          ),
+          'posix string symlink': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Attributes': 'A lrwxrwxrwx'},
+            ]),
+            100,
+          ),
+          'windows reparse attribute': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Attributes': 'LA'},
+            ]),
+            100,
+          ),
+          'symbolic link field': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Symbolic Link': 'target'},
+            ]),
+            100,
+          ),
+          'hard link field': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Hard Link': 'target'},
+            ]),
+            100,
+          ),
+          'excluded segment': (
+            sevenZip([
+              {'Path': 'savedata/slot1.bin', 'Size': '1'},
+            ]),
+            100,
+          ),
+          'excluded extension': (
+            sevenZip([
+              {'Path': 'game.sav', 'Size': '1'},
+            ]),
+            100,
+          ),
+          'duplicate case-folded': (
+            sevenZip([
+              {'Path': 'Game.exe', 'Size': '1'},
+              {'Path': 'game.exe', 'Size': '1'},
+            ]),
+            100,
+          ),
+          'byte bomb': (
+            sevenZip([
+              {'Path': 'a.bin', 'Size': '6'},
+              {'Path': 'b.bin', 'Size': '5'},
+            ]),
+            10,
+          ),
+          'too many entries': (
+            sevenZip([
+              for (var i = 0; i <= maxArchiveEntries; i++)
+                {'Path': 'f$i.bin', 'Size': '0'},
+            ]),
+            100,
+          ),
+        };
+        for (final entry in unsafeCases.entries) {
+          expect(
+            () => parseSevenZipListing(entry.value.$1, entry.value.$2),
+            throwsFormatException,
+            reason: entry.key,
+          );
+        }
+      },
+    );
+
+    test('parseInnoListing accepts valid entries and rejects unsafe ones', () {
+      const valid = '''
+ - "app/"
+ - "app/game.exe" (1 KiB)
+ - "app/readme.txt" (12 B)
+''';
+      final entries = parseInnoListing(valid, 1024 + 12);
+      expect(entries.map((e) => (e.name, e.size, e.exactSize)), [
+        ('app/game.exe', 1024, false),
+        ('app/readme.txt', 12, true),
+      ]);
+
+      final unsafeCases = <String, (String, int)>{
+        'traversal': (' - "../evil.exe" (10 B)\n', 100),
+        'symlink arrow': (' - "app/link.exe" -> "app/game.exe" (10 B)\n', 100),
+        'symlink tag': (' - "app/link.exe" (10 B) [symlink]\n', 100),
+        'encrypted': (' - "app/secret.bin" (10 B) encrypted\n', 100),
+        'excluded segment': (' - "savedata/user.bin" (10 B)\n', 100),
+        'duplicate case-folded': (
+          ' - "app/Game.exe" (1 B)\n - "app/game.exe" (1 B)\n',
+          100,
+        ),
+        'byte bomb': (' - "app/big.bin" (2 MiB)\n', 1024 * 1024),
+        'missing size on file': (' - "app/file.bin"\n', 100),
+        'malformed line': ('garbage output\n', 100),
+        'too many entries': (
+          List.generate(
+            maxArchiveEntries + 1,
+            (i) => ' - "f$i.bin" (0 B)',
+          ).join('\n'),
+          100,
+        ),
+      };
+      for (final entry in unsafeCases.entries) {
+        expect(
+          () => parseInnoListing(entry.value.$1, entry.value.$2),
+          throwsFormatException,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test(
+      'stripSingleWrapperDirectory only strips unambiguous single wrapper',
+      () {
+        final f1 = File('1');
+        final f2 = File('2');
+        expect(
+          stripSingleWrapperDirectory({
+            'Wrap/game.exe': f1,
+            'Wrap/data/a.bin': f2,
+          }).keys,
+          ['game.exe', 'data/a.bin'],
+        );
+        expect(
+          stripSingleWrapperDirectory({'game.exe': f1, 'Wrap/a.bin': f2}).keys,
+          ['game.exe', 'Wrap/a.bin'],
+        );
+        expect(stripSingleWrapperDirectory({'A/1': f1, 'B/2': f2}).keys, [
+          'A/1',
+          'B/2',
+        ]);
+        expect(
+          stripSingleWrapperDirectory({
+            'Wrap/File.txt': f1,
+            'Wrap/file.txt': f2,
+          }).keys,
+          ['Wrap/File.txt', 'Wrap/file.txt'],
+        );
+      },
+    );
+
+    final sevenZipBin = resolveArchiveTool(const ['7zz', '7z']);
+    test('live 7z extraction verifies entries, isolates ordinals and rejects encryption', () async {
+      final staging = await write('src/sub/hello.txt', 'hello-7z');
+      final archive = File('${root.path}/Patches/Series/One/overlay.7z');
+      await archive.parent.create(recursive: true);
+      final create = await Process.run(sevenZipBin!, [
+        'a',
+        '-y',
+        archive.path,
+        '${staging.parent.parent.path}/*',
+      ]);
+      expect(create.exitCode, 0, reason: create.stderr.toString());
+
+      final workspace = PatchWorkspace();
+      addTearDown(workspace.dispose);
+      final extracted = await workspace.extract(archive.path);
+      expect(extracted.keys, ['sub/hello.txt']);
+      final file = extracted.values.single;
+      expect(file.path, matches(RegExp(r'arch-0$')));
+      expect(await file.readAsString(), 'hello-7z');
+
+      final encrypted = File('${root.path}/Patches/Series/One/secret.7z');
+      final encCreate = await Process.run(sevenZipBin, [
+        'a',
+        '-y',
+        '-psecret',
+        '-mhe=on',
+        encrypted.path,
+        staging.path,
+      ]);
+      expect(encCreate.exitCode, 0, reason: encCreate.stderr.toString());
+      await expectLater(
+        workspace.extract(encrypted.path),
+        throwsFormatException,
+      );
+    }, skip: sevenZipBin == null ? '7zz/7z not installed' : false);
+  });
 }
