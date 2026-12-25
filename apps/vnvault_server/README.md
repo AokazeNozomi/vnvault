@@ -6,6 +6,19 @@ The server indexes a read-only library, stores its catalog and saves in PostgreS
 
 With Docker running, execute `dart tool/check_server.dart` from the repository root. It uses a temporary Docker network and an in-memory PostgreSQL data volume, with no published ports. The Dart container runs as UID 1000 and GID 10000. It resolves the two packages independently of Flutter, builds the native Linux bundle, applies migrations, runs scanner tests and checks the HTTP responses and [generated client](../../packages/vnvault_client/lib/vnvault_client.dart) against the server. A second boot verifies that the preferred executable can change without duplicating the row or changing its ID. Temporary credentials are generated per run.
 
+## Check the reviewed patch CLI
+
+The [opt-in Wine check](../../tool/test-reviewed-patch.ps1) runs the actual [operator utility](bin/prepare_patch.dart) with a [small Win32 test program](../../tool/fixtures/reviewed_patch.c). Run it from the repository root after resolving the workspace packages. Use PowerShell 7.4 or later with `tar`, `x86_64-w64-mingw32-gcc` and Docker for Linux containers. Both `dart:3.14.0-sdk` and a trusted Linux x64 Wine image must already be local. The Wine image needs Bash, `tar`, `diff`, coreutils, `/usr/bin/wine`, `/usr/bin/wineserver`, `xvfb-run`, `xauth` and `xwininfo`.
+
+```powershell
+# Substitute the name of your local Wine image.
+pwsh -File tool/test-reviewed-patch.ps1 -WineImage 'local-wine:latest'
+```
+
+The two disposable containers run without networking or host mounts. The test checks that a missing `--reviewed` flag or a wrong digest stops execution. It observes the dialog on a private Xvfb display and tests cancellation and approval. The x64 fixture answers only its own dialog. A child process waits for the parent to exit before writing two text files. The check compares the original tree, the full exported overlay and the exact executable-pinned recipe, then checks that the temporary prefix was removed. Synthetic save, startup and caller data must stay out of the fixture.
+
+This checks the CLI workflow. Game-specific compatibility still needs a separately authorized [operator review](lib/src/builds/README.md).
+
 ## Configuration
 
 | Setting | Meaning |
