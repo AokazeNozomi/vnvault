@@ -50,9 +50,12 @@ final class SelkiesSession {
     this._accept,
     this._audio,
     this._secure,
+    Duration startupTimeout,
     this._keyframeTimeout,
   ) {
-    _socket.pingInterval = const Duration(seconds: 10);
+    // A cold host can block its event loop while starting the encoder.
+    // The initial frame deadline already bounds an unresponsive host.
+    _socket.pingInterval = const Duration(seconds: 15);
     _socket.listen(
       _receive,
       onError: (Object _) => _finish('Network error'),
@@ -71,15 +74,18 @@ final class SelkiesSession {
     });
     _socket.add('SETTINGS,$settings');
     _socket.add(_audio ? 'START_AUDIO' : 'STOP_AUDIO');
-    _waitForKeyframe();
+    _waitForKeyframe(startupTimeout);
     _tick = Timer.periodic(
       const Duration(milliseconds: 250),
       (_) => _heartbeat(),
     );
   }
 
+  static const defaultStartupTimeout = Duration(seconds: 30);
+
   /// Use a full /api/websockets URL and either Basic credentials or a token.
-  /// [keyframeTimeout] applies to startup and recovery after a stream reset
+  /// [startupTimeout] bounds cold encoder startup after the upgrade.
+  /// [keyframeTimeout] applies to recovery after a stream reset
   /// or rejected video frame. A healthy static picture has no idle deadline.
   static Future<SelkiesSession> connect(
     Uri endpoint, {
@@ -88,9 +94,13 @@ final class SelkiesSession {
     String username = '',
     String password = '',
     bool audio = true,
+    Duration startupTimeout = defaultStartupTimeout,
     Duration keyframeTimeout = const Duration(seconds: 15),
     SelkiesConnectionAttempt? attempt,
   }) async {
+    if (startupTimeout <= Duration.zero) {
+      throw ArgumentError.value(startupTimeout, 'startupTimeout');
+    }
     if (keyframeTimeout <= Duration.zero) {
       throw ArgumentError.value(keyframeTimeout, 'keyframeTimeout');
     }
@@ -107,6 +117,7 @@ final class SelkiesSession {
       accept,
       audio,
       token.isNotEmpty,
+      startupTimeout,
       keyframeTimeout,
     );
   }
@@ -145,9 +156,9 @@ final class SelkiesSession {
   int get keyframeRequests => _requests;
   bool get waitingForKeyframe => _keyframeDeadline != null;
 
-  void _waitForKeyframe() {
+  void _waitForKeyframe([Duration? timeout]) {
     // Repeated rejected deltas must never extend the recovery deadline.
-    _keyframeDeadline ??= Timer(_keyframeTimeout, () {
+    _keyframeDeadline ??= Timer(timeout ?? _keyframeTimeout, () {
       _finish('Timed out waiting for H.264 video');
     });
   }
@@ -189,6 +200,7 @@ final class SelkiesSession {
         _keyframeDeadline = null;
         controls.width = packet.width;
         controls.height = packet.height;
+        if (_frames == 0) _socket.pingInterval = const Duration(seconds: 10);
         _frames++;
       } else if (packet is OpusPacket && _audio) {
         if (_accept(packet)) {

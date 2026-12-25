@@ -62,6 +62,9 @@ Map<String, Object?> summarize(
     'decoder': samples.last['decoder'],
     'samples': samples.length,
     'discardedSamples': trace['discardedSamples'],
+    'firstVideoSampleMs': trace['discardedSamples'] == 0
+        ? first['elapsedMs']
+        : null,
     'sampleWindowMs': duration,
     'meanKbps': bytes == null ? null : bytes * 8 / duration,
     'decodedFrames': delta('decodedFrames'),
@@ -74,11 +77,13 @@ Map<String, Object?> summarize(
       'keyframeRequests': delta('keyframeRequests'),
     } else
       'concealedSamples': delta('concealedSamples'),
-    'external': observations == null ? null : _measure(observations),
+    'external': observations == null
+        ? null
+        : _measure(observations, audio: trace['audio'] == true),
   };
 }
 
-Map<String, Object> _measure(Map<String, Object?> data) {
+Map<String, Object> _measure(Map<String, Object?> data, {required bool audio}) {
   List<num> series(String key) {
     final values = data[key];
     if (values is! List<Object?> ||
@@ -96,30 +101,22 @@ Map<String, Object> _measure(Map<String, Object?> data) {
   }
 
   final scene = data['scene'];
-  final frame = reading('opusMs');
   final signal = reading('signalDbm');
   final watts = reading('watts');
   final refresh = reading('refreshHz');
-  final interruptions = reading('audioInterruptions');
   final delays = series('inputToDisplayMs')..sort();
-  final offsets = series('avOffsetMs');
   if (scene is! String ||
       !{'static', 'scroll', 'transition', 'movie'}.contains(scene) ||
-      (frame != 5 && frame != 10) ||
       signal > 0 ||
       watts < 0 ||
       refresh <= 0 ||
-      interruptions is! int ||
-      interruptions < 0 ||
       delays.first < 0) {
     throw const FormatException('Invalid test conditions or observations');
   }
   final middle = delays.length ~/ 2;
   final p95 = delays[(delays.length * 0.95).ceil() - 1];
-  final maxOffset = offsets.map((n) => n.abs()).reduce(max);
-  return {
+  final metrics = <String, Object>{
     'scene': scene,
-    'opusMs': frame,
     'signalDbm': signal,
     'watts': watts,
     'refreshHz': refresh,
@@ -128,10 +125,33 @@ Map<String, Object> _measure(Map<String, Object?> data) {
         ? delays[middle]
         : (delays[middle - 1] + delays[middle]) / 2,
     'p95InputMs': p95,
+    'withinInputBudget': p95 <= 100,
+  };
+  if (!audio) {
+    if (const [
+      'opusMs',
+      'avOffsetMs',
+      'audioInterruptions',
+    ].any(data.containsKey)) {
+      throw const FormatException('Audio measurements on a video-only run');
+    }
+    return metrics;
+  }
+  final frame = reading('opusMs');
+  final interruptions = reading('audioInterruptions');
+  final offsets = series('avOffsetMs');
+  if ((frame != 5 && frame != 10) ||
+      interruptions is! int ||
+      interruptions < 0) {
+    throw const FormatException('Invalid audio observations');
+  }
+  final maxOffset = offsets.map((n) => n.abs()).reduce(max);
+  return {
+    ...metrics,
+    'opusMs': frame,
     'maxAbsOffsetMs': maxOffset,
     'offsetChangeMs': offsets.last - offsets.first,
     'audioInterruptions': interruptions,
-    'withinInputBudget': p95 <= 100,
     'withinOffsetBudget': maxOffset <= 50,
   };
 }

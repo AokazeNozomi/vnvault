@@ -84,8 +84,21 @@ void main() {
       var state = 'idle';
       await poll(state);
       expect(await user.play.hosts(), contains('"online":true'));
+      Future<String> generation() async {
+        final hosts = jsonDecode(await user.play.hosts()) as List<dynamic>;
+        final host = hosts.cast<Map<String, dynamic>>().singleWhere(
+          (row) => row['id'] == 'test',
+        );
+        expect(host['state'], state);
+        expect(host['online'], isTrue);
+        return host['generation'] as String;
+      }
+
       Future<Map<String, dynamic>> control(String op, String next) async {
-        final result = user.play.control('test', 1, op);
+        final command = op == 'start' || op.startsWith('detach:')
+            ? op
+            : '$op:${await generation()}';
+        final result = user.play.control('test', 1, command);
         for (var i = 0; i < 40; i++) {
           final cmd = await poll(state);
           if (cmd.isNotEmpty) {
@@ -104,6 +117,7 @@ void main() {
       }
 
       final initial = await control('start', 'waiting');
+      final firstGeneration = await generation();
       final secret = Platform.environment['HOST_SECRET']!;
       Future<String> history() =>
           agent.hostAgent.sync('test', secret, 1, '{"op":"history"}');
@@ -115,6 +129,13 @@ void main() {
       final next = await control('resume', 'waiting');
       expect(initial['lease'], isNot(next['lease']));
       expect(next['token'], 'token-resume');
+      final resumed = await generation();
+      expect(resumed, isNot(firstGeneration));
+      await expectLater(
+        user.play.control('test', 1, 'stop:$firstGeneration'),
+        throwsA(isA<ServerpodClientException>()),
+      );
+      expect(await generation(), resumed);
       expect(
         await user.play.control('test', 1, 'detach:${initial['lease']}'),
         contains('superseded'),

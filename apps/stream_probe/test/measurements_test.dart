@@ -52,6 +52,7 @@ void main() {
       expect(json['discardedSamples'], 3);
       final summary = summarize(json);
       expect(summary['samples'], ProbeRecording.maxSamples);
+      expect(summary['firstVideoSampleMs'], isNull);
       expect(summary['external'], isNull);
       expect(summary['audioRequested'], isFalse);
       expect(summary['peakQueuedAudio'], ProbeRecording.maxSamples + 3);
@@ -75,6 +76,7 @@ void main() {
     samples[1]['receivedBytes'] = 0;
     samples[2]['receivedBytes'] = 5000;
     final report = summarize(trace);
+    expect(report['firstVideoSampleMs'], 500);
     expect(report['meanKbps'], isNull);
     expect(report['decoder'], isNull);
     expect(report['concealedSamples'], isNull);
@@ -108,6 +110,28 @@ void main() {
     external['inputToDisplayMs'] = [-1, 2];
     expect(
       () => summarize(_trace(), observations: external),
+      throwsFormatException,
+    );
+  });
+
+  test('a video-only run cannot claim audio measurements', () {
+    final trace = _trace()..['audio'] = false;
+    final observations = <String, Object>{
+      'scene': 'static',
+      'signalDbm': -60,
+      'watts': 12,
+      'refreshHz': 60,
+      'inputToDisplayMs': [32, 105, 77],
+    };
+    final report = summarize(trace, observations: observations);
+    final metrics = report['external']! as Map<String, Object>;
+    expect(metrics['medianInputMs'], 77);
+    expect(metrics['p95InputMs'], 105);
+    expect(metrics['withinInputBudget'], isFalse);
+    expect(metrics, isNot(contains('withinOffsetBudget')));
+    observations['audioInterruptions'] = 0;
+    expect(
+      () => summarize(trace, observations: observations),
       throwsFormatException,
     );
   });

@@ -24,10 +24,13 @@ Future<void> main(List<String> args) async {
       if (session.acceptedFrames < 3) session.requestKeyframe();
     });
     try {
-      final result = await Future.any([
-        ready.future.then((_) => 'ready'),
-        session.done,
-      ]).timeout(const Duration(seconds: 20));
+      final result =
+          await Future.any([
+            ready.future.then((_) => 'ready'),
+            session.done,
+          ]).timeout(
+            SelkiesSession.defaultStartupTimeout + const Duration(seconds: 5),
+          );
       if (result != 'ready') throw StateError(result);
       stdout.writeln(
         'Connection $attempt: ${session.width}x${session.height}, '

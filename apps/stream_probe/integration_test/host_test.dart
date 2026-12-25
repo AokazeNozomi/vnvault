@@ -48,7 +48,8 @@ void main() {
         if (find.text('Connect').evaluate().isNotEmpty) break;
       }
       expect(find.byType(PacketVideo), findsOneWidget, reason: status());
-      final end = DateTime.now().add(const Duration(seconds: 20));
+      // Include first-frame startup plus the separate decoder watchdog.
+      final end = DateTime.now().add(const Duration(seconds: 50));
       var lastStatus = '';
       while (DateTime.now().isBefore(end)) {
         await tester.pump(const Duration(milliseconds: 200));
@@ -73,9 +74,14 @@ void main() {
       debugPrint(
         'Host ${i + 1} · ${video.player.decoder} · ${await video.player.decodedFrames} decoded',
       );
-      await tester.tap(find.byType(PacketVideo));
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(PacketVideo)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await gesture.up();
       await tester.pump();
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+      expect(await tester.sendKeyDownEvent(LogicalKeyboardKey.space), isTrue);
+      final inputGeneration = session.inputGeneration;
       // Hold an input through detach. A disposable host can independently
       // verify that it sees a release before the next connection.
       for (var sample = 0; sample < 6; sample++) {
@@ -87,6 +93,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PacketVideo), findsNothing);
       expect(session.hasInput, isFalse);
+      expect(session.inputGeneration, greaterThan(inputGeneration));
       expect(tester.widget<TextField>(fields.at(2)).controller!.text, isEmpty);
     }
   }, skip: endpoint == null);

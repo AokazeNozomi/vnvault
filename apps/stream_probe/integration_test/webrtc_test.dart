@@ -16,7 +16,7 @@ void main() {
     var status = '';
     final audio = Platform.environment['VNVAULT_TEST_NO_AUDIO'] != '1';
     final recording = ProbeRecording.fromEnvironment(audio: audio);
-    var samples = 0;
+    final samples = <PlaybackSample>[];
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
@@ -29,11 +29,8 @@ void main() {
           audio: audio,
           onStatus: (value) => status = value,
           onSample: (sample) {
-            expect(sample.webRtc, isTrue);
-            expect(sample.width, greaterThan(0));
-            expect(sample.height, greaterThan(0));
             recording?.add(sample);
-            samples++;
+            samples.add(sample);
           },
           onDisconnected: (value) => ended = value,
         ),
@@ -43,12 +40,19 @@ void main() {
     final deadline = DateTime.now().add(const Duration(seconds: 60));
     while (DateTime.now().isBefore(deadline) && ended == null) {
       await tester.pump(const Duration(milliseconds: 200));
-      if (status.endsWith('Control') && samples >= 3) break;
+      if (status.endsWith('Control') && samples.length >= 3) break;
     }
-    expect(ended, isNull);
+    debugPrint('Host · $status · ${samples.length} samples');
+    expect(ended, isNull, reason: status);
     expect(status, isNot(contains('Connecting')));
     expect(status, endsWith('Control'));
-    expect(samples, greaterThanOrEqualTo(3));
+    // Assert outside the periodic callback while no tester pump is active.
+    expect(samples.length, greaterThanOrEqualTo(3));
+    for (final sample in samples) {
+      expect(sample.webRtc, isTrue);
+      expect(sample.width, greaterThan(0));
+      expect(sample.height, greaterThan(0));
+    }
     expect(find.byType(RemoteInput), findsOneWidget);
     final session = tester
         .widget<RemoteInput>(find.byType(RemoteInput))

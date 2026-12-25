@@ -41,6 +41,47 @@ void main() {
     expect(sent, ['m,640,400,1,0', 'm,640,400,0,0']);
   });
 
+  testWidgets('Shift cannot swallow a pending Escape release', (tester) async {
+    await tester.pumpWidget(_video(controls));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    controls.heartbeat();
+    expect(sent, ['kd,65307', 'kd,65505', 'ku,65307', 'ku,65505']);
+
+    sent.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(sent, ['kd,65505', 'ku,65505']);
+  });
+
+  testWidgets('a synthesized modifier press cannot cross a focus change', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_video(controls));
+    await tester.pump();
+    final focus = tester.widget<Focus>(
+      find.descendant(
+        of: find.byType(RemoteInput),
+        matching: find.byType(Focus),
+      ),
+    );
+    focus.onKeyEvent!(
+      focus.focusNode!,
+      const KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.shiftLeft,
+        logicalKey: LogicalKeyboardKey.shiftLeft,
+        timeStamp: Duration.zero,
+        synthesized: true,
+      ),
+    );
+    controls.heartbeat();
+    expect(sent, isEmpty);
+  });
+
   testWidgets('focus loss and widget replacement release held input', (
     tester,
   ) async {

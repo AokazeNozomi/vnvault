@@ -12,13 +12,21 @@ Pass a fresh `SelkiesConnectionAttempt` as `attempt` to either WebSocket or WebR
 
 For a command-line smoke test, set process environment variables `SELKIES_USER` and `SELKIES_PASSWORD` or `SELKIES_TOKEN`. Run `dart run tool/check_host.dart wss://host/api/websockets` from this package against a disposable controller session. The check connects twice and requires three frames each time.
 
+## Testing a controller handoff
+
+Only run this check against a disposable fixture with a clickable marker at the center. From the repository root, start `dart run packages/selkies_dart/tool/check_handoff_controller.dart wss://host/api/websockets` with redirected standard input. Wait for `ready`, then write one short-lived controller grant and a newline to the pipe. Keep the grant out of terminal history, process arguments and logs.
+
+The helper requires an explicit input grant and at least three H.264 packets. On the first connection it sends one center click before it prints `attached`. Write `detach` and wait for `closed`. Confirm suspension and credential revocation on the host. After the other client detaches, write a fresh grant to connect again without a second click. Write `stop` or close the pipe to exit. A rejected grant or protocol failure prints `failed` and exits with a nonzero status.
+
+The helper checks controller access and media delivery. Verify the visible marker and rendered video separately on the receiving device.
+
 ## WebRTC and input
 
 Use `SelkiesSignaling.connect` for an explicitly selected WebRTC session. Pass the WebSocket endpoint above or its sibling `/api/webrtc/signaling/`. The host must already be running in WebRTC mode. The signaling connection carries HELLO, SESSION and peer-scoped SDP and ICE messages. The application supplies its own WebRTC peer. Run `dart run tool/check_webrtc.dart wss://host/api/websockets` to inspect whether the host offers video. This test ends before media negotiation.
 
 `SelkiesControls` implements the common keyboard, pointer and controller protocol. It exposes one standard gamepad in slot zero with four axes and seventeen buttons. Grant input only on an authorized connection. Call `heartbeat` while attached, `releaseInput` on focus loss and `unplug` on controller removal. The WebSocket session manages the heartbeat and access state for you.
 
-If video is rejected under backpressure or the host resets its pipeline, the session discards dependent frames and requests a new keyframe. A single `keyframeTimeout` applies to each recovery attempt and initial startup. If the decoder buffers the first frame of a still scene, use the rate-limited `requestKeyframe()` to prompt a refresh. Healthy static pictures may remain idle. `droppedVideoFrames`, `droppedAudioPackets`, `keyframeRequests` and `waitingForKeyframe` expose separate signals.
+The first picture has a separate `startupTimeout` of 30 seconds after upgrade for cold encoder initialization. If video is rejected under backpressure or the host resets its pipeline, the session discards dependent frames and requests a new keyframe. Each recovery attempt has a `keyframeTimeout` of 15 seconds. Repeated drops never extend the current deadline. If the decoder buffers the first frame of a still scene, use the rate-limited `requestKeyframe()` to prompt a refresh. Healthy static pictures may remain idle. `droppedVideoFrames`, `droppedAudioPackets`, `keyframeRequests` and `waitingForKeyframe` expose separate signals.
 
 Revoking control sends best-effort releases and clears the local state. An explicit host verdict takes priority over another legacy mode announcement. A host must also neutralize input when a transport disappears before releases can arrive.
 

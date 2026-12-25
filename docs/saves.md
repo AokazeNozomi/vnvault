@@ -4,7 +4,7 @@ Save history lets a player continue from a game save after the running process e
 
 ## Calling the client
 
-Import `package:vnvault_client/saves.dart`. Use one `SaveSync` instance per play session. Give each player and server separate local storage. Select a state directory that survives updates and keep private saves and their state inside encrypted storage.
+Import `package:vnvault_client/saves.dart`. Use one `SaveSync` instance per play session. Give each player and server separate local storage. Select a state directory that survives updates and keep private saves and their state inside encrypted storage. For a managed install, pass the active receipt's file list from `GameInstaller`. For an unmanaged game, restrict discovery to dedicated save locations and reserve any packaged files in mixed folders.
 
 ```dart
 final saves = SaveSync(
@@ -13,6 +13,7 @@ final saves = SaveSync(
   installation.path,
   stateDirectory: saveState.path,
   profile: accountId,
+  packagedFiles: await installer.packagedFiles(entryId),
 );
 await saves.beforeLaunch();
 // Start the configured game, then wait until all writers have exited.
@@ -71,7 +72,7 @@ Registry access is unavailable for Wine prefixes and private sessions. Native Wi
 
 The generated Serverpod client exposes `client.save.sync(entryId, jsonRequest)` for players. This endpoint requires `saves.write`. The server derives the owner namespace from the authenticated identity and library entry. A local profile only separates client state. It cannot change server ownership. Use separate authenticated identities for different players.
 
-The dedicated host calls `client.hostAgent.sync(host, secret, entryId, jsonRequest)` using a separate `host.agent` credential. The broker checks the host secret and game assignment and chooses the player identity. Both endpoints use the same revision history and conflict checks. Keep host credentials off player devices.
+The dedicated host calls `client.hostAgent.sync(host, secret, entryId, jsonRequest)` using a separate `host.agent` credential. The broker checks the host secret and game assignment and chooses the player identity. Both endpoints use the same revision history and conflict checks. Keep host credentials off player devices. If a retained host branch prevents a new launch, follow the [host conflict recovery procedure](../apps/vnvault_host/README.md#recover-a-hosted-save-conflict).
 
 | Operation | Input | Result |
 | --- | --- | --- |
@@ -100,4 +101,24 @@ docker build -t vnvault:save-test .
 dart run packages/vnvault_client/tool/check_save_handoff.dart vnvault:save-test deck
 ```
 
-The optional third argument is a numeric address for the same SSH alias. The probe creates a temporary PostgreSQL database and server, exposes only a random loopback port, and sends a checksum-verified Linux participant over SSH. It exchanges synthetic multi-block saves between Windows, the Deck and a Linux container using the host agent's save endpoint. It checks simultaneous edits, stale confirmation, interrupted upload, retry and restoration of both versions. The host's display acknowledgments are simulated. This test uses no player accounts or game files and does not exercise video or game suspension.
+The optional third argument is a numeric address for the same SSH alias. The probe creates a temporary PostgreSQL database and server, exposes only a random loopback port, and sends a checksum-verified Linux participant over SSH. It exchanges synthetic multi-block saves between Windows, the Deck and a Linux container using the host agent's save endpoint. It checks simultaneous edits, stale confirmation, interrupted upload, retry and restoration of both versions. The default run simulates host acknowledgments.
+
+For a live process handoff, run the same probe with `--live-host`. This requires a current server image with session generation support and Docker BuildKit's local output exporter.
+
+```powershell
+dart run packages/vnvault_client/tool/check_save_handoff.dart vnvault:save-test deck --live-host
+```
+
+Live mode builds the dedicated host agent and runs it in a disposable Linux container. A timer process reads the Deck's save, pauses when Windows detaches, resumes on the Deck and pauses again during takeover by Windows. The probe checks the process ID, Linux start time and timer progress. It tests stale leases and an outdated stop request, then verifies that the timer's final save reaches Windows only after stop. The two checks above simulate the display and send no video.
+
+### Visible handoff on the Steam Deck
+
+Add `--selkies` and two absolute Linux paths without spaces. The first points to a Selkies 2.3.1 executable inside the Ubuntu WSL distribution. The second points to the [prepared observer on the Deck](../tool/package-desktop.md#steam-deck-handoff-observer). Use paths for trusted executables only.
+
+```powershell
+dart run packages/vnvault_client/tool/check_save_handoff.dart vnvault:save-test deck --live-host --selkies /path/to/selkies /path/to/observe-steamdeck.sh
+```
+
+This check requires WSL interoperability, localhost forwarding, a private mount namespace, Python 3, GCC, X11 development headers, Xvfb, xauth, xdpyinfo and socat. Run it from a normal Windows terminal. The helper starts a private X display and secure Selkies in WSL and runs the same compiled host agent there. An ephemeral relay carries the agent's RPC traffic over standard I/O to the server on Windows loopback. The Deck connects through loopback SSH forwards. Controller grants travel through private pipes.
+
+Windows receives H.264 packets and clicks a moving test scene. After Windows detaches, the native Deck probe must display the changed marker, send a Space keypress and display a second change. The host checks both pairs of input events, process continuity, pauses and the final save. The observer samples the rendered window on an isolated KWin desktop without recording screenshots. This muted WebSocket check covers a synthetic game. It does not qualify audio, latency, the physical panel, Steam Gaming Mode or a player's own titles.

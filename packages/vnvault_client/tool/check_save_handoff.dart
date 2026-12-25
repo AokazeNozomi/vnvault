@@ -7,8 +7,13 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:serverpod_client/serverpod_client.dart'
+    show ServerpodClientException;
 import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_client/vnvault_client.dart';
+
+part 'src/host_handoff.dart';
+part 'src/display_handoff.dart';
 
 const _port = 8080;
 const _host = 'fixture';
@@ -31,7 +36,8 @@ class _Key implements ClientAuthKeyProvider {
 
 Client _client(int port, String key) => Client(
   'http://127.0.0.1:$port/',
-  connectionTimeout: const Duration(seconds: 30),
+  // A hosted start or stop can include save transfers and cleanup.
+  connectionTimeout: const Duration(seconds: 130),
 )..authKeyProvider = _Key(key);
 
 // Force more than one transfer block. Verify bytes, not just server metadata.
@@ -78,7 +84,12 @@ Future<void> _deck(Directory game, int port) async {
     await _advance(sync, game, 'windows', 'deck');
     stdout.writeln('deck');
     await stdout.flush();
-    _check(_receive() == 'continue', 'Unexpected sequence');
+    var next = _receive();
+    if (next == 'resume') {
+      await _resumeOnDeck(player);
+      next = _receive();
+    }
+    _check(next == 'continue', 'Unexpected sequence');
     await _advance(sync, game, 'linux', 'deck-offline');
     stdout.writeln('deck-offline');
     await stdout.flush();
@@ -178,7 +189,7 @@ class _Peer {
   final StreamIterator<String> output;
   Future<void> expect(String message) async {
     final next = await output.moveNext().timeout(
-      const Duration(seconds: 90),
+      const Duration(seconds: 150),
       onTimeout: () => throw TimeoutException('Peer timed out at $message'),
     );
     if (!next || output.current != message) {
@@ -206,7 +217,7 @@ class _Peer {
     }
     await output.cancel();
     await process.exitCode.timeout(
-      const Duration(seconds: 5),
+      const Duration(seconds: 20),
       onTimeout: () {
         process.kill();
         return -1;
@@ -229,8 +240,14 @@ Future<File> _buildWorker(Directory temp) async {
       .readAsString();
   await File(p.join(temp.path, 'pubspec.yaml'))
       .writeAsString(metadata.replaceFirst('resolution: workspace', ''));
-  await File(p.join(source.path, 'tool', 'check_save_handoff.dart'))
-      .copy(p.join(temp.path, 'probe.dart'));
+  await Directory(p.join(temp.path, 'src')).create();
+  for (final file in [
+    'check_save_handoff.dart',
+    'src/host_handoff.dart',
+    'src/display_handoff.dart',
+  ]) {
+    await File(p.join(source.path, 'tool', file)).copy(p.join(temp.path, file));
+  }
   final lib = Directory(p.join(source.path, 'lib'));
   await _docker([
     'run',
@@ -244,7 +261,7 @@ Future<File> _buildWorker(Directory temp) async {
     'dart:3.14.0-sdk',
     'sh',
     '-ec',
-    'dart pub get --no-example && dart compile exe probe.dart -o participant',
+    'dart pub get --no-example && dart compile exe check_save_handoff.dart -o participant',
   ]);
   return File(p.join(temp.path, 'participant'));
 }
@@ -313,31 +330,46 @@ Future<void> _runHost(
   Client client,
   String agentKey,
   String secret,
+  File? agent,
+  _Peer deck,
+  SaveSync local,
+  _SecureDisplay? display,
+  int port,
 ) async {
-  final host = _Peer(
-    await Process.start('docker', [
-      'run',
-      '--rm',
-      '-i',
-      '--network',
-      'container:$server',
-      '--user',
-      '1000:10000',
-      '--read-only',
-      '--tmpfs',
-      '/tmp',
-      '-v',
-      '${worker.path}:/participant:ro',
-      '--entrypoint',
-      '/participant',
-      'dart:3.14.0-sdk',
-      '--host',
-    ]),
-  );
+  final host = display != null
+      ? await display.launch(port)
+      : _Peer(
+          await Process.start('docker', [
+            'run',
+            '--rm',
+            '-i',
+            '--network',
+            'container:$server',
+            '--user',
+            '1000:10000',
+            '--read-only',
+            '--tmpfs',
+            '/tmp',
+            '-v',
+            '${worker.path}:/participant:ro',
+            if (agent != null) ...['-v', '${agent.path}:/host-agent:ro'],
+            '--entrypoint',
+            '/participant',
+            'dart:3.14.0-sdk',
+            agent == null ? '--host' : '--live-agent',
+          ]),
+        );
+  var completed = false;
   try {
     host.process.stdin
       ..writeln(agentKey)
       ..writeln(secret);
+    if (agent != null) {
+      await _liveHandoff(client, host, deck, local, display);
+      await host.finish();
+      completed = true;
+      return;
+    }
     await host.expect('registered');
     await client.play.control(_host, 1, 'start');
     await host.expect('linux');
@@ -356,13 +388,19 @@ Future<void> _runHost(
     );
     await host.finish();
   } finally {
-    await host.close();
+    try {
+      await display?.close(completed: completed);
+    } finally {
+      await host.close();
+    }
   }
 }
 
 Future<void> _verifyJourney(
   Directory game,
   File worker,
+  File? agent,
+  _SecureDisplay? display,
   String host,
   String? address,
   String server,
@@ -382,7 +420,18 @@ Future<void> _verifyJourney(
       deck.process.stdin.writeln(key);
       await deck.expect('deck');
       stdout.writeln('PASS Windows → Deck');
-      await _runHost(server, worker, client, agentKey, secret);
+      await _runHost(
+        server,
+        worker,
+        client,
+        agentKey,
+        secret,
+        agent,
+        deck,
+        local,
+        display,
+        port,
+      );
       await local.beforeLaunch();
       await _verify(game, 'linux');
       stdout.writeln('PASS Windows → Deck → Linux host agent API → Windows');
@@ -440,7 +489,18 @@ Future<void> _verifyJourney(
   }
 }
 
-Future<void> _run(Directory root, List<String> args) async {
+Future<void> _run(Directory root, List<String> input) async {
+  final args = [...input];
+  final live = args.remove('--live-host');
+  final index = args.indexOf('--selkies');
+  final viewers = index < 0 ? <String>[] : args.sublist(index + 1);
+  if (index >= 0) {
+    _check(
+      live && viewers.length == 2,
+      'Use --live-host --selkies with Linux executable and Deck observer paths',
+    );
+    args.removeRange(index, args.length);
+  }
   if (!Platform.isWindows ||
       args.length < 2 ||
       args.length > 3 ||
@@ -448,7 +508,7 @@ Future<void> _run(Directory root, List<String> args) async {
       !RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]+$').hasMatch(args[1]) ||
       (args.length == 3 && InternetAddress.tryParse(args.last) == null)) {
     throw ArgumentError(
-      'Expected an image, SSH alias and optional address on Windows',
+      'Expected an image, SSH alias and optional address and --live-host on Windows',
     );
   }
   final image = await _docker([
@@ -459,6 +519,16 @@ Future<void> _run(Directory root, List<String> args) async {
     '{{.Id}}',
   ]);
   stdout.writeln('Testing $image');
+  final display = viewers.isEmpty
+      ? null
+      : await _SecureDisplay.prepare(
+          root,
+          viewers[0],
+          viewers[1],
+          args[1],
+          args.length == 3 ? args.last : null,
+        );
+  final binary = live ? await _buildAgent(root) : null;
   final worker = await _buildWorker(root);
   stdout.writeln('Built the Linux participant. Starting disposable services.');
   final network = 'vnv-save-${_random().substring(0, 12).toLowerCase()}';
@@ -548,7 +618,8 @@ Future<void> _run(Directory root, List<String> args) async {
               'id': _host,
               'name': 'Fixture',
               'owner': 'local-reader',
-              'endpoint': 'wss://example.invalid/api/websockets',
+              'endpoint':
+                  display?.endpoint ?? 'wss://example.invalid/api/websockets',
               'secret': secret,
             },
           ]),
@@ -565,6 +636,8 @@ Future<void> _run(Directory root, List<String> args) async {
             await _verifyJourney(
               root,
               worker,
+              binary,
+              display,
               args[1],
               args.length == 3 ? args.last : null,
               server,
@@ -599,12 +672,19 @@ Future<void> _run(Directory root, List<String> args) async {
 }
 
 Future<void> main(List<String> args) async {
+  if (Platform.isLinux && args.firstOrNull == '--timer') {
+    return _timerGame(Directory(args[1]));
+  }
   final root = await Directory.systemTemp.createTemp('vnvault-save-');
   try {
     if (Platform.isLinux && args.firstOrNull == '--deck') {
       await _deck(root, int.parse(args.last));
     } else if (Platform.isLinux && args.firstOrNull == '--host') {
       await _linux(root);
+    } else if (Platform.isLinux && args.firstOrNull == '--live-agent') {
+      await _agentFixture(root);
+    } else if (Platform.isLinux && args.firstOrNull == '--secure-agent') {
+      await _agentFixture(root, display: args);
     } else {
       await _run(root, args);
     }

@@ -217,6 +217,48 @@ void main() {
     },
   );
 
+  test('a stalled first picture has its own deadline', () async {
+    host.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((dynamic _) {});
+      peer.add('MODE websockets');
+    });
+    final session = await SelkiesSession.connect(
+      endpoint,
+      startupTimeout: const Duration(milliseconds: 250),
+      accept: (_) => true,
+    );
+    addTearDown(session.close);
+    expect(
+      await session.done.timeout(const Duration(seconds: 3)),
+      'Timed out waiting for H.264 video',
+    );
+    expect(session.acceptedFrames, 0);
+    expect(session.hasInput, isFalse);
+  });
+
+  test('cold startup can take longer than recovery', () async {
+    host.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((dynamic _) {});
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      peer.add(video);
+    });
+    final ready = Completer<void>();
+    final session = await SelkiesSession.connect(
+      endpoint,
+      keyframeTimeout: const Duration(milliseconds: 10),
+      accept: (_) {
+        ready.complete();
+        return true;
+      },
+    );
+    addTearDown(session.close);
+    await ready.future.timeout(const Duration(seconds: 3));
+    expect(session.acceptedFrames, 1);
+    expect(session.waitingForKeyframe, isFalse);
+  });
+
   test(
     'a failed recovery after good video cannot leave a frozen session',
     () async {

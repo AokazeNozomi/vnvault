@@ -131,8 +131,10 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (!_active) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    // Keep the launcher's local detach shortcut available during gameplay.
+    // Leave Shift+Escape to the launcher. Escape may already be held on
+    // the host if Shift was pressed later, so always process key releases.
     if (key == LogicalKeyboardKey.escape &&
+        event is! KeyUpEvent &&
         HardwareKeyboard.instance.isShiftPressed) {
       return KeyEventResult.ignored;
     }
@@ -140,9 +142,11 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
         _symbols[key] ??
         (key.keyId >= 32 && key.keyId <= 255 ? key.keyId : null);
     if (symbol == null) return KeyEventResult.ignored;
-    // Repeats are handled by the host. A repeat after a fresh grant could
-    // otherwise resurrect an input held by the previous controller.
-    if (event is KeyRepeatEvent) return KeyEventResult.handled;
+    // The host handles repeats. Flutter also synthesizes modifier presses
+    // when focus returns. Neither represents a new press in this session.
+    if (event is KeyRepeatEvent || event is KeyDownEvent && event.synthesized) {
+      return KeyEventResult.handled;
+    }
     widget.session.key(symbol, down: event is! KeyUpEvent);
     return KeyEventResult.handled;
   }

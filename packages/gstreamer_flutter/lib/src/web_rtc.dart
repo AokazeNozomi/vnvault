@@ -136,7 +136,7 @@ final class RtcStream {
     }
     _signal = signal;
     _deadline = Timer(
-      const Duration(seconds: 20),
+      SelkiesSession.defaultStartupTimeout,
       () => _finish('Timed out waiting for WebRTC video.'),
     );
     _heartbeat = Timer.periodic(

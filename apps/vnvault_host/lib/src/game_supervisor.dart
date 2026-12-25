@@ -39,6 +39,12 @@ Future<void> _supervise(List<String> command, {required bool local}) async {
   }
 
   void stop() => send('stop');
+  // A dying launcher can close the reader while a reply is in flight.
+  // stdout reports EPIPE asynchronously on done, outside the try/finally
+  // below. Route it through normal shutdown so all descendants are reaped.
+  unawaited(
+    stdout.done.then<void>((_) => stop(), onError: (Object _) => stop()),
+  );
   final input = stdin
       .transform(utf8.decoder)
       .transform(const LineSplitter())
