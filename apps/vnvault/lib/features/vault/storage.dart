@@ -213,6 +213,11 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
   static bool mountedLinux(String table, String path) =>
       linuxMountIdentity(table, path) != null;
 
+  // fusermount can forward the source as a positional argument to mount.
+  // Prefix the entire nonce so a leading base64url '-' cannot be an option.
+  static String linuxMountSource(List<int> nonce) =>
+      'm${base64Url.encode(nonce)}';
+
   static String? linuxMountIdentity(
     String table,
     String path, {
@@ -515,25 +520,31 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         _foreignMount = true;
         throw StateError('Storage directory busy');
       }
-      String? source;
+      _owned = true;
       if (Platform.isLinux) {
         final random = Random.secure();
-        source = base64Url.encode(
+        final source = linuxMountSource(
           List.generate(18, (_) => random.nextInt(256)),
         );
+        try {
+          await _invoke(
+            _tool,
+            ['-q', '-nosyslog', '-fsname=$source', _cipher.path, _point.path],
+            passphrase: passphrase,
+          );
+        } finally {
+          // A failed helper can still leave a disconnected FUSE mount.
+          // Cleanup must prove ownership even when the command failed.
+          _mountIdentity = await _identity(expectedSource: source);
+        }
+      } else {
+        await _invoke(
+          _tool,
+          ['--mount', _cipher.path, '--drive', _point.path],
+          passphrase: passphrase,
+        );
+        _mountIdentity = await _identity(expectedDirectory: before?.directory);
       }
-      _owned = true;
-      await _invoke(
-        _tool,
-        Platform.isLinux
-            ? ['-q', '-nosyslog', '-fsname=$source', _cipher.path, _point.path]
-            : ['--mount', _cipher.path, '--drive', _point.path],
-        passphrase: passphrase,
-      );
-      _mountIdentity = await _identity(
-        expectedDirectory: before?.directory,
-        expectedSource: source,
-      );
       if (_mountIdentity == null) {
         // Never write settings into the underlying plaintext directory.
         throw StateError('Could not verify mount');

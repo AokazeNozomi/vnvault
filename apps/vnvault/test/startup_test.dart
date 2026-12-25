@@ -85,6 +85,14 @@ Future<void> _attemptUnlock(WidgetTester tester) async {
 }
 
 void main() {
+  test('Linux mount sources never turn a random nonce into an option', () {
+    final nonce = List<int>.filled(18, 0xfb);
+    expect(base64Url.encode(nonce), startsWith('-'));
+    final source = DesktopVaultStorage.linuxMountSource(nonce);
+    expect(source, matches(RegExp(r'^[a-zA-Z][a-zA-Z0-9_-]{24}$')));
+    expect(base64Url.decode(source.substring(1)), nonce);
+  });
+
   group('desktop startup probe', () {
     late Directory runtime;
     late Directory folder;
