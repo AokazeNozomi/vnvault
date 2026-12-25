@@ -13,11 +13,15 @@ class ProfileLocation {
     Uri server,
     String account, {
     required this.private,
+    this.verifyStorage,
+    this.verifyCleanup,
   }) : _legacy = _hash('$server\n$account');
 
   final Directory root;
   final String _legacy;
   final bool private;
+  final Future<void> Function()? verifyStorage;
+  final Future<void> Function()? verifyCleanup;
 
   static String _hash(String value) =>
       sha256.convert(utf8.encode(value)).toString();
@@ -60,6 +64,8 @@ class ProfileLocation {
         : _hash('vnvault-profile-v1\n$_legacy\n$private\n$selector');
     final directory = Directory(p.join(root.path, namespace));
     if (inMemory) return directory;
+    // Offline selection may have awaited several reads since the mount check.
+    await verifyStorage?.call();
     await directory.create(recursive: !private);
     if (await FileSystemEntity.type(directory.path, followLinks: false) !=
         FileSystemEntityType.directory) {
@@ -89,13 +95,19 @@ class ProfileLocation {
     if (!_digest.hasMatch(owner)) throw StateError('Invalid profile identity');
     await _pointerType();
     final suffix = Random.secure().nextInt(1 << 32).toRadixString(16);
+    await verifyStorage?.call();
+    checkActive();
     final next = await File('${_pointer.path}.$suffix.tmp')
         .create(exclusive: true);
     try {
+      await verifyStorage?.call();
+      checkActive();
       await next.writeAsString(_selector(owner), flush: true);
+      await verifyStorage?.call();
       checkActive();
       next.renameSync(_pointer.path);
     } catch (_) {
+      await (verifyCleanup ?? verifyStorage)?.call();
       await next.delete();
       rethrow;
     }

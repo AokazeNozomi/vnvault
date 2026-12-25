@@ -168,6 +168,66 @@ void main() {
     await offline.close();
   });
 
+  test(
+    'a late lock cleans the staged selector without switching owners',
+    () async {
+      final current = await open('first', private: true);
+      await current.close();
+      var cleaned = false;
+      final location = ProfileLocation(
+        temp,
+        origin,
+        'Player',
+        private: true,
+        verifyStorage: () async {
+          for (final file in temp.listSync().whereType<File>()) {
+            if (file.path.endsWith('.tmp') && file.lengthSync() > 0) {
+              throw StateError('Locked');
+            }
+          }
+        },
+        verifyCleanup: () async => cleaned = true,
+      );
+      await expectLater(location.remember('b' * 64, () {}), throwsStateError);
+      expect(cleaned, isTrue);
+      expect(await temp.list().any((e) => e.path.endsWith('.tmp')), isFalse);
+      final selected = await open('', private: true);
+      expect(selected.home.path, current.home.path);
+      await selected.close();
+    },
+  );
+
+  test(
+    'a replacement volume cannot receive or lose an offline pointer',
+    () async {
+      final point = await temp.createTemp('profile-');
+      final detached = Directory(p.join(temp.path, 'detached'));
+      File? unrelated;
+      final location = ProfileLocation(
+        point,
+        origin,
+        'Player',
+        private: true,
+        verifyStorage: () async {
+          if (unrelated != null) throw StateError('Wrong volume');
+          final tmp = point
+              .listSync()
+              .where((e) => e.path.endsWith('.tmp'))
+              .firstOrNull;
+          if (tmp == null) return;
+          await point.rename(detached.path);
+          await point.create();
+          unrelated = await File(tmp.path).writeAsString('keep');
+          throw StateError('Volume changed');
+        },
+      );
+      await expectLater(location.remember('a' * 64, () {}), throwsStateError);
+      expect(await unrelated!.readAsString(), 'keep');
+      expect(await point.list().any((e) => e.path.endsWith('.owner')), isFalse);
+      expect(await File((await detached.list().single).path).length(), 0);
+    },
+  );
+
   test('a linked offline selector cannot redirect writes or reads', () async {
     final first = await open('first', private: true);
     await first.close();

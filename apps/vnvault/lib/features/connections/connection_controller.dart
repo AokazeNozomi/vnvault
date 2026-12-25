@@ -147,7 +147,14 @@ class LibraryConnection {
     final safe = serverOrigin(origin.toString());
     final token = _Token(key);
     final client = _rpc(safe, token, const Duration(seconds: 20));
-    final location = ProfileLocation(root, safe, account, private: private);
+    final location = ProfileLocation(
+      root,
+      safe,
+      account,
+      private: private,
+      verifyStorage: verifyStorage,
+      verifyCleanup: verifyCleanup,
+    );
     LibraryDatabase? database;
     WorkDatabase? jobs;
     LibraryConnection? connection;
@@ -159,6 +166,7 @@ class LibraryConnection {
       await verifyStorage?.call();
       attempt?._check();
       final home = await location.resolve(owner, inMemory: inMemory);
+      await verifyStorage?.call();
       attempt?._check();
       database = inMemory
           ? LibraryDatabase.memory()
