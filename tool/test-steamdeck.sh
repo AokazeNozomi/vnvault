@@ -79,8 +79,20 @@ trap - EXIT
 if grep -E 'Unhandled Exception|Failed to initialize ShaderLibrary|FATAL:' "$HOME/app.log"; then exit 1; fi
 if [[ -d $HOME/.local/share/umu/steamrt3 ]]; then
   export PATH="$runner_path" WINEPREFIX="$HOME/prefix" GAMEID=umu-default UMU_RUNTIME_UPDATE=0
-  timeout 90 setsid umu-run "$PROTONPATH/files/share/default_pfx/drive_c/windows/system32/cmd.exe" \
-    /c 'echo VNVPROBE>C:\vnvtest.txt'
+  # Follow the launcher's pipe protocol. Leave stdin open while UMU runs.
+  export LANG=ja_JP.UTF-8 LC_ALL=ja_JP.UTF-8
+  coproc GAME {
+    exec timeout 90 ./vnvault-supervisor umu-run \
+      "$PROTONPATH/files/share/default_pfx/drive_c/windows/system32/cmd.exe" \
+      /c 'echo VNVPROBE>C:\vnvtest.txt'
+  }
+  supervisor=$GAME_PID
+  IFS= read -r ready <&"${GAME[0]}"
+  [[ $ready == ready ]]
+  IFS= read -r stopped <&"${GAME[0]}"
+  [[ $stopped == stopped ]]
+  wait "$supervisor"
+  ./prepare-prefix.sh "$WINEPREFIX" --check
   grep -qx 'VNVPROBE' < <(tr -d '\r' < "$WINEPREFIX/drive_c/vnvtest.txt")
   echo 'Verified GE-Proton file write in disposable prefix'
 fi

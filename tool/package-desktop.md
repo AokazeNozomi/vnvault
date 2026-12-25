@@ -35,6 +35,22 @@ application hidden, posts a normal close request to its own Flutter window
 and verifies a clean exit. It also checks startup logs for shader and runtime
 failures. Visual rendering and interactive input need separate checks.
 
+For a local test of the launcher services, run the following from the
+workspace root on Windows after resolving the workspace and running the
+launcher tests. Use PowerShell 7, MinGW-w64 with `gcc.exe` on PATH, Docker
+Desktop in Linux mode and existing local images for VNVault, PostgreSQL
+17.6 (bookworm) and Caddy 2.10.2 (alpine).
+
+```powershell
+./tool/check-windows-launch.ps1 -Image vnvault:check
+```
+
+This check builds its own Win32 program and verifies its digest before each
+launch. It drives the transfer queue, game runtime, overlay patch, offline
+restart, rollback, save sync and second-profile restore through a temporary
+loopback gateway. It uses an isolated test project and no personal library.
+It exercises the launcher services separately from the packaged window.
+
 Check `apps/vnvault/build/packages/vnvault-windows-x64.zip` and its
 `.sha256` file. Extract the entire archive, install the x64 Visual C++
 runtime if needed, and launch `bin/vnvault.exe`. Preserve `lib` and `libexec`

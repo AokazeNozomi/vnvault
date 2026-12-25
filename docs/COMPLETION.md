@@ -88,6 +88,8 @@ Follow [packaging](../tool/package-desktop.md). Resolve locked dependencies insi
 
 **Pass when** a freshly installed candidate completes each supported path with no developer environment, stuck input, orphaned game or launcher crash.
 
+For a repeatable service check, run `./tool/check-windows-launch.ps1 -Image vnvault:check` with the [Windows test prerequisites](../tool/package-desktop.md#windows). Use the [visible handoff fixture](saves.md#visible-handoff-on-the-steam-deck) to test step 08 with disposable content. Keep hardware and real-title results separate.
+
 ## 07 · Streaming and Wi-Fi (phases 1, 2)
 
 Run the [probe matrix](../apps/stream_probe/README.md) for Playback, WebSocket and WebRTC. Then repeat inside the packaged launcher. Keep native textures, WebSockets by default and explicit WebRTC selection. Verify no browser or remuxing path. Confirm the negotiated decoder, visible frames and audible stereo output on each target.

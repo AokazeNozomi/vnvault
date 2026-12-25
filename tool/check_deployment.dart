@@ -118,6 +118,33 @@ class _Site {
 
   Future<String> container(String service) => compose(['ps', '-q', service]);
 
+  // Write as the unprivileged probe user. docker cp can turn a mode-0600
+  // source into a root-owned file that the probe cannot read on Linux.
+  // Neither arguments nor files on the workstation carry the session keys.
+  Future<void> _writeProbe(String filename, String value) async {
+    if (!const {'foreign', 'root.crt', 'matches.json'}.contains(filename)) {
+      throw ArgumentError('Unexpected probe input');
+    }
+    final process = await Process.start('docker', [
+      'exec',
+      '-i',
+      await container('probe'),
+      'sh',
+      '-ec',
+      'umask 077; cat > "/tmp/$filename"',
+    ]);
+    final drained = Future.wait([
+      process.stdout.drain<void>(),
+      process.stderr.drain<void>(),
+    ]);
+    process.stdin.add(utf8.encode(value));
+    await process.stdin.close();
+    await drained;
+    if (await process.exitCode != 0) {
+      throw StateError('Failed to transfer a probe input');
+    }
+  }
+
   Future<void> prepare({required bool seedStore}) async {
     await docker(['network', 'create', '--internal', network]);
     networkCreated = true;
@@ -166,16 +193,13 @@ class _Site {
       '360',
     ]);
     await checkImage();
-    await docker([
-      'cp',
-      '$gateway:/data/caddy/pki/authorities/local/root.crt',
-      '$directory/$name.crt',
+    final ca = await docker([
+      'exec',
+      gateway,
+      'cat',
+      '/data/caddy/pki/authorities/local/root.crt',
     ]);
-    await docker([
-      'cp',
-      '$directory/$name.crt',
-      '${await container('probe')}:/tmp/root.crt',
-    ]);
+    await _writeProbe('root.crt', '$ca\n');
     await execute('server', [
       'sh',
       '-ec',
@@ -216,17 +240,11 @@ class _Site {
   }
 
   Future<void> swapCredentials(_Site other) async {
-    // Exchange disposable credentials as files, never in argv or logs.
-    await docker([
-      'cp',
-      '${await other.container('probe')}:/tmp/credentials',
-      '$directory/$name.foreign',
+    final credentials = await other.execute('probe', [
+      'cat',
+      '/tmp/credentials',
     ]);
-    await docker([
-      'cp',
-      '$directory/$name.foreign',
-      '${await container('probe')}:/tmp/foreign',
-    ]);
+    await _writeProbe('foreign', credentials);
     await verify('isolation');
   }
 
@@ -255,13 +273,7 @@ class _Site {
       for (var i = 0; i < ids.length; i++)
         {'folder': 'Imports/entry-$i', 'vndbId': ids[i]},
     ];
-    final file = File('$directory/$name-matches.json');
-    await file.writeAsString(jsonEncode(records));
-    await docker([
-      'cp',
-      file.path,
-      '${await container('probe')}:/tmp/matches.json',
-    ]);
+    await _writeProbe('matches.json', jsonEncode(records));
     await docker([
       'run',
       '--rm',
