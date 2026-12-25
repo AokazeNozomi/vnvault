@@ -40,6 +40,20 @@ Future<void> main() async {
     if (result.exitCode != 0) throw StateError('External unmount failed');
   }
 
+  Future<void> externalMount() async {
+    final other = await Process.start('/usr/bin/gocryptfs', [
+      '-q',
+      '-nosyslog',
+      cipher,
+      path,
+    ]);
+    unawaited(other.stdout.drain<void>());
+    unawaited(other.stderr.drain<void>());
+    other.stdin.writeln(key);
+    await other.stdin.close();
+    if (await other.exitCode != 0) throw StateError('Fixture mount failed');
+  }
+
   try {
     await storage.mount(key, initialize: true);
     await expectMounted(true);
@@ -81,21 +95,28 @@ Future<void> main() async {
     if (!await storage.attached()) throw StateError('Mount not detected');
     await externalUnmount();
     if (await storage.attached()) throw StateError('Removal not detected');
+    // Another process remounted the very same data at the same path. The
+    // lease holder must neither write to nor unmount that replacement.
+    await externalMount();
+    try {
+      await expectMounted(true);
+      if (await storage.attached()) throw StateError('Replacement accepted');
+      var refusedRelease = false;
+      try {
+        await storage.unmount();
+      } on StateError {
+        refusedRelease = true;
+      }
+      if (!refusedRelease) throw StateError('Released replacement storage');
+      await expectMounted(true);
+    } finally {
+      await externalUnmount();
+    }
     await storage.unmount();
 
     // Simulate a launcher crash leaving a live mount behind. A new process
     // must never adopt or unmount a volume it did not create.
-    final other = await Process.start('/usr/bin/gocryptfs', [
-      '-q',
-      '-nosyslog',
-      cipher,
-      path,
-    ]);
-    unawaited(other.stdout.drain<void>());
-    unawaited(other.stderr.drain<void>());
-    other.stdin.writeln(key);
-    await other.stdin.close();
-    if (await other.exitCode != 0) throw StateError('Fixture mount failed');
+    await externalMount();
     try {
       await expectMounted(true);
       var adopted = true;
@@ -126,6 +147,6 @@ Future<void> main() async {
   }
   await expectMounted(false);
   stdout.writeln(
-    'Linux mount, busy retry, wrong password, removal, stale mount and reopen passed.',
+    'Linux mount, busy retry, wrong password, removal, replacement, stale mount and reopen passed.',
   );
 }

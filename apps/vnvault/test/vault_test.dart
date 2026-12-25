@@ -477,6 +477,36 @@ void main() {
     },
   );
 
+  test('reused Linux device and mount IDs cannot identify a new volume', () {
+    const path = '/tmp/mounted';
+    const row =
+        '101 90 0:5 / /tmp/mounted rw shared:7 - fuse.gocryptfs local-one rw';
+    String? identity(String table, {String? source}) =>
+        DesktopVaultStorage.linuxMountIdentity(
+          table,
+          path,
+          expectedSource: source,
+        );
+    final original = identity(row, source: 'local-one');
+    expect(original, isNotNull);
+    expect(identity(row), original);
+    final replacement = row.replaceFirst('local-one', 'local-two');
+    expect(identity(replacement), isNot(original));
+    expect(() => identity(replacement, source: 'local-one'), throwsStateError);
+    expect(
+      () => identity(
+        row.replaceFirst('fuse.gocryptfs', 'tmpfs'),
+        source: 'local-one',
+      ),
+      throwsStateError,
+    );
+    expect(
+      () => identity(row.replaceFirst(' / ', ' /subdir '), source: 'local-one'),
+      throwsStateError,
+    );
+    expect(() => identity(row.split(' - ').first), throwsStateError);
+  });
+
   test(
     'Windows argument quoting protects embedded quotes and trailing slashes',
     () {

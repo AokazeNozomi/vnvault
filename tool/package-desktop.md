@@ -51,6 +51,9 @@ restart, rollback, save sync and second-profile restore through a temporary
 loopback gateway. It uses an isolated test project and no personal library.
 It also drives the Flutter screens with synthetic input, including search,
 install, play, patch selection, save restore, rollback and offline reopen.
+An interrupted restore blocks repair and patching. The check verifies that
+both saves survive, the recovery warning persists across restart and Retry
+works once the fixture resolves the interrupted restore.
 The ZIP startup check covers the packaged window separately.
 
 Check `apps/vnvault/build/packages/vnvault-windows-x64.zip` and its

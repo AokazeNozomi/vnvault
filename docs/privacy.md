@@ -53,10 +53,15 @@ FUSE access, a private `XDG_RUNTIME_DIR` and access to the system login1
 bus. The default ciphertext path is `$XDG_DATA_HOME/vnvault/data`
 or `$HOME/.local/share/vnvault/data`. The mount point is
 `$XDG_RUNTIME_DIR/vnvault/run`. The launcher checks the exact mount point
-in `/proc/self/mountinfo` before writing settings. It monitors the mount ID
-and device while the session is active. If the mount disappears, changes
-identity or cannot be verified, the launcher starts locking. Unmount is
-normal, without lazy detachment.
+in `/proc/self/mountinfo` before writing settings. Linux can
+[reuse a mount ID](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html)
+after an unmount. VNVault gives each gocryptfs invocation a fresh opaque
+[`-fsname` label](https://github.com/rfjakob/gocryptfs/blob/master/Documentation/MANPAGE.md#-fsname-string)
+and checks it alongside the mount ID, device, root and filesystem type.
+The label is visible to the OS. It distinguishes a new mount from the
+original one, but cannot authenticate a process running as the same user.
+If the mount disappears, changes identity or cannot be verified, the launcher
+starts locking. Unmount is normal, without lazy detachment.
 
 For local Windows games, install [umu-run](https://github.com/Open-Wine-Components/umu-launcher)
 and a compatible GE-Proton build, or select Wine in the launch profile.
@@ -144,9 +149,10 @@ resolving dependencies. It requires a working FUSE device, gocryptfs,
 fusermount3 and mountpoint. The check creates a disposable encrypted
 directory, holds a file open during an unmount attempt, retries after closing
 it, rejects an incorrect password and verifies the contents after remount.
-It also detects an externally removed mount and checks that a new launcher
-refuses to adopt or release a leftover mount. It leaves the test directory
-in place if the mount is still active.
+It also removes and remounts the same volume under a different process
+and checks that the launcher refuses to use or release that mount. A new
+launcher must also refuse a leftover mount. The check leaves the test
+directory in place if the mount is still active.
 
 The passphrase is sent over standard input. The server address is in
 `connection.json` inside the mounted volume. The session token is held
@@ -154,6 +160,12 @@ in memory. The controller removes its session and drops the token reference
 immediately on lock. It cancels pending authentication, stops tracked games,
 rejects new transfers, drains writes, clears Flutter's image cache and verifies
 unmount. The closing screen replaces the library until cleanup succeeds.
+
+An interrupted restore or install can finish its rollback while locking
+only on the original, verified mount. A missing or substituted volume
+blocks cleanup. If a restore could not finish, follow the
+[save recovery procedure](saves.md#interrupted-local-restore) before playing,
+updating or syncing that game.
 
 **If the closing screen offers Retry, files may still be accessible.** Close
 other programs using the volume and choose Retry. Wait for the standard

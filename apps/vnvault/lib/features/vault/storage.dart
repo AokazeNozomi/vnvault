@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -184,7 +185,6 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
       : Platform.environment['VNV_CRYPT_CTL']!;
   _SessionLease? _lease;
   bool _owned = false;
-  bool _unverifiedMount = false;
   bool _foreignMount = false;
   String? _mountIdentity;
 
@@ -202,7 +202,11 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
   static bool mountedLinux(String table, String path) =>
       linuxMountIdentity(table, path) != null;
 
-  static String? linuxMountIdentity(String table, String path) {
+  static String? linuxMountIdentity(
+    String table,
+    String path, {
+    String? expectedSource,
+  }) {
     final escaped = path
         .replaceAll('\\', r'\134')
         .replaceAll(' ', r'\040')
@@ -213,7 +217,21 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
       final fields = row.split(' ');
       if (fields.length < 6 || fields[4] != escaped) continue;
       if (identity != null) throw StateError('Ambiguous mount');
-      identity = '${fields[0]}:${fields[2]}';
+      // The kernel may reuse the mount ID and device immediately on remount.
+      // Also pin the opaque source assigned to this invocation of gocryptfs.
+      final separator = fields.indexOf('-', 6);
+      if (separator < 6 || fields.length < separator + 4) {
+        throw StateError('Cannot verify mount');
+      }
+      final type = fields[separator + 1];
+      final source = fields[separator + 2];
+      if (expectedSource != null &&
+          (fields[3] != '/' ||
+              type != 'fuse.gocryptfs' ||
+              source != expectedSource)) {
+        throw StateError('Unexpected mount');
+      }
+      identity = jsonEncode([fields[0], fields[2], fields[3], type, source]);
     }
     return identity;
   }
@@ -345,21 +363,33 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         attributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0;
   }
 
-  Future<String?> _identity({String? expectedDirectory}) async {
+  Future<String?> _identity({
+    String? expectedDirectory,
+    String? expectedSource,
+  }) async {
     if (Platform.isWindows && await _directDirectory(_point.parent) == null) {
       throw StateError('Cannot verify mount directory');
     }
-    return _identityAt(_point, expectedDirectory: expectedDirectory);
+    return _identityAt(
+      _point,
+      expectedDirectory: expectedDirectory,
+      expectedSource: expectedSource,
+    );
   }
 
   static Future<String?> _identityAt(
     Directory point, {
     String? expectedDirectory,
+    String? expectedSource,
   }) async {
     if (Platform.isLinux) {
       final table = await File('/proc/self/mountinfo').readAsString();
       if (table.trim().isEmpty) throw StateError('Cannot read mount table');
-      return linuxMountIdentity(table, p.normalize(point.absolute.path));
+      return linuxMountIdentity(
+        table,
+        p.normalize(point.absolute.path),
+        expectedSource: expectedSource,
+      );
     }
     // Mounted Dokany directory volumes are reparse points. If the OS cannot
     // verify this directory, retain ownership and refuse further use.
@@ -474,21 +504,29 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         _foreignMount = true;
         throw StateError('Storage directory busy');
       }
+      String? source;
+      if (Platform.isLinux) {
+        final random = Random.secure();
+        source = base64Url.encode(
+          List.generate(18, (_) => random.nextInt(256)),
+        );
+      }
       _owned = true;
       await _invoke(
         _tool,
         Platform.isLinux
-            ? ['-q', '-nosyslog', _cipher.path, _point.path]
+            ? ['-q', '-nosyslog', '-fsname=$source', _cipher.path, _point.path]
             : ['--mount', _cipher.path, '--drive', _point.path],
         passphrase: passphrase,
       );
-      _unverifiedMount = true;
-      _mountIdentity = await _identity(expectedDirectory: before?.directory);
+      _mountIdentity = await _identity(
+        expectedDirectory: before?.directory,
+        expectedSource: source,
+      );
       if (_mountIdentity == null) {
         // Never write settings into the underlying plaintext directory.
         throw StateError('Could not verify mount');
       }
-      _unverifiedMount = false;
       return _point;
     } catch (_) {
       await unmount();
@@ -504,18 +542,16 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         current != null && _mountIdentity != current) {
       throw StateError('An existing mount needs to be released manually');
     }
-    if (_owned && (current != null || Platform.isLinux && _unverifiedMount)) {
+    if (_owned && current != null) {
       if (Platform.isLinux) {
         await _invoke('/usr/bin/fusermount3', ['-u', _point.path]);
       } else {
         await _invoke(_tool, ['--unmount', _point.path]);
       }
-      _unverifiedMount = false;
       if (await _identity() != null) {
         throw StateError('Storage remains mounted');
       }
     }
-    _unverifiedMount = false;
     _owned = false;
     _mountIdentity = null;
     _foreignMount = false;
