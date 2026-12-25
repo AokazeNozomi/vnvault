@@ -9,8 +9,35 @@
     api.emitBatch(owned.slice((page - 1) * 100, page * 100));
     return {more: owned.length > 100 * page};
   }
+  function loadPage(p) {
+    const url = 'https://www.gog.com/account/getFilteredProducts?mediaType=1&sortBy=title&page=' + p;
+    const data = JSON.parse(api.http(url));
+    if (!Number.isInteger(data.totalPages) || data.totalPages < 0 ||
+        (data.page != null && data.page !== p)) throw Error('Invalid catalog');
+    const games = data.products.map(product => {
+      if (!Number.isSafeInteger(product.id) || product.id < 1 || !product.title) {
+        throw Error('Invalid product');
+      }
+      const flags = [product.isAdult, product.adult].filter(
+        v => v !== undefined && v !== null
+      );
+      const isAdult = flags.length === 0 ? null : flags.some(v => v !== false);
+      return {
+        id:String(product.id),
+        title:product.title,
+        catalogPage:p,
+        isAdult,
+      };
+    });
+    return {games, more:data.totalPages > p};
+  }
   if (operation === 'download' && owned.length === 0) {
     if (!/^[1-9]\d{0,15}$/.test(input.id)) throw Error('Expected an owned game ID');
+    if (input.standardOnly) {
+      const {games} = loadPage(page);
+      const match = games.find(g => g.id === input.id);
+      if (!match || match.isAdult !== false) throw Error('Content denied');
+    }
     const details = JSON.parse(api.http('https://www.gog.com/account/gameDetails/' + input.id + '.json'));
     const downloads = Array.isArray(details?.downloads) ? details.downloads : [];
     let manualPath = null;
@@ -29,21 +56,14 @@
     if (!manualPath) throw Error('No Windows installer link available');
     return {id: input.id, type: 'resolve', resolveUrl: 'https://www.gog.com' + manualPath};
   }
-  const url = 'https://www.gog.com/account/getFilteredProducts?mediaType=1&sortBy=title&page=' + page;
-  const data = JSON.parse(api.http(url));
-  if (!Number.isInteger(data.totalPages) || data.totalPages < 0 ||
-      (data.page != null && data.page !== page)) throw Error('Invalid catalog');
-  const games = data.products.map(product => {
-    if (!Number.isSafeInteger(product.id) || product.id < 1 || !product.title) {
-      throw Error('Invalid product');
-    }
-    return {id:String(product.id), title:product.title, catalogPage:page};
-  });
+  const {games, more} = loadPage(page);
   if (operation === 'download') {
     // A changed sort order requires a fresh sync and review.
-    if (!games.some(g => g.id === selected.id)) throw Error('Review the catalog again');
+    const match = games.find(g => g.id === selected.id);
+    if (!match) throw Error('Review the catalog again');
+    if (input.standardOnly && match.isAdult === true) throw Error('Content denied');
     return {id:selected.id};
   }
   api.emitBatch(games);
-  return {more:data.totalPages > page};
+  return {more};
 }

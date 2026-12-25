@@ -31,8 +31,12 @@
     const files = new Map();
     const wantedUpload = selected?.uploadId ?? (input.uploadId != null ? String(input.uploadId) : null);
     for (const key of keys(1, input.id)) {
+      const blockedSensitive = key.game.sensitive == null
+        ? !selected
+        : key.game.sensitive !== false;
       if (!valid(key.id) || String(key.game_id) !== input.id ||
-          String(key.game?.id) !== input.id || (input.standardOnly && key.game.sensitive)) continue;
+          String(key.game?.id) !== input.id ||
+          (input.standardOnly && blockedSensitive)) continue;
       if (operation === 'download' && selected && !selected.uploadId) return {id: input.id};
       const {uploads} = get('games/' + input.id + '/uploads?download_key_id=' + key.id);
       let firstOwned = null;
@@ -65,7 +69,7 @@
       throw Error('Invalid owned game');
     }
     games.set(game.id, {id:String(game.id), title:game.title, url:game.url,
-      isAdult: game.sensitive === true});
+      isAdult: game.sensitive == null ? null : game.sensitive !== false});
   }
   api.emitBatch([...games.values()]);
   return {more:rows.length !== 0};

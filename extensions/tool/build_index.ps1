@@ -12,7 +12,7 @@ $providers = @(
     @('store-dlsite', 'DLsite', @('www.dlsite.com', 'play.dlsite.com'), 'www.dlsite.com', $false, '1.1.0'),
     @('store-denpasoft', 'Denpasoft / Sekai Project', @('denpasoft.com'), 'denpasoft.com', $true, '1.1.0'),
     @('store-jast', 'JAST USA', @('app.jastusa.com'), 'app.jastusa.com', $false, '1.1.0'),
-    @('store-mangagamer', 'MangaGamer', @('www.mangagamer.com'), 'www.mangagamer.com', $false, '1.1.0')
+    @('store-mangagamer', 'MangaGamer', @('www.mangagamer.com'), 'www.mangagamer.com', $true, '1.1.0')
 )
 $rows = foreach ($provider in $providers) {
     $id, $name, $hosts, $authHost, $adult, $version = $provider

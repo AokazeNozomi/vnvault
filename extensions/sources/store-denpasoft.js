@@ -34,12 +34,33 @@
     }
     const html = api.http('https://denpasoft.com/my-account/downloads/');
     assertSession(html);
+    const allowedQuery = new Set(['download_file', 'order', 'email', 'key', 'uid', 'download_item', '_wpnonce']);
     const links = api.html(html, 'a');
-    const match = links.find(link =>
-      typeof link.href === 'string' &&
-      link.href.includes(id) &&
-      (link.href.startsWith('https://denpasoft.com/') || link.href.startsWith('/'))
-    );
+    const match = links.find(link => {
+      if (typeof link.href !== 'string') return false;
+      let rest;
+      if (link.href.startsWith('https://denpasoft.com/')) {
+        rest = link.href.slice('https://denpasoft.com'.length);
+      } else if (link.href.startsWith('/')) {
+        rest = link.href;
+      } else {
+        return false;
+      }
+      const qIdx = rest.indexOf('?');
+      if (qIdx < 0 || rest.includes('#')) return false;
+      const pathPart = rest.slice(0, qIdx);
+      if (pathPart !== '/' && pathPart !== '/my-account/downloads/') return false;
+      const pairs = rest.slice(qIdx + 1).split('&').filter(Boolean);
+      const seenId = [];
+      for (const pair of pairs) {
+        const eq = pair.indexOf('=');
+        const key = eq >= 0 ? pair.slice(0, eq) : pair;
+        const val = eq >= 0 ? pair.slice(eq + 1) : '';
+        if (!allowedQuery.has(key)) return false;
+        if (key === 'download_file') seenId.push(val);
+      }
+      return seenId.length === 1 && seenId[0] === id;
+    });
     if (!match) throw Error('Denpasoft download link unavailable; session may be expired');
     const resolveUrl = match.href.startsWith('/')
       ? 'https://denpasoft.com' + match.href

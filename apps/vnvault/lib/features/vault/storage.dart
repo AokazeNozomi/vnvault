@@ -527,22 +527,25 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
           List.generate(18, (_) => random.nextInt(256)),
         );
         try {
-          await _invoke(
-            _tool,
-            ['-q', '-nosyslog', '-fsname=$source', _cipher.path, _point.path],
-            passphrase: passphrase,
-          );
+          await _invoke(_tool, [
+            '-q',
+            '-nosyslog',
+            '-fsname=$source',
+            _cipher.path,
+            _point.path,
+          ], passphrase: passphrase);
         } finally {
           // A failed helper can still leave a disconnected FUSE mount.
           // Cleanup must prove ownership even when the command failed.
           _mountIdentity = await _identity(expectedSource: source);
         }
       } else {
-        await _invoke(
-          _tool,
-          ['--mount', _cipher.path, '--drive', _point.path],
-          passphrase: passphrase,
-        );
+        await _invoke(_tool, [
+          '--mount',
+          _cipher.path,
+          '--drive',
+          _point.path,
+        ], passphrase: passphrase);
         _mountIdentity = await _identity(expectedDirectory: before?.directory);
       }
       if (_mountIdentity == null) {

@@ -70,16 +70,22 @@ class _SinkConsumer implements StreamConsumer<List<int>> {
 }
 
 class _FakeProcess implements Process {
-  _FakeProcess(List<int> stdinBuffer, {required int exitCodeValue})
-    : stdin = IOSink(_SinkConsumer(stdinBuffer)),
-      _exitCode = exitCodeValue;
+  _FakeProcess(
+    List<int> stdinBuffer, {
+    int? exitCodeValue,
+    Future<int>? exitCodeFuture,
+  }) : stdin = IOSink(_SinkConsumer(stdinBuffer)),
+       _completer = exitCodeValue == null ? Completer<int>() : null,
+       _exitCodeFuture = exitCodeFuture ?? Future.value(exitCodeValue ?? 0);
 
   @override
   final IOSink stdin;
-  final int _exitCode;
+  final Completer<int>? _completer;
+  final Future<int> _exitCodeFuture;
+  bool killed = false;
 
   @override
-  Future<int> get exitCode async => _exitCode;
+  Future<int> get exitCode => _completer?.future ?? _exitCodeFuture;
 
   @override
   Stream<List<int>> get stdout => const Stream.empty();
@@ -88,7 +94,14 @@ class _FakeProcess implements Process {
   Stream<List<int>> get stderr => const Stream.empty();
 
   @override
-  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
+    killed = true;
+    final completer = _completer;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(-9);
+    }
+    return true;
+  }
 
   @override
   int get pid => 0;
@@ -971,7 +984,425 @@ void main() {
         .map((e) => e.path)
         .toSet();
     expect(credDirAfterFail, credDirBefore);
+
+    // Verify responsive cancellation kills a running process and cleans up.
+    late _FakeProcess runningProc;
+    var cancelNow = false;
+    final cancelling = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin'},
+      startProcess:
+          (
+            exec,
+            args, {
+            required environment,
+            required includeParentEnvironment,
+          }) async {
+            runningProc = _FakeProcess(<int>[]);
+            return runningProc;
+          },
+    );
+    final stageCancel = await Directory(p.join(temp.path, 'stage-cancel'))
+        .create();
+    final cancelTimer = Timer(
+      const Duration(milliseconds: 50),
+      () => cancelNow = true,
+    );
+    try {
+      await expectLater(
+        cancelling.download(
+          appId: '220',
+          username: 'steamuser',
+          token: 'super-secret-token',
+          stage: stageCancel,
+          cancelled: () => cancelNow,
+          timeout: const Duration(hours: 4),
+        ),
+        throwsStateError,
+      );
+    } finally {
+      cancelTimer.cancel();
+    }
+    expect(runningProc.killed, isTrue);
+    expect(await stageCancel.list().toList(), isEmpty);
+
+    // Verify maxFiles and maxBytes limits reject oversized depot output.
+    final tooMany = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin'},
+      maxFiles: 1,
+      startProcess:
+          (
+            exec,
+            args, {
+            required environment,
+            required includeParentEnvironment,
+          }) async {
+            final outDir = args[args.indexOf('-dir') + 1];
+            await File(p.join(outDir, 'a.bin')).writeAsString('a');
+            await File(p.join(outDir, 'b.bin')).writeAsString('b');
+            return _FakeProcess(<int>[], exitCodeValue: 0);
+          },
+    );
+    final stageFiles = await Directory(p.join(temp.path, 'stage-files'))
+        .create();
+    await expectLater(
+      tooMany.download(
+        appId: '220',
+        username: 'steamuser',
+        token: 'super-secret-token',
+        stage: stageFiles,
+      ),
+      throwsStateError,
+    );
+    expect(await stageFiles.list().toList(), isEmpty);
+
+    final tooBig = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin'},
+      maxBytes: 4,
+      startProcess:
+          (
+            exec,
+            args, {
+            required environment,
+            required includeParentEnvironment,
+          }) async {
+            final outDir = args[args.indexOf('-dir') + 1];
+            await File(p.join(outDir, 'big.bin')).writeAsString('12345');
+            return _FakeProcess(<int>[], exitCodeValue: 0);
+          },
+    );
+    final stageBig = await Directory(p.join(temp.path, 'stage-big')).create();
+    await expectLater(
+      tooBig.download(
+        appId: '220',
+        username: 'steamuser',
+        token: 'super-secret-token',
+        stage: stageBig,
+      ),
+      throwsStateError,
+    );
+    expect(await stageBig.list().toList(), isEmpty);
+
+    // Verify live watcher kills a running process that writes past maxBytes.
+    late _FakeProcess runawayProc;
+    final liveLimit = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin'},
+      maxBytes: 4,
+      startProcess:
+          (
+            exec,
+            args, {
+            required environment,
+            required includeParentEnvironment,
+          }) async {
+            final outDir = args[args.indexOf('-dir') + 1];
+            await File(p.join(outDir, 'runaway.bin')).writeAsString('123456');
+            runawayProc = _FakeProcess(<int>[]);
+            return runawayProc;
+          },
+    );
+    final stageLive = await Directory(p.join(temp.path, 'stage-live')).create();
+    await expectLater(
+      liveLimit.download(
+        appId: '220',
+        username: 'steamuser',
+        token: 'super-secret-token',
+        stage: stageLive,
+      ),
+      throwsStateError,
+    );
+    expect(runawayProc.killed, isTrue);
+    expect(await stageLive.list().toList(), isEmpty);
   });
+
+  test('external store extensions must supply a non-null sha256 digest', () {
+    const externalStore = <String, dynamic>{
+      'id': 'store-custom',
+      'kind': 'store',
+      'repository': 'https://plugins.example.org/index.json',
+      'authHost': 'api.example.com',
+      'hosts': ['api.example.com'],
+    };
+    const bundledStore = <String, dynamic>{
+      'id': 'store-gog',
+      'kind': 'store',
+      'repository': 'bundled',
+      'authHost': 'www.gog.com',
+      'hosts': ['www.gog.com'],
+    };
+    // External store cannot omit sha256 or spoof liveDownload.
+    for (final bad in [
+      {'id': '1', 'type': 'https', 'url': 'https://$host/a'},
+      {'id': '1', 'type': 'https', 'url': 'https://$host/a', 'sha256': null},
+      {'id': '1', 'type': 'https', 'url': 'https://$host/a', 'sha256': ''},
+      {
+        'id': '1',
+        'type': 'https',
+        'url': 'https://$host/a',
+        'sha256': null,
+        'liveDownload': true,
+      },
+    ]) {
+      expect(
+        () => Extensions.checkedDownloadDigest(externalStore, bad),
+        throwsStateError,
+      );
+    }
+    expect(
+      Extensions.checkedDownloadDigest(externalStore, {
+        'id': '1',
+        'type': 'https',
+        'url': 'https://$host/a',
+        'sha256': digest,
+      }),
+      digest,
+    );
+    // Bundled store without liveDownload marker (export path) still requires sha256.
+    expect(
+      () => Extensions.checkedDownloadDigest(bundledStore, {
+        'id': '1',
+        'type': 'https',
+        'url': 'https://$host/a',
+        'sha256': null,
+      }),
+      throwsStateError,
+    );
+    // Only server-tagged bundled liveDownload may pass null sha256.
+    expect(
+      Extensions.checkedDownloadDigest(bundledStore, {
+        'id': '1',
+        'type': 'https',
+        'url': 'https://$host/a',
+        'sha256': null,
+        'liveDownload': true,
+      }),
+      isNull,
+    );
+  });
+
+  test(
+    'external store spoofing liveDownload fails end-to-end download',
+    () async {
+      const extId = 'store-custom';
+      final scripts = await Directory(p.join(temp.path, 'sources')).create();
+      const script =
+          '''
+(api, op) => op === 'download'
+  ? {id:'1', type:'https', url:'https://$host/unhashed.bin', sha256:null, liveDownload:true}
+  : (api.emitBatch([{id:'1', title:'Custom', isAdult:false}]), {more:false})
+''';
+      final source = await File(p.join(scripts.path, '$extId.js'))
+          .writeAsString(script);
+      final indexFile = await File(p.join(temp.path, 'index.json'))
+          .writeAsString(
+            jsonEncode({
+              'schema': 1,
+              'extensions': [
+                {
+                  'id': extId,
+                  'name': 'Custom Store',
+                  'version': '1.0.0',
+                  'kind': 'store',
+                  'isAdult': false,
+                  'hosts': [host],
+                  'authHost': host,
+                  'sha256': sha256
+                      .convert(await source.readAsBytes())
+                      .toString(),
+                },
+              ],
+            }),
+          );
+      http.route = (uri, _) => uri.path == '/index.json'
+          ? indexFile.readAsString()
+          : File(p.join(temp.path, uri.path.substring(1))).readAsString();
+      final manager = build(sources);
+      await manager.install(trusted, extId);
+      final cat = await manager.invoke(extId, 'refresh', {});
+      await expectLater(
+        manager.download(extId, '1', temp, snapshot: cat['snapshot'] as String),
+        throwsStateError,
+      );
+    },
+    skip: !linux,
+  );
+
+  test('resolveUrl enforces per-store paths and blocks dot-segment traversal', () {
+    for (final (store, product, okUrl) in [
+      ('store-gog', '123', 'https://www.gog.com/downloads/game/en1installer0'),
+      (
+        'store-dlsite',
+        'RJ123456',
+        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html',
+      ),
+      (
+        'store-dlsite',
+        'RJ123456',
+        'https://www.dlsite.com/home/download/split/=/product_id/RJ123456/a.zip',
+      ),
+      (
+        'store-denpasoft',
+        'pkg_1',
+        'https://denpasoft.com/my-account/downloads/?download_file=pkg_1&order=wc_1',
+      ),
+      ('store-mangagamer', '12', 'https://www.mangagamer.com/user/download/12'),
+      (
+        'store-mangagamer',
+        '12',
+        'https://www.mangagamer.com/user/download/12/win',
+      ),
+    ]) {
+      expect(
+        () => Extensions.validateResolveUri(
+          store,
+          product,
+          okUrl,
+          Uri.parse(okUrl),
+        ),
+        returnsNormally,
+        reason: '$store $okUrl',
+      );
+    }
+
+    for (final (store, product, badUrl) in [
+      ('store-gog', '123', 'https://www.gog.com/downloads/'),
+      ('store-gog', '123', 'https://www.gog.com/downloads/../account/logout'),
+      ('store-gog', '123', 'https://www.gog.com/downloads/%2e%2e/secret'),
+      ('store-gog', '123', 'https://www.gog.com/downloads/%2fsecret'),
+      ('store-gog', '123', 'https://www.gog.com/downloads/a//b'),
+      ('store-gog', '123', 'https://www.gog.com/downloads/game?extra=1'),
+      ('store-gog', '123', 'https://www.gog.com/downloads/game%0d%0a'),
+      ('store-gog', '123', 'https://www.gog.com/account/settings'),
+      (
+        'store-dlsite',
+        'RJ123456',
+        'https://www.dlsite.com/home/download/=/product_id/RJ999999.html',
+      ),
+      (
+        'store-dlsite',
+        'RJ123456',
+        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html/extra',
+      ),
+      (
+        'store-dlsite',
+        'RJ123456',
+        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html?action=logout',
+      ),
+      (
+        'store-dlsite',
+        'RJ123456',
+        'https://www.dlsite.com/maniax/download/=/product_id/RJ123456.html',
+      ),
+      ('store-dlsite', 'RJ123456', 'https://www.dlsite.com/home/logout'),
+      (
+        'store-denpasoft',
+        'pkg_1',
+        'https://denpasoft.com/my-account/downloads/?download_file=pkg_10',
+      ),
+      (
+        'store-denpasoft',
+        'pkg_1',
+        'https://denpasoft.com/my-account/downloads/?download_file=other&download_file=pkg_1',
+      ),
+      (
+        'store-denpasoft',
+        'pkg_1',
+        'https://denpasoft.com/my-account/downloads/?download_file=pkg_1&empty-cart=1',
+      ),
+      (
+        'store-denpasoft',
+        'pkg_1',
+        'https://denpasoft.com/my-account/customer-log%6fut/?download_file=pkg_1',
+      ),
+      (
+        'store-denpasoft',
+        'pkg_1',
+        'https://denpasoft.com/cart/?download_file=pkg_1',
+      ),
+      (
+        'store-mangagamer',
+        '12',
+        'https://www.mangagamer.com/user/download/123',
+      ),
+      (
+        'store-mangagamer',
+        '12',
+        'https://www.mangagamer.com/user/download/12/a/b',
+      ),
+      (
+        'store-mangagamer',
+        '12',
+        'https://www.mangagamer.com/user/download/12?action=delete',
+      ),
+      ('store-mangagamer', '12', 'https://www.mangagamer.com/user/logout'),
+      ('store-unknown', '12', 'https://example.com/downloads/12'),
+    ]) {
+      expect(
+        () => Extensions.validateResolveUri(
+          store,
+          product,
+          badUrl,
+          Uri.parse(badUrl),
+        ),
+        throwsStateError,
+        reason: '$store $badUrl',
+      );
+    }
+  });
+
+  test('standardOnly fails closed on missing isAdult for stores and marks MangaGamer adult', () async {
+    final index = jsonDecode(
+      await File(p.join(sources.path, 'index.json')).readAsString(),
+    ) as Json;
+    final rows = (index['extensions'] as List<dynamic>).cast<Json>();
+    final mg = rows.singleWhere((r) => r['id'] == 'store-mangagamer');
+    expect(mg['isAdult'], isTrue);
+
+    const extId = 'store-unrated';
+    final scripts = await Directory(p.join(temp.path, 'sources')).create();
+    const script = '''
+(api) => {
+  api.emitBatch([
+    {id:'1', title:'Missing flag'},
+    {id:'2', title:'Null flag', isAdult:null},
+    {id:'3', title:'Explicit safe', isAdult:false},
+    {id:'4', title:'Explicit adult', isAdult:true}
+  ]);
+  return {more:false};
+}
+''';
+    final source = await File(p.join(scripts.path, '$extId.js'))
+        .writeAsString(script);
+    final indexFile = await File(p.join(temp.path, 'index.json')).writeAsString(
+      jsonEncode({
+        'schema': 1,
+        'extensions': [
+          {
+            'id': extId,
+            'name': 'Unrated Store',
+            'version': '1.0.0',
+            'kind': 'store',
+            'isAdult': false,
+            'hosts': [host],
+            'authHost': host,
+            'sha256': sha256.convert(await source.readAsBytes()).toString(),
+          },
+        ],
+      }),
+    );
+    http.route = (uri, _) => uri.path == '/index.json'
+        ? indexFile.readAsString()
+        : File(p.join(temp.path, uri.path.substring(1))).readAsString();
+    final manager = build(sources);
+    await manager.install(trusted, extId);
+    final res = await manager.invoke(extId, 'refresh', {});
+    expect((res['items'] as List<dynamic>).cast<Json>().map((r) => r['id']), [
+      '3',
+    ]);
+  }, skip: !linux);
 
   group('native QuickJS', () {
     test('ErogameScape validates offline records before replacing a private import', () async {
@@ -1120,6 +1551,21 @@ void main() {
         };
         final first = await manager.invoke(store, 'refresh', {});
         expect(first['more'], isTrue);
+        expect(
+          (first['items'] as List<dynamic>).cast<Json>().every(
+            (r) => r['canDownload'] == false && r['isAdult'] == null,
+          ),
+          isTrue,
+        );
+        await expectLater(
+          manager.download(
+            store,
+            '1',
+            temp,
+            snapshot: first['snapshot'] as String,
+          ),
+          throwsStateError,
+        );
         final last = await manager.invoke(store, 'cached', {'page': 3});
         expect(last['items'], hasLength(15));
         expect(last['more'], isFalse);
@@ -1283,6 +1729,81 @@ void main() {
       },
       skip: !linux || !bundled,
     );
+
+    test('unrated live GOG items are catalog-only under standardOnly and export cannot downgrade adult API flags', () async {
+      const store = 'store-gog';
+      final standard = build(sources, standardOnly: true);
+      await standard.install('bundled', store);
+      await standard.setCredential(store, jsonEncode({'token': 'private'}));
+      http.route = (uri, _) async {
+        if (uri.path.startsWith('/account/gameDetails/')) {
+          return jsonEncode({
+            'downloads': [
+              {
+                'windows': [
+                  {'manualUrl': '/downloads/game/installer'},
+                ],
+              },
+            ],
+          });
+        }
+        return jsonEncode({
+          'totalPages': 1,
+          'page': 1,
+          'products': [
+            {'id': 2, 'title': 'Unrated GOG'},
+          ],
+        });
+      };
+      final stdCat = await standard.invoke(store, 'refresh', {});
+      final stdItem = (stdCat['items'] as List<dynamic>).cast<Json>().single;
+      expect(stdItem['isAdult'], isNull);
+      expect(stdItem['canDownload'], isFalse);
+      await expectLater(
+        standard.download(
+          store,
+          '2',
+          temp,
+          snapshot: stdCat['snapshot'] as String,
+        ),
+        throwsStateError,
+      );
+
+      // Under standardOnly: false, unrated live GOG item is downloadable.
+      final unrestricted = build(sources, standardOnly: false);
+      http.signedUrl = 'https://$host/gog-installer';
+      final openCat = await unrestricted.invoke(store, 'refresh', {});
+      final openItem = (openCat['items'] as List<dynamic>).cast<Json>().single;
+      expect(openItem['canDownload'], isTrue);
+      await unrestricted.download(
+        store,
+        '2',
+        temp,
+        snapshot: openCat['snapshot'] as String,
+      );
+      expect(http.requested?.host, host);
+
+      // Export entry with isAdult: false must not downgrade API isAdult: true.
+      await unrestricted.setCredential(
+        store,
+        jsonEncode({
+          'token': 'private',
+          'purchases': [approved('2', adult: false)],
+        }),
+      );
+      http.route = (uri, _) async => jsonEncode({
+        'totalPages': 1,
+        'page': 1,
+        'products': [
+          {'id': 2, 'title': 'Flagged GOG', 'isAdult': true},
+        ],
+      });
+      final flaggedCat = await unrestricted.invoke(store, 'refresh', {});
+      final flagged = (flaggedCat['items'] as List<dynamic>)
+          .cast<Json>()
+          .single;
+      expect(flagged['isAdult'], isTrue);
+    }, skip: !linux || !bundled);
 
     test(
       'all supported purchase exports sync, redact and replace stale entries',

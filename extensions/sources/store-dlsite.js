@@ -23,6 +23,15 @@
       throw Error('DLsite session expired or challenged; re-import your session cookie or use purchase export JSON');
     }
   };
+  const isRowAdult = row => {
+    const hasStr = row?.age_category_string !== undefined && row?.age_category_string !== null;
+    const hasNum = row?.age_category !== undefined && row?.age_category !== null;
+    return (
+      (!hasStr && !hasNum) ||
+      (hasStr && row.age_category_string !== 'general') ||
+      (hasNum && row.age_category !== 1)
+    );
+  };
   if (operation === 'download') {
     if (owned.length > 0) {
       if (!selected) throw Error('No approved file');
@@ -30,13 +39,37 @@
     }
     const id = typeof input.id === 'string' ? input.id.trim().toUpperCase() : '';
     if (!/^[RBV]J\d{6,8}$/.test(id)) throw Error('Invalid DLsite product ID');
+    if (input.standardOnly) {
+      const metaRaw = api.http('https://www.dlsite.com/home/api/=/product.json?workno=' + id);
+      const metaTrimmed = String(metaRaw || '').trimLeft();
+      if (metaTrimmed.startsWith('<')) assertSession(metaTrimmed);
+      let metaRows;
+      try {
+        metaRows = JSON.parse(metaRaw);
+      } catch {
+        throw Error('Content denied');
+      }
+      const match = Array.isArray(metaRows)
+        ? metaRows.find(row => String(row?.workno ?? '').trim().toUpperCase() === id)
+        : null;
+      if (!match || isRowAdult(match)) throw Error('Content denied');
+    }
     const html = api.http('https://www.dlsite.com/home/download/=/product_id/' + id + '.html');
     assertSession(html);
     const links = api.html(html, 'a');
+    const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stores = input.standardOnly
+      ? '(?:home|books|soft|eng)'
+      : '(?:home|maniax|pro|books|soft|eng|ecchi-eng)';
+    const dlPattern = new RegExp(
+      '^(?:https://www\\.dlsite\\.com)?/' +
+        stores +
+        '/download/(?:split/)?=/product_id/' +
+        escapedId +
+        '(?:\\.html|\\.part\\d+\\.exe|/[^/?#]+)?$'
+    );
     const target = links.find(link =>
-      typeof link.href === 'string' &&
-      (link.href.startsWith('https://www.dlsite.com/') || link.href.startsWith('/')) &&
-      link.href.includes('download')
+      typeof link.href === 'string' && dlPattern.test(link.href)
     );
     if (!target) throw Error('DLsite download link unavailable; session may be expired');
     const resolveUrl = target.href.startsWith('/')
@@ -60,9 +93,7 @@
     const id = String(row?.workno ?? row?.product_id ?? '').trim().toUpperCase();
     const title = String(row?.work_name ?? row?.title ?? id).trim();
     if (!/^[RBV]J\d{6,8}$/.test(id) || !title) throw Error('Invalid product');
-    const age = row?.age_category_string ?? row?.age_category;
-    const isAdult = age !== 'general' && age !== 1;
-    return {id, title, isAdult};
+    return {id, title, isAdult: isRowAdult(row)};
   });
   api.emitBatch(items);
   return {store: 'DLsite', more: Boolean(data?.has_more ?? (rows.length >= 100))};

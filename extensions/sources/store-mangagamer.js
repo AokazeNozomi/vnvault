@@ -35,10 +35,14 @@
     const html = api.http('https://www.mangagamer.com/user/download');
     assertSession(html);
     const links = api.html(html, 'a');
+    const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const dlPattern = new RegExp(
+      '^(?:https://www\\.mangagamer\\.com)?/user/download/' +
+        escapedId +
+        '(?:/[^/?#]+)?$'
+    );
     const match = links.find(link =>
-      typeof link.href === 'string' &&
-      link.href.includes(id) &&
-      (link.href.startsWith('/user/download') || link.href.startsWith('https://www.mangagamer.com/user/download'))
+      typeof link.href === 'string' && dlPattern.test(link.href)
     );
     if (!match) throw Error('MangaGamer download link unavailable; session may be expired');
     const resolveUrl = match.href.startsWith('/')
@@ -58,7 +62,7 @@
     const match = href.match(/\/user\/download\/([a-zA-Z0-9._-]{1,128})/);
     if (!match || !title || seen.has(match[1])) continue;
     seen.add(match[1]);
-    items.push({id: match[1], title, isAdult: false});
+    items.push({id: match[1], title, isAdult: true});
   }
   api.emitBatch(items.slice((page - 1) * 100, page * 100));
   return {store: 'MangaGamer', more: items.length > page * 100};

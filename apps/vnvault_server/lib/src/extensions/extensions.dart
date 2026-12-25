@@ -535,6 +535,7 @@ class Extensions {
           'url': url.toString(),
           'sha256': null,
           'type': 'https',
+          'liveDownload': true,
         };
       }
       if (result['type'] == 'resolve') {
@@ -545,10 +546,13 @@ class Extensions {
         }
         final resolveUri = Uri.parse(resolveRaw);
         ProviderTransport.allow(resolveUri, {authHost});
-        if (data['id'] == 'store-gog' &&
-            !resolveUri.path.startsWith('/downloads/')) {
-          throw StateError('Invalid download destination');
-        }
+        validateResolveUri(
+          data['id'] as String,
+          input['id'] as String,
+          resolveRaw,
+          resolveUri,
+          standardOnly: standardOnly,
+        );
         final auth = authorizationHeaderFor(
           data,
           resolveUri,
@@ -565,6 +569,7 @@ class Extensions {
           'url': url.toString(),
           'sha256': null,
           'type': 'https',
+          'liveDownload': true,
         };
       }
       if (result['type'] == 'https' && result['url'] is String) {
@@ -573,6 +578,7 @@ class Extensions {
           'url': result['url'] as String,
           'sha256': null,
           'type': 'https',
+          'liveDownload': true,
         };
       }
       throw StateError('No supported download');
@@ -582,14 +588,132 @@ class Extensions {
         (operation == 'sync' || operation == 'catalog')) {
       for (final row in (result['items'] as List<dynamic>).cast<Json>()) {
         final product = account.purchases[row['id']];
-        if (product?['isAdult'] == true) row['isAdult'] = true;
+        if (row['isAdult'] == true || product?['isAdult'] == true) {
+          row['isAdult'] = true;
+        } else if (product?['isAdult'] == false) {
+          row['isAdult'] = false;
+        }
         row['canDownload'] = account.purchases.isEmpty ? true : product != null;
       }
     }
     if (result['items'] case final List<dynamic> rows when standardOnly) {
-      rows.removeWhere((row) => row is! Json || row['isAdult'] == true);
+      final isStore = data['kind'] == 'store';
+      final allowUnratedCatalog =
+          data['repository'] == 'bundled' &&
+          _generalCatalogStores.contains(data['id']);
+      rows.removeWhere(
+        (row) =>
+            row is! Json ||
+            row['isAdult'] == true ||
+            (isStore && !allowUnratedCatalog && row['isAdult'] != false),
+      );
+      if (isStore && allowUnratedCatalog) {
+        for (final row in rows.cast<Json>()) {
+          if (row['isAdult'] != false) {
+            row['canDownload'] = false;
+          }
+        }
+      }
+    }
+    if (operation == 'download') {
+      result.remove('liveDownload');
     }
     return result;
+  }
+
+  static const _generalCatalogStores = {
+    'store-steam',
+    'store-gog',
+    'store-itch',
+  };
+
+  static String? checkedDownloadDigest(Json data, Json result) {
+    final approved = StoreAccount.supported(data);
+    final expectedHash = result['sha256'];
+    final allowUnhashed = approved && result['liveDownload'] == true;
+    if (!allowUnhashed && (expectedHash is! String || expectedHash.isEmpty)) {
+      throw StateError('Missing product digest');
+    }
+    return expectedHash as String?;
+  }
+
+  static const _denpasoftQueryKeys = {
+    'download_file',
+    'order',
+    'email',
+    'key',
+    'uid',
+    'download_item',
+    '_wpnonce',
+  };
+
+  static void validateResolveUri(
+    String storeId,
+    String productId,
+    String raw,
+    Uri uri, {
+    bool standardOnly = true,
+  }) {
+    final beforeQuery = raw.split(RegExp(r'[?#]')).first;
+    final lowerRaw = beforeQuery.toLowerCase();
+    if (lowerRaw.contains('\\') ||
+        lowerRaw.contains('%2e') ||
+        lowerRaw.contains('%2f') ||
+        lowerRaw.contains('%5c') ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(raw)) {
+      throw StateError('Invalid download destination');
+    }
+    final schemeEnd = beforeQuery.indexOf('://');
+    final rawPathStart = schemeEnd >= 0
+        ? beforeQuery.indexOf('/', schemeEnd + 3)
+        : beforeQuery.indexOf('/');
+    final rawPath = rawPathStart >= 0
+        ? beforeQuery.substring(rawPathStart)
+        : '';
+    final String decodedPath;
+    try {
+      decodedPath = Uri.decodeComponent(uri.path);
+    } on ArgumentError {
+      throw StateError('Invalid download destination');
+    }
+    if (rawPath.contains('//') ||
+        rawPath.split('/').any((seg) => seg == '.' || seg == '..') ||
+        decodedPath.contains('\\') ||
+        decodedPath.contains('//') ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(decodedPath) ||
+        decodedPath.split('/').any((seg) => seg == '.' || seg == '..')) {
+      throw StateError('Invalid download destination');
+    }
+    final escapedId = RegExp.escape(productId);
+    final queryAll = uri.queryParametersAll;
+    final ok = switch (storeId) {
+      'store-gog' =>
+        queryAll.isEmpty &&
+            RegExp(r'^/downloads/[a-zA-Z0-9/_.-]+$').hasMatch(uri.path),
+      'store-dlsite' =>
+        queryAll.isEmpty &&
+            RegExp(
+              (standardOnly
+                      ? r'^/(?:home|books|soft|eng)'
+                      : r'^/(?:home|maniax|pro|books|soft|eng|ecchi-eng)') +
+                  r'/download/(?:split/)?=/product_id/' +
+                  escapedId +
+                  r'(?:\.html|\.part\d+\.exe|/[^/?#]+)?$',
+            ).hasMatch(uri.path),
+      'store-denpasoft' =>
+        const {'/', '/my-account/downloads/'}.contains(decodedPath) &&
+            queryAll['download_file']?.length == 1 &&
+            queryAll['download_file']!.single == productId &&
+            queryAll.keys.every(_denpasoftQueryKeys.contains),
+      'store-mangagamer' =>
+        queryAll.isEmpty &&
+            RegExp(r'^/user/download/' + escapedId + r'(?:/[^/?#]+)?$')
+                .hasMatch(uri.path),
+      _ => false,
+    };
+    if (!ok) {
+      throw StateError('Invalid download destination');
+    }
   }
 
   Future<File> download(
@@ -617,6 +741,9 @@ class Extensions {
     final product = catalog['selected'] as Json;
     if (catalog['snapshot'] != snapshot || product['canDownload'] == false) {
       throw StateError('Catalog changed. Review purchases again.');
+    }
+    if (standardOnly && product['isAdult'] != false) {
+      throw StateError('Content denied');
     }
     final result = await _run(data, 'download', {
       'id': productId,
@@ -646,6 +773,7 @@ class Extensions {
     }
     final uri = Uri.parse(result['url'] as String);
     final approved = StoreAccount.supported(data);
+    final expectedHash = checkedDownloadDigest(data, result);
     ProviderTransport.allow(
       uri,
       approved
@@ -655,7 +783,7 @@ class Extensions {
     if (cancelled?.call() == true) throw StateError('Download cancelled');
     return _transport.download(
       uri,
-      result['sha256'] as String?,
+      expectedHash,
       stage,
       authorization: approved
           ? null

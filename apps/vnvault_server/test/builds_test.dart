@@ -655,12 +655,279 @@ void main() {
             ]),
             100,
           ),
+          'non-allowlisted type': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = gzip'),
+            100,
+          ),
+          'missing type': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z\n', ''),
+            100,
+          ),
+          'header warnings': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = 7z\nWarnings = Bad tail'),
+            100,
+          ),
+          'header errors': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = 7z\nErrors = Corrupt'),
+            100,
+          ),
+          'nonzero tail size': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = 7z\nTail Size = 16'),
+            100,
+          ),
+          'nonzero offset': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = 7z\nOffset = 32'),
+            100,
+          ),
+          'anti entry': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '0', 'Anti': '+'},
+            ]),
+            100,
+          ),
+          'alternate stream': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1', 'Alternate Stream': '+'},
+            ]),
+            100,
+          ),
+          'dotted windows reparse': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Attributes': '....L'},
+            ]),
+            100,
+          ),
+          'dotted windows dir reparse': (
+            sevenZip([
+              {'Path': 'link', 'Size': '0', 'Attributes': 'D...L'},
+            ]),
+            100,
+          ),
+          'unknown attribute token': (
+            sevenZip([
+              {'Path': 'link', 'Size': '1', 'Attributes': 'weird_flag'},
+            ]),
+            100,
+          ),
+          'decimal symlink mode 41471': (
+            sevenZip([
+              {'Path': 'link', 'Size': '0', 'Mode': '41471'},
+            ]),
+            100,
+          ),
+          'decimal fifo mode 4516': (
+            sevenZip([
+              {'Path': 'pipe', 'Size': '0', 'Mode': '4516'},
+            ]),
+            100,
+          ),
+          'readonly posix dir 0555': (
+            sevenZip([
+              {
+                'Path': 'ro',
+                'Size': '0',
+                'Folder': '+',
+                'Attributes': 'D dr-xr-xr-x',
+              },
+            ]),
+            100,
+          ),
+          'zero posix dir 0000': (
+            sevenZip([
+              {
+                'Path': 'none',
+                'Size': '0',
+                'Folder': '+',
+                'Attributes': 'D d---------',
+              },
+            ]),
+            100,
+          ),
+          'setuid posix file': (
+            sevenZip([
+              {'Path': 'bin', 'Size': '1', 'Attributes': 'A -rwsr-xr-x'},
+            ]),
+            100,
+          ),
+          'setgid numeric dir': (
+            sevenZip([
+              {'Path': 'sgid', 'Size': '0', 'Folder': '+', 'Mode': '0x45ED'},
+            ]),
+            100,
+          ),
+          'readonly numeric dir 0555': (
+            sevenZip([
+              {'Path': 'ro', 'Size': '0', 'Folder': '+', 'Mode': '0x416D'},
+            ]),
+            100,
+          ),
+          'octal symlink with leading 0': (
+            sevenZip([
+              {'Path': 'link', 'Size': '0', 'Mode': '0120777'},
+            ]),
+            100,
+          ),
+          'duplicate header key': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = gzip\nType = 7z'),
+            100,
+          ),
+          'duplicate entry key': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1', 'Encrypted': '+'},
+            ]).replaceFirst('Encrypted = +', 'Encrypted = +\nEncrypted = -'),
+            100,
+          ),
+          'malformed header missing space': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Type = 7z', 'Type = 7z\nWarnings =1'),
+            100,
+          ),
+          'malformed entry missing space': (
+            sevenZip([
+              {'Path': 'game.exe', 'Size': '1'},
+            ]).replaceFirst('Size = 1', 'Size = 1\nEncrypted =+'),
+            100,
+          ),
+          'folder plus numeric 0555 without S_IFDIR': (
+            sevenZip([
+              {'Path': 'ro', 'Size': '0', 'Folder': '+', 'Mode': '0555'},
+            ]),
+            100,
+          ),
+          'numeric mode above 0xFFFF': (
+            sevenZip([
+              {'Path': 'file', 'Size': '1', 'Mode': '0x181A4'},
+            ]),
+            100,
+          ),
+          'restrictive numeric mode preceding S_IFDIR': (
+            sevenZip([
+              {
+                'Path': 'ro',
+                'Size': '0',
+                'Attributes': '0555',
+                'Mode': '040755',
+              },
+            ]),
+            100,
+          ),
+          'excessive 7z fields': (
+            sevenZip([
+              {
+                'Path': 'f.bin',
+                'Size': '0',
+                for (var i = 0; i < 64; i++) 'K$i': 'v',
+              },
+            ]),
+            100,
+          ),
         };
         for (final entry in unsafeCases.entries) {
           expect(
             () => parseSevenZipListing(entry.value.$1, entry.value.$2),
             throwsFormatException,
             reason: entry.key,
+          );
+        }
+        // Expansion ratio cap enforced against archiveBytes.
+        expect(
+          () => parseSevenZipListing(
+            sevenZip([
+              {'Path': 'bomb.bin', 'Size': '${2 * 1024 * 1024}'},
+            ]),
+            10 * 1024 * 1024,
+            archiveBytes: 100,
+          ),
+          throwsFormatException,
+          reason: '7z expansion ratio exceeded',
+        );
+      },
+    );
+
+    test('extractArchive rejects overlapping ZIP central directory entries and ratio bombs', () async {
+      final body = Archive()
+        ..addFile(ArchiveFile.string('a.txt', 'hello world'));
+      final validBytes = ZipEncoder().encode(body);
+      // Duplicate the single central directory header under a second filename
+      // pointing to the exact same localHeaderOffset.
+      final eocd = validBytes.length - 22;
+      final cdSize = validBytes[eocd + 12] | (validBytes[eocd + 13] << 8);
+      final cdOffset = validBytes[eocd + 16] | (validBytes[eocd + 17] << 8);
+      final cd1 = validBytes.sublist(cdOffset, cdOffset + cdSize);
+      final cd2 = cd1.toList();
+      final nameIndex = cd2.length - 5; // 'a.txt'
+      cd2[nameIndex] = 'b'.codeUnitAt(0);
+      final forged = <int>[
+        ...validBytes.sublist(0, cdOffset),
+        ...cd1,
+        ...cd2,
+        ...validBytes.sublist(eocd),
+      ];
+      final newEocd = forged.length - 22;
+      final newCount = 2;
+      final newCdSize = cdSize * 2;
+      forged[newEocd + 8] = newCount & 0xff;
+      forged[newEocd + 9] = (newCount >> 8) & 0xff;
+      forged[newEocd + 10] = newCount & 0xff;
+      forged[newEocd + 11] = (newCount >> 8) & 0xff;
+      forged[newEocd + 12] = newCdSize & 0xff;
+      forged[newEocd + 13] = (newCdSize >> 8) & 0xff;
+      final badZip = await write('overlap.zip', '');
+      await badZip.writeAsBytes(forged);
+      final workspace = PatchWorkspace();
+      addTearDown(workspace.dispose);
+      await expectLater(workspace.extract(badZip.path), throwsFormatException);
+
+      // Local header compression method mismatch (CD=8 deflate, LH=14 lzma)
+      // and local encryption flag bit 0 must be rejected before decompression.
+      final mismatchedMethod = validBytes.toList();
+      mismatchedMethod[8] = 14;
+      mismatchedMethod[9] = 0;
+      final badMethodZip = await write('bad-method.zip', '');
+      await badMethodZip.writeAsBytes(mismatchedMethod);
+      await expectLater(
+        workspace.extract(badMethodZip.path),
+        throwsFormatException,
+      );
+
+      final encryptedLocal = validBytes.toList();
+      encryptedLocal[6] |= 1;
+      final badFlagZip = await write('bad-flag.zip', '');
+      await badFlagZip.writeAsBytes(encryptedLocal);
+      await expectLater(
+        workspace.extract(badFlagZip.path),
+        throwsFormatException,
+      );
+    });
+
+    test(
+      'extractArchive rejects spoofed extensions and arbitrary MZ files',
+      () async {
+        final spoofed7z = await write('fake.7z', 'not a real 7z archive');
+        final spoofedRar = await write('fake.rar', 'not a real rar archive');
+        final plainMz = await write('plain.exe', 'MZ\x90\x00not-an-installer');
+        final workspace = PatchWorkspace();
+        addTearDown(workspace.dispose);
+        for (final file in [spoofed7z, spoofedRar, plainMz]) {
+          await expectLater(
+            workspace.extract(file.path),
+            throwsFormatException,
+            reason: file.path,
           );
         }
       },
@@ -673,10 +940,24 @@ void main() {
  - "app/readme.txt" (12 B)
 ''';
       final entries = parseInnoListing(valid, 1024 + 12);
-      expect(entries.map((e) => (e.name, e.size, e.exactSize)), [
-        ('app/game.exe', 1024, false),
-        ('app/readme.txt', 12, true),
-      ]);
+      expect(
+        entries.map((e) => (e.name, e.size, e.exactSize, e.sizeTolerance)),
+        [('app/game.exe', 1024, false, 1024), ('app/readme.txt', 12, true, 0)],
+      );
+      expect(
+        () => parseInnoListing(
+          ' - "app/bomb.bin" (2 MiB)\n',
+          10 * 1024 * 1024,
+          archiveBytes: 100,
+        ),
+        throwsFormatException,
+        reason: 'inno expansion ratio exceeded',
+      );
+      expect(
+        () => parseInnoListing(' - "app/huge.bin" (1e300 TiB)\n', 1024),
+        throwsFormatException,
+        reason: 'inno finite float overflow rejected as FormatException',
+      );
 
       final unsafeCases = <String, (String, int)>{
         'traversal': (' - "../evil.exe" (10 B)\n', 100),

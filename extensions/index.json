@@ -70,7 +70,7 @@
       ],
       "authHost": "api.itch.io",
       "isAdult": false,
-      "sha256": "201f75f87580b9cc2571ffcc3681f9a16ccb9e56a0c5fe91782e8092ca87c046"
+      "sha256": "8f2abd69356165de73c2b6275921b2f32db313679fa7434fd62b4591d0ace84b"
     },
     {
       "id": "store-steam",
@@ -95,7 +95,7 @@
       ],
       "authHost": "www.gog.com",
       "isAdult": false,
-      "sha256": "c9e186428f95bbfff92fd1f2efbd93fd15c81a4d94fdbb6140c360064fc3b302"
+      "sha256": "4e2481731d7976f8650ff63fe10ae2d94ce02e478b545cafca7a4f64a9bde0b5"
     },
     {
       "id": "store-dlsite",
@@ -108,7 +108,7 @@
       ],
       "authHost": "www.dlsite.com",
       "isAdult": false,
-      "sha256": "082eded9167913e8018b6de12599af865e64ddf15f8bb40448d13dd428ee70a3"
+      "sha256": "06f78ad68a1dc019256a565e5153a70666862f436f3ba62c48e5ad794e2c03a2"
     },
     {
       "id": "store-denpasoft",
@@ -120,7 +120,7 @@
       ],
       "authHost": "denpasoft.com",
       "isAdult": true,
-      "sha256": "75027df1b29b1b7be9e5193f20e560342a65893e1ea32fb5a346c0f0ccff72bd"
+      "sha256": "3758c6b65c326f8d3043032d190cc59c3c93fbcff9e9a37b30680357407b81a9"
     },
     {
       "id": "store-jast",
@@ -132,7 +132,7 @@
       ],
       "authHost": "app.jastusa.com",
       "isAdult": false,
-      "sha256": "72621b88d84361536df4d775ceaba76f18d03eda3fad3ed9c02d4490fdec70ed"
+      "sha256": "cbb55a4adc6f9a74f19ffb2e8bbc094b86e4e73d1b0f1bac5b26294440b3709e"
     },
     {
       "id": "store-mangagamer",
@@ -143,8 +143,8 @@
         "www.mangagamer.com"
       ],
       "authHost": "www.mangagamer.com",
-      "isAdult": false,
-      "sha256": "93e7cdacca32f7e816625f0ec78a4fc71653e07eee963342df72123f29d4efcd"
+      "isAdult": true,
+      "sha256": "e4bbbd8b7a4b02f8fe8fa31efb62a399cde5eefe22148e3aef36225c58eadbd0"
     }
   ]
 }
