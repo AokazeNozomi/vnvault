@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as p;
 
+import 'manifest.dart';
 import 'runner.dart';
+import 'secret_store.dart';
 import 'store_account.dart';
+import 'store_catalog_cache.dart';
 import 'transport.dart';
 
 /// Only this known conflict is safe to expose as a rejected review.
@@ -30,7 +32,13 @@ class Extensions {
     this.standardOnly = true,
     this.secretKey,
     ProviderTransport? transport,
-  }) : _transport = transport ?? ProviderTransport();
+  }) : _transport = transport ?? ProviderTransport(),
+       _secrets = ExtensionSecretStore(root: root, secretKey: secretKey) {
+    _catalogCache = StoreCatalogCache(
+      secrets: _secrets,
+      standardOnly: standardOnly,
+    );
+  }
 
   static final instance = Extensions.fromEnvironment(Platform.environment);
 
@@ -77,31 +85,13 @@ class Extensions {
   final Directory root, bundled;
   final ExtensionWorker worker;
   final ProviderTransport _transport;
+  final ExtensionSecretStore _secrets;
+  late final StoreCatalogCache _catalogCache;
   final Set<String> repositories, allowedHosts;
   final bool standardOnly;
   final SecretKey? secretKey;
 
-  static final _id = RegExp(r'^(metadata|store)-[a-z][a-z0-9-]{0,53}$');
-  static final _hash = RegExp(r'^[a-f0-9]{64}$');
   final _busy = <String>{};
-
-  File _file(String id, String suffix) {
-    if (!_id.hasMatch(id)) throw const FormatException('Invalid extension ID');
-    return File(p.join(root.path, '$id.$suffix'));
-  }
-
-  Future<void> _persist(File file, Json data) async {
-    await root.create(recursive: true);
-    final temp = await root.createTemp('write-');
-    final staged = File(p.join(temp.path, 'metadata'));
-    try {
-      await staged.writeAsString(jsonEncode(data), flush: true);
-      await staged.rename(file.path);
-    } finally {
-      if (await staged.exists()) await staged.delete();
-      await temp.delete();
-    }
-  }
 
   Future<T> _locked<T>(String id, Future<T> Function() action) async {
     if (!_busy.add(id)) throw StateError('Extension is busy');
@@ -129,49 +119,12 @@ class Extensions {
     return _transport.read(uri, limit: 524288);
   }
 
-  Json _manifest(Json row, String url) {
-    final id = row['id'] as String;
-    final kind = row['kind'] as String;
-    final hosts = (row['hosts'] as List<dynamic>).cast<String>().toSet();
-    final authHost = row['authHost'] as String?;
-    if (!_id.hasMatch(id) ||
-        !{'metadata', 'store'}.contains(kind) ||
-        !id.startsWith('$kind-') ||
-        (row['name'] as String).length > 100 ||
-        !RegExp(r'^\d{1,6}\.\d{1,6}\.\d{1,6}$')
-            .hasMatch(row['version'] as String) ||
-        !_hash.hasMatch(row['sha256'] as String) ||
-        row['isAdult'] is! bool ||
-        hosts.length > 16 ||
-        (authHost != null && !hosts.contains(authHost)) ||
-        url != 'bundled' &&
-            (!repositories.contains(url) || !allowedHosts.containsAll(hosts))) {
-      throw const FormatException('Invalid or disallowed manifest');
-    }
-    for (final host in hosts) {
-      ProviderTransport.allow(Uri.https(host, ''), {host});
-    }
-    final metadata = <String, dynamic>{
-      for (final key in [
-        'id',
-        'name',
-        'kind',
-        'version',
-        'sha256',
-        'isAdult',
-        'hosts',
-        'authHost',
-      ])
-        key: row[key],
-      'repository': url,
-    };
-    // Bind the review to the normalized identity, permissions and source.
-    // Repositories cannot supply or override their own approval digest.
-    metadata['approval'] = sha256
-        .convert(utf8.encode(jsonEncode(metadata)))
-        .toString();
-    return metadata;
-  }
+  Json _manifest(Json row, String url) => parseExtensionManifest(
+    row,
+    url,
+    repositories: repositories,
+    allowedHosts: allowedHosts,
+  );
 
   Future<Json> repository(String url) async {
     final data = jsonDecode(await _fetch(url, 'index.json')) as Json;
@@ -192,7 +145,9 @@ class Extensions {
   }
 
   Future<Json> _load(String id) async {
-    final raw = jsonDecode(await _file(id, 'json').readAsString()) as Json;
+    final raw = jsonDecode(
+      await _secrets.extensionFile(id, 'json').readAsString(),
+    ) as Json;
     final metadata = _manifest(raw, raw['repository'] as String);
     if (metadata['id'] != id ||
         standardOnly && metadata['isAdult'] == true ||
@@ -209,47 +164,6 @@ class Extensions {
     };
   }
 
-  Future<void> _saveInstallation(File file, Json data) {
-    final random = Random.secure();
-    return _persist(file, {
-      ...data,
-      'generation': base64Url.encode(
-        List.generate(24, (_) => random.nextInt(256)),
-      ),
-    });
-  }
-
-  // A reviewed manifest alone cannot distinguish two installs of the same
-  // release. Include the server-generated generation and encrypted credential
-  // bytes, which change even when the same value is entered twice. Keep this
-  // marker separate from the stable authenticated data for stored secrets.
-  Future<({String revision, bool configured})> _review(Json data) async {
-    final file = _file(data['id'] as String, 'secret');
-    final type = await FileSystemEntity.type(file.path, followLinks: false);
-    final digest = switch (type) {
-      FileSystemEntityType.notFound => null,
-      FileSystemEntityType.file =>
-        (await sha256.bind(file.openRead()).first).toString(),
-      _ => throw StateError('Invalid extension credential file'),
-    };
-    final revision = sha256
-        .convert(
-          utf8.encode(
-            jsonEncode([
-              data['approval'],
-              data['generation'],
-              data['enabled'],
-              digest,
-            ]),
-          ),
-        )
-        .toString();
-    return (
-      revision: revision,
-      configured: digest != null && secretKey != null,
-    );
-  }
-
   Future<Json> catalog() async {
     final rows = <Json>[];
     if (await root.exists()) {
@@ -257,12 +171,12 @@ class Extensions {
         final name = p.basenameWithoutExtension(entry.path);
         if (entry is! File ||
             p.extension(entry.path) != '.json' ||
-            !_id.hasMatch(name)) {
+            !extensionIdPattern.hasMatch(name)) {
           continue;
         }
         try {
           final data = await _load(name);
-          final review = await _review(data);
+          final review = await _secrets.reviewInstallation(data);
           data.remove('source');
           data.remove('generation');
           data['revision'] = review.revision;
@@ -274,7 +188,7 @@ class Extensions {
               try {
                 final account = StoreAccount.parse(
                   data,
-                  (await _credential(data))!,
+                  (await _secrets.readCredential(data))!,
                   allowedHosts,
                 );
                 data['canMirror'] = account.purchases.values.any(
@@ -312,7 +226,7 @@ class Extensions {
     String? expectedApproval,
     String? expectedRevision,
   }) => _locked(id, () async {
-    final file = _file(id, 'json');
+    final file = _secrets.extensionFile(id, 'json');
     final index = await repository(url);
     final metadata = (index['extensions'] as List<Json>).singleWhere(
       (entry) => entry['id'] == id,
@@ -327,7 +241,8 @@ class Extensions {
     if (await file.exists()) {
       final old = await _load(id);
       if ((expectedApproval != null || expectedRevision != null) &&
-          expectedRevision != (await _review(old)).revision) {
+          expectedRevision !=
+              (await _secrets.reviewInstallation(old)).revision) {
         throw ExtensionReviewChanged();
       }
       if (old['repository'] != url || old['authHost'] != metadata['authHost']) {
@@ -343,7 +258,7 @@ class Extensions {
     if (sha256.convert(utf8.encode(source)).toString() != metadata['sha256']) {
       throw StateError('Extension digest mismatch');
     }
-    await _saveInstallation(file, {
+    await _secrets.saveInstallation(file, {
       ...metadata,
       'source': source,
       'enabled': enabled,
@@ -358,13 +273,14 @@ class Extensions {
     String? expectedRevision,
   ) async {
     if ((expectedApproval != null || expectedRevision != null) &&
-        !await _file(id, 'json').exists()) {
+        !await _secrets.extensionFile(id, 'json').exists()) {
       throw ExtensionReviewChanged();
     }
     final data = await _load(id);
     if ((expectedApproval != null || expectedRevision != null) &&
         (data['approval'] != expectedApproval ||
-            expectedRevision != (await _review(data)).revision)) {
+            expectedRevision !=
+                (await _secrets.reviewInstallation(data)).revision)) {
       throw ExtensionReviewChanged();
     }
     return data;
@@ -376,16 +292,15 @@ class Extensions {
     String? expectedApproval,
     String? expectedRevision,
   }) => _locked(id, () async {
-    final file = _file(id, 'json');
+    final file = _secrets.extensionFile(id, 'json');
     if (action == 'remove') {
       // An operator can still purge corrupt or policy-hidden files locally.
       // Remote administration always supplies a nonempty approval.
       if (expectedApproval != null || expectedRevision != null) {
         await _reviewed(id, expectedApproval, expectedRevision);
       }
-      final secret = _file(id, 'secret');
-      await _clearCache(id);
-      if (await secret.exists()) await secret.delete();
+      await _catalogCache.clear(id);
+      await _secrets.deleteCredential(id);
       if (await file.exists()) await file.delete();
       return;
     }
@@ -393,14 +308,11 @@ class Extensions {
       throw const FormatException('Unknown action');
     }
     final data = await _reviewed(id, expectedApproval, expectedRevision);
-    await _saveInstallation(file, {...data, 'enabled': action == 'enable'});
+    await _secrets.saveInstallation(file, {
+      ...data,
+      'enabled': action == 'enable',
+    });
   });
-
-  static final _cipher = AesGcm.with256bits();
-
-  List<int> _context(Json data) => utf8.encode(
-    jsonEncode([data['id'], data['repository'], data['authHost']]),
-  );
 
   Future<void> setCredential(
     String id,
@@ -409,17 +321,16 @@ class Extensions {
     String? expectedRevision,
   }) => _locked(id, () async {
     final data = await _reviewed(id, expectedApproval, expectedRevision);
-    final file = _file(id, 'secret');
     if (credential.isEmpty) {
       // A save followed by a clear must not restore an older empty revision.
-      await _saveInstallation(_file(id, 'json'), data);
-      await _clearCache(id);
-      if (await file.exists()) await file.delete();
+      await _secrets.saveInstallation(_secrets.extensionFile(id, 'json'), data);
+      await _catalogCache.clear(id);
+      await _secrets.deleteCredential(id);
       return;
     }
     if (secretKey == null) throw StateError('No extension secret key');
-    if (_metadataExport(data)) {
-      final rows = _metadataRows(credential);
+    if (isMetadataExportExtension(data)) {
+      final rows = parseMetadataExportRows(credential);
       final result = await worker.invoke(
         script: data['source'] as String,
         operation: 'validate',
@@ -444,63 +355,12 @@ class Extensions {
             !RegExp(r'^\d{17}:[a-zA-Z0-9]+$').hasMatch(credential)) {
       throw StateError('Credential unavailable');
     }
-    final box = await _cipher.encrypt(
-      utf8.encode(credential),
-      secretKey: secretKey!,
-      aad: _context(data),
+    await _secrets.writeCredential(
+      data,
+      credential,
+      beforePersist: () => _catalogCache.clear(id),
     );
-    await _clearCache(id);
-    await _persist(file, {'value': base64Encode(box.concatenation())});
   });
-
-  bool _metadataExport(Json data) =>
-      data['repository'] == 'bundled' &&
-      data['kind'] == 'metadata' &&
-      data['authHost'] == null &&
-      (data['hosts'] as List<dynamic>).isEmpty;
-
-  List<dynamic> _metadataRows(String credential) {
-    try {
-      if (utf8.encode(credential).length > 262144) {
-        throw const FormatException();
-      }
-      final rows = jsonDecode(credential) as List<dynamic>;
-      if (rows.length > 5000 || !rows.every((row) => row is Json)) {
-        throw const FormatException();
-      }
-      return rows;
-    } on Object {
-      throw const FormatException('Invalid metadata export');
-    }
-  }
-
-  Future<String?> _credential(Json data) async {
-    final id = data['id'] as String;
-    final file = _file(id, 'secret');
-    if (!await file.exists()) return null;
-    if (secretKey == null) throw StateError('No secret key');
-    final encrypted = jsonDecode(await file.readAsString()) as Json;
-    final box = SecretBox.fromConcatenation(
-      base64Decode(encrypted['value'] as String),
-      nonceLength: 12,
-      macLength: 16,
-    );
-    return utf8.decode(
-      await _cipher.decrypt(box, secretKey: secretKey!, aad: _context(data)),
-    );
-  }
-
-  String? _authorization(Json data, Uri uri, String? value) {
-    if (data['authHost'] != uri.host) return null;
-    if (value == null) return null;
-    final id = data['id'];
-    if (id == 'store-steam' && data['repository'] == 'bundled') {
-      return 'Steam ${value.split(':').last}';
-    }
-    return id == 'metadata-vndb' && data['repository'] == 'bundled'
-        ? 'Token $value'
-        : 'Bearer $value';
-  }
 
   Future<Json> invoke(String id, String operation, Json input) =>
       _locked(id, () async {
@@ -510,21 +370,15 @@ class Extensions {
         final data = await _load(id);
         if (data['kind'] == 'store' &&
             {'cached', 'refresh'}.contains(operation)) {
-          return _storeCatalog(
+          return _catalogCache.loadOrRefresh(
             data,
             operation == 'refresh',
             (input['page'] as int?) ?? 1,
+            run: (op, opInput) => _run(data, op, opInput),
           );
         }
         return _run(data, operation, input);
       });
-
-  Future<void> _clearCache(String id) async {
-    final cache = _file(id, 'purchases');
-    if (await cache.exists()) {
-      await cache.delete();
-    }
-  }
 
   bool _syncing = false;
 
@@ -573,108 +427,10 @@ class Extensions {
     }
   }
 
-  // Bind each cache to a specific provider, its current package, and policy.
-  // Never publish a partial sync or serve a snapshot for revoked credentials.
-  Future<Json> _storeCatalog(
-    Json data,
-    bool refresh,
-    Object page, {
-    String? requireProduct,
-  }) async {
-    final id = data['id'] as String;
-    if (page is! int ||
-        page < 1 ||
-        page > 100 ||
-        data['enabled'] != true ||
-        secretKey == null ||
-        await _credential(data) == null) {
-      throw StateError('Store unavailable');
-    }
-    final cache = _file(id, 'purchases');
-    final context = utf8.encode(
-      jsonEncode(['catalog', _context(data), data['approval'], standardOnly]),
-    );
-    final Json catalog;
-    final List<int> sealed;
-    if (refresh) {
-      final products = <String, Json>{};
-      var size = 0;
-      for (var cursor = 1; ; cursor++) {
-        final response = await _run(data, 'sync', {
-          'page': cursor,
-          'bulk': true,
-        });
-        final batch = (response['items'] as List<dynamic>).cast<Json>();
-        final previous = products.length;
-        for (final item in batch) {
-          final key = item['id'] as String;
-          size += utf8.encode(jsonEncode(item)).length;
-          if (size > ExtensionWorker.maxBytes ||
-              key.trim().isEmpty ||
-              (item['title'] as String).trim().isEmpty ||
-              (products.length >= 10000 && !products.containsKey(key))) {
-            throw StateError('Invalid or oversized catalog');
-          }
-          products[key] = item;
-        }
-        if (response['more'] == false) break;
-        // itch.io permits multiple keys per game and paginates until an
-        // empty page. A short or duplicate-only page can precede new keys.
-        final ownedKeys = data['repository'] == 'bundled' && id == 'store-itch';
-        final filteredPage =
-            data['repository'] == 'bundled' &&
-            id == 'store-gog' &&
-            standardOnly &&
-            batch.isEmpty;
-        if (response['more'] != true ||
-            cursor >= (ownedKeys ? 101 : 100) ||
-            (!ownedKeys && !filteredPage && previous == products.length)) {
-          throw StateError('Incomplete catalog');
-        }
-      }
-      catalog = {
-        'items': products.values.toList(),
-        'syncedAt': DateTime.now().toUtc().toIso8601String(),
-      };
-      final encrypted = await _cipher.encrypt(
-        utf8.encode(jsonEncode(catalog)),
-        secretKey: secretKey!,
-        aad: context,
-      );
-      sealed = encrypted.concatenation();
-      await _persist(cache, {'value': base64Encode(sealed)});
-    } else {
-      final value = jsonDecode(await cache.readAsString()) as Json;
-      sealed = base64Decode(value['value'] as String);
-      final box = SecretBox.fromConcatenation(
-        sealed,
-        nonceLength: 12,
-        macLength: 16,
-      );
-      final bytes = await _cipher.decrypt(
-        box,
-        secretKey: secretKey!,
-        aad: context,
-      );
-      catalog = jsonDecode(utf8.decode(bytes)) as Json;
-    }
-    final rows = catalog['items'] as List<dynamic>;
-    final selected = requireProduct == null
-        ? null
-        : rows.cast<Json>().singleWhere((row) => row['id'] == requireProduct);
-    return {
-      'selected': ?selected,
-      'items': rows.skip((page - 1) * 100).take(100).toList(),
-      'more': rows.length > page * 100,
-      'syncedAt': catalog['syncedAt'],
-      'snapshot': sha256.convert(sealed).toString(),
-    };
-  }
-
   Future<Json> _run(Json data, String operation, Json input) async {
     if (data['enabled'] != true) throw StateError('Extension disabled');
     final hosts = (data['hosts'] as List<dynamic>).cast<String>().toSet();
-    final credential = await _credential(data);
+    final credential = await _secrets.readCredential(data);
     final account = StoreAccount.supported(data) && credential != null
         ? StoreAccount.parse(data, credential, allowedHosts)
         : null;
@@ -693,7 +449,8 @@ class Extensions {
         ...input,
         'standardOnly': standardOnly,
         if (steam) 'steamId': token?.split(':').first,
-        if (_metadataExport(data)) 'records': _metadataRows(credential ?? '[]'),
+        if (isMetadataExportExtension(data))
+          'records': parseMetadataExportRows(credential ?? '[]'),
         if (account != null) ...{
           'owned': account.redacted(standardOnly: standardOnly),
           'exportOnly': token == null,
@@ -705,7 +462,7 @@ class Extensions {
         return _transport.read(
           uri,
           body: body,
-          authorization: _authorization(data, uri, token),
+          authorization: authorizationHeaderFor(data, uri, token),
         );
       },
     );
@@ -728,7 +485,7 @@ class Extensions {
         });
         final url = await _transport.resolveDownload(
           uri,
-          authorization: _authorization(data, uri, token)!,
+          authorization: authorizationHeaderFor(data, uri, token)!,
         );
         return {...product, 'url': url.toString(), 'type': 'https'};
       }
@@ -761,13 +518,14 @@ class Extensions {
     if (data['kind'] != 'store') throw StateError('Store required');
     // Check the exact reviewed catalog under the same lock as credential
     // lookup and staging. A refresh can reuse a product ID for other bytes.
-    if (snapshot.isEmpty || !await _file(id, 'purchases').exists()) {
+    if (snapshot.isEmpty || !await _catalogCache.exists(id)) {
       throw StateError('Catalog changed. Review purchases again.');
     }
-    final catalog = await _storeCatalog(
+    final catalog = await _catalogCache.loadOrRefresh(
       data,
       false,
       1,
+      run: (op, opInput) => _run(data, op, opInput),
       requireProduct: productId,
     );
     final product = catalog['selected'] as Json;
@@ -796,7 +554,11 @@ class Extensions {
       stage,
       authorization: approved
           ? null
-          : _authorization(data, uri, await _credential(data)),
+          : authorizationHeaderFor(
+              data,
+              uri,
+              await _secrets.readCredential(data),
+            ),
       cancelled: cancelled,
     );
   });
