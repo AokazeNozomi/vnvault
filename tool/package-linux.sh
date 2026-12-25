@@ -16,7 +16,11 @@ for element in appsrc appsink h264parse avdec_h264 opusdec videoconvert audiocon
   gst-inspect-1.0 "$element" >/dev/null
 done
 flutter pub get --enforce-lockfile
-flutter build linux --release --no-pub
+build_flags=()
+if [[ $app == vnvault && ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ ]]; then
+  build_flags+=("--dart-define=VNV_REVISION=$GITHUB_SHA")
+fi
+flutter build linux --release --no-pub "${build_flags[@]}"
 bundle=build/linux/x64/release/bundle
 for file in "$app" lib/libapp.so lib/libflutter_linux_gtk.so lib/libgstreamer_flutter_plugin.so lib/libflutter_webrtc_plugin.so lib/libwebrtc.so lib/libgamepads_linux_plugin.so data/icudtl.dat data/flutter_assets/AssetManifest.bin; do
   if [[ ! -s "$bundle/$file" ]]; then

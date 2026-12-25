@@ -31,7 +31,11 @@ try {
     if (!$env:FLUTTER_WEBRTC_LIBWEBRTC_DIR) {
         & (Join-Path $PSScriptRoot 'package-webrtc.ps1')
     }
-    & $Flutter build windows --release --no-pub
+    $buildFlags = @()
+    if ($env:GITHUB_SHA -cmatch '^[0-9a-f]{40}$') {
+        $buildFlags += "--dart-define=VNV_REVISION=$env:GITHUB_SHA"
+    }
+    & $Flutter build windows --release --no-pub @buildFlags
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 
     & (Join-Path $PSScriptRoot 'package-runtime.ps1') -Release 'build/windows/x64/runner/Release' `

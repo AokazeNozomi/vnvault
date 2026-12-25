@@ -48,7 +48,7 @@ jobs:
       - name: Run launcher tests
         id: launcher
         working-directory: apps/vnvault
-        run: flutter test --no-pub
+        run: flutter test --no-pub --dart-define=VNV_REVISION=${{ github.sha }}
       - name: Preserve mismatched synthetic library renders for inspection
         if: failure() && steps.launcher.outcome == 'failure'
         uses: actions/upload-artifact@v4

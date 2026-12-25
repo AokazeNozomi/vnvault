@@ -29,7 +29,7 @@ jobs:
         run: flutter pub get --enforce-lockfile --no-example
       - name: Check launcher, phone and tablet layouts on the macOS test runner
         id: launcher
-        run: flutter test --no-pub
+        run: flutter test --no-pub --dart-define=VNV_REVISION="$GITHUB_SHA"
       - name: Preserve mismatched synthetic library renders for inspection
         if: failure() && steps.launcher.outcome == 'failure'
         uses: actions/upload-artifact@v4
@@ -43,4 +43,4 @@ jobs:
       - name: Verify and extract GStreamer for iOS
         run: bash ios/prepare_gstreamer.sh
       - name: Compile without signing
-        run: flutter build ios --simulator --debug --no-codesign --no-pub
+        run: flutter build ios --simulator --debug --no-codesign --no-pub --dart-define=VNV_REVISION="$GITHUB_SHA"

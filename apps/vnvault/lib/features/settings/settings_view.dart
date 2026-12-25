@@ -10,6 +10,7 @@ import 'settings_controller.dart';
 class SettingsView extends ConsumerWidget {
   const SettingsView({super.key, required this.onDisconnect});
   final Future<void> Function() onDisconnect;
+  static const _revision = String.fromEnvironment('VNV_REVISION');
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -46,9 +47,24 @@ class SettingsView extends ConsumerWidget {
         );
     return ListView(
       children: [
-        Text(
-          context.t.settings,
-          style: Theme.of(context).textTheme.headlineMedium,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            Text(
+              context.t.settings,
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
+            if (RegExp(r'^[0-9a-f]{40}$').hasMatch(_revision))
+              Tooltip(
+                message: _revision,
+                child: Text(
+                  'VNVault · ${_revision.substring(0, 12)}',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+          ],
         ),
         ListTile(
           title: Text(server.origin.host),

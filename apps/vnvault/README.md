@@ -46,3 +46,9 @@ The app covers the window during [scene transitions](https://developer.apple.com
 ## Developer checks
 
 Run `dart run build_runner build` for Riverpod, Drift and settings mappers. Run `dart run slang` for translation changes, then `dart analyze --fatal-infos` and `flutter test`. Verify native playback, controller input, save consistency, process tree termination, sleep and storage unmount on each target device separately.
+
+To identify a CI build on a device, open **Settings** and compare the 12 characters beside VNVault with the beginning of the workflow commit. Hover or long-press for the full revision. To label a clean local build, add `--dart-define=VNV_REVISION="$(git rev-parse HEAD)"` to the Flutter build command. Unlabeled builds omit the revision. Check the archive digest separately before installation.
+
+The [library tests](test/launcher_test.dart) render a synthetic catalog at 390 × 800 and 1280 × 800 with the bundled Material Icons font. Flutter uses its test font for text. Compare failures in `test/failures/` with the reference images for the same operating system in `test/goldens/`. Windows and Linux expose local games. The macOS runner shows only the two streaming tabs. Font rasterization differs between macOS 26 (`macos/`) and macOS 27 (`macos27/`), so each version has its own exact comparisons.
+
+For an intentional layout change, use the Flutter version pinned in [desktop CI](../../.github/workflows/desktop.yml). From `apps/vnvault`, run `flutter test --no-pub --update-goldens test/launcher_test.dart` on each affected system, inspect both images, then rerun without `--update-goldens`. The desktop and iOS workflows retain mismatched library renders for three days.

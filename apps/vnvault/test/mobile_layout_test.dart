@@ -63,6 +63,14 @@ void main() {
           }
           await press(find.byTooltip('Settings'));
           await waitFor(find.text('example.invalid'));
+          const revision = String.fromEnvironment('VNV_REVISION');
+          if (RegExp(r'^[0-9a-f]{40}$').hasMatch(revision)) {
+            final build = find.text('VNVault · ${revision.substring(0, 12)}');
+            expect(build.hitTestable(), findsOneWidget);
+            expect(find.byTooltip(revision), findsOneWidget);
+          } else {
+            expect(find.textContaining('VNVault · '), findsNothing);
+          }
           if (visit == 0) await press(find.text('Reduce transparency'));
           final toggle = find.widgetWithText(
             SwitchListTile,
