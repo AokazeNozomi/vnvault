@@ -12,4 +12,5 @@ cleanup() {
   rm -rf -- "$root"
 }
 trap cleanup EXIT
+dart run tool/check_linux_sleep.dart
 dart run tool/check_linux_mount.dart

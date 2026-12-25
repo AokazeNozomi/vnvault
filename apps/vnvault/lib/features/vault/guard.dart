@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
-import 'package:dbus/dbus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -42,10 +40,7 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
   ];
   int _matched = 0;
   Duration? _lastKey;
-  DBusClient? _bus;
-  StreamSubscription<DBusSignal>? _signals;
   Timer? _timer;
-  bool _checking = false;
   bool _exiting = false;
   DateTime _lastTick = DateTime.now();
 
@@ -63,6 +58,7 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_changed);
+      _cancelWatch();
       unawaited(oldWidget.controller.lock().catchError((Object _) {}));
       widget.controller.addListener(_changed);
       _changed();
@@ -77,58 +73,29 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
     if (_timer != null) return;
     // Fallback after a suspend that delivered no lifecycle notification.
     _lastTick = DateTime.now();
+    var checking = false;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       final now = DateTime.now();
       if (now.difference(_lastTick).abs() > const Duration(seconds: 5)) {
         _lock();
-      } else if (!_checking) {
-        _checking = true;
+      } else if (!checking) {
+        checking = true;
         unawaited(
           widget.controller
               .checkStorage()
               .catchError((Object _) {})
-              .whenComplete(() => _checking = false),
+              .whenComplete(() => checking = false),
         );
       }
       _lastTick = now;
     });
-    if (Platform.isLinux && widget.controller.usesDesktopStorage) {
-      final bus = _bus = DBusClient.system();
-      _signals =
-          DBusSignalStream(
-            bus,
-            sender: 'org.freedesktop.login1',
-            path: DBusObjectPath('/org/freedesktop/login1'),
-            interface: 'org.freedesktop.login1.Manager',
-            name: 'PrepareForSleep',
-            signature: DBusSignature('b'),
-          ).listen(
-            (signal) {
-              if (_bus == bus && signal.values.first.asBoolean()) _lock();
-            },
-            onError: (Object _) {
-              if (_bus == bus) _lock();
-            },
-          );
-    }
   }
 
   void _cancelWatch() {
     _timer?.cancel();
     _timer = null;
-    final signals = _signals;
-    final bus = _bus;
-    _bus = null;
-    _signals = null;
-    unawaited(
-      () async {
-        try {
-          await signals?.cancel();
-        } finally {
-          await bus?.close();
-        }
-      }().catchError((Object _) {}),
-    );
+    _matched = 0;
+    _lastKey = null;
   }
 
   void _lock() {

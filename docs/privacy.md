@@ -152,7 +152,9 @@ session in a different runtime directory or namespace may remain undetected.
 
 On Linux, run `bash tool/test-linux-mount.sh` from the repository root after
 resolving dependencies. It requires a working FUSE device, gocryptfs,
-fusermount3 and mountpoint. The check creates a disposable encrypted
+fusermount3, mountpoint and dbus-daemon. The check starts a private bus
+to exercise sleep, wake, absent and disconnected login managers, and
+socket loss without suspending the computer. It creates a disposable encrypted
 directory, holds a file open during an unmount attempt, retries after closing
 it, rejects an incorrect password and verifies the contents after remount.
 It also removes and remounts the same volume under a different process
@@ -180,8 +182,16 @@ is cancelled if cleanup fails. After a crash, inspect the mount directly
 and release a leftover volume with the filesystem tool. VNVault refuses
 to adopt or release a pre-existing mount. Retry after removing it.
 
-Sleep handling uses Linux login1 signals plus a fallback that locks on
-a long scheduling gap. Desktop lifecycle events also trigger cleanup.
+On Linux, losing sleep notifications starts the same lock procedure as
+sleep itself. VNVault verifies the login1 service owner before mounting
+and watches it until lock. One second after each successful check it asks
+the same system bus connection to verify the owner again. A missing or
+replaced owner, a broken connection or a query without a reply for two
+seconds triggers cleanup. If the session
+closes immediately, check that login1 is running and the launcher can
+reach the system bus.
+
+Desktop lifecycle events and a long scheduling gap also trigger cleanup.
 The mount check runs periodically during use. It cannot prevent a write
 between manual removal and detection. Never unmount a live volume externally
 or remove its storage media. There is no guarantee of a completed unmount

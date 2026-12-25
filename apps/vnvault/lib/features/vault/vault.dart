@@ -7,6 +7,7 @@ import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
 import '../launcher/runtime.dart';
+import 'sleep_watch.dart';
 import 'storage.dart';
 
 export 'guard.dart';
@@ -25,6 +26,7 @@ class VaultController extends ChangeNotifier {
     required this.runtime,
     this.onBeforeUnmount,
     VaultStorage? storage,
+    this._watchSleep,
   }) : _storage = storage ?? DesktopVaultStorage() {
     if (!runtime.private) {
       throw ArgumentError('Use a dedicated private runtime');
@@ -33,6 +35,8 @@ class VaultController extends ChangeNotifier {
   final GameRuntime runtime;
   final Future<void> Function()? onBeforeUnmount;
   final VaultStorage _storage;
+  final SleepWatch Function(VoidCallback lock)? _watchSleep;
+  SleepWatch? _sleep;
   static bool get supported => DesktopVaultStorage.available;
   VaultSession? _session;
   VaultSession? get session => _session;
@@ -197,6 +201,19 @@ class VaultController extends ChangeNotifier {
     required bool initialize,
   }) async {
     try {
+      final watch =
+          _watchSleep ??
+          (Platform.isLinux && usesDesktopStorage ? SleepWatch.system : null);
+      if (watch != null) {
+        final sleep = _sleep = watch(() {
+          if (!_disposed && generation == _generation) {
+            unawaited(lock().catchError((Object _) {}));
+          }
+        });
+        if (!await sleep.ready || generation != _generation || _disposed) {
+          throw StateError('Sleep monitoring unavailable');
+        }
+      }
       if (!initialize && !await _storage.configured()) {
         throw StateError('Storage unconfigured');
       }
@@ -225,6 +242,7 @@ class VaultController extends ChangeNotifier {
       _session = created;
       return created;
     } catch (_) {
+      _stopSleepWatch();
       _failure = 'Could not open session';
       try {
         await _storage.unmount();
@@ -234,6 +252,11 @@ class VaultController extends ChangeNotifier {
       }
       throw StateError(_failure!);
     }
+  }
+
+  void _stopSleepWatch() {
+    _sleep?.dispose();
+    _sleep = null;
   }
 
   /// The UI and token disappear before awaiting outstanding I/O. Locking
@@ -247,6 +270,7 @@ class VaultController extends ChangeNotifier {
     final completion = Completer<void>();
     _closing = completion.future;
     ++_generation;
+    _stopSleepWatch();
     _session?._token = '';
     _draining ??= _session;
     _session = null;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:dbus/dbus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:vnvault/core/gamepad.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/vault/sleep_watch.dart';
 import 'package:vnvault/features/vault/storage.dart';
 import 'package:vnvault/features/vault/vault.dart';
 import 'package:vnvault/features/vault/windows_job.dart';
@@ -136,6 +138,83 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
     }
+  });
+
+  group('sleep protection before mount', () {
+    late StreamController<bool> preparing;
+    late Completer<String?> confirmOwner;
+
+    setUp(() {
+      preparing = StreamController<bool>.broadcast();
+      final owners = StreamController<DBusNameOwnerChangedEvent>.broadcast();
+      confirmOwner = Completer<String?>();
+      var queries = 0;
+      vault.dispose();
+      vault = VaultController(
+        runtime: runtime,
+        storage: disk,
+        watchSleep: (lock) => SleepWatch(
+          preparing: preparing.stream,
+          owners: owners.stream,
+          readOwner: () async {
+            if (++queries == 1) return ':1.3';
+            return confirmOwner.future;
+          },
+          disconnect: () async {
+            await owners.close();
+            await preparing.close();
+          },
+          lock: lock,
+        ),
+      );
+    });
+
+    test('offline startup never mounts with an unconfirmed manager', () async {
+      await File(p.join(temp.path, 'connection.json'))
+          .writeAsString('{"server":"https://library.invalid/"}');
+      final attempt = vault.unlockOffline(password);
+      await Future<void>.delayed(Duration.zero);
+      expect(preparing.hasListener, isTrue);
+      expect(vault.session, isNull);
+      expect(runtime.locked, isTrue);
+      expect(disk.events, isNot(contains('mount')));
+      confirmOwner.complete(null);
+      await expectLater(attempt, throwsStateError);
+      await vault.lock();
+      expect(disk.events, isNot(contains('mount')));
+      expect(vault.session, isNull);
+    });
+
+    test('manual lock cancels startup even without a reply', () async {
+      final attempt = vault.initialize(password, server: server, token: token);
+      final denied = expectLater(attempt, throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+      await vault.lock();
+      await denied;
+      confirmOwner.complete(':1.3');
+      expect(preparing.hasListener, isFalse);
+      expect(disk.events, isNot(contains('mount')));
+      expect(vault.session, isNull);
+    });
+
+    test('a verified session clears the token and unmounts on sleep', () async {
+      final opening = vault.initialize(password, server: server, token: token);
+      await Future<void>.delayed(Duration.zero);
+      expect(disk.events, isEmpty);
+      confirmOwner.complete(':1.3');
+      final session = await opening;
+      expect(session.token, token);
+      preparing.add(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(vault.session, session);
+      preparing.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(vault.session, isNull);
+      expect(session.token, isEmpty);
+      await vault.lock();
+      expect(disk.events, ['mount', 'unmount']);
+      expect(preparing.hasListener, isFalse);
+    });
   });
 
   test('disconnects before unmount and never writes the API token', () async {
