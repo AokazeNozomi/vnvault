@@ -1,4 +1,7 @@
 #include "player.h"
+#if defined(_WIN32) || defined(__linux__)
+#include "h264_color.h"
+#endif
 #include <atomic>
 #include <cstring>
 #include <unordered_map>
@@ -48,8 +51,12 @@ std::string Player::Start(bool audio, bool software, std::function<void()> notif
   std::string launch =
       "appsrc name=video is-live=true format=time do-timestamp=true "
       "caps=video/x-h264,stream-format=byte-stream,alignment=au "
-      "! h264parse ! ";
-  launch += decoder_;
+      "! h264parse ! "
+#if defined(_WIN32) || defined(__linux__)
+  // Ask h264parse to carry SPS changes in caps so we need no per-frame probe.
+      "video/x-h264,stream-format=avc,alignment=au ! "
+#endif
+      + std::string(decoder_) + " name=decoder";
   // Frame threading can retain the last dialogue screen until more video
   // arrives. Slice threading keeps work within each access unit.
   if (software) launch += " thread-type=slice";
@@ -76,6 +83,16 @@ std::string Player::Start(bool audio, bool software, std::function<void()> notif
     return TakeError(error);
   }
   video_ = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline_), "video"));
+#if defined(_WIN32) || defined(__linux__)
+  {
+    auto* decoder = gst_bin_get_by_name(GST_BIN(pipeline_), "decoder");
+    auto* input = gst_element_get_static_pad(decoder, "sink");
+    gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+                      RestoreH264Range, nullptr, nullptr);
+    gst_object_unref(input);
+    gst_object_unref(decoder);
+  }
+#endif
   if (audio) {
     audio_ = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline_), "audio"));
     auto* output = gst_bin_get_by_name(GST_BIN(pipeline_), "output");

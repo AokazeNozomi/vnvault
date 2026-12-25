@@ -10,7 +10,8 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
   echo 'Packaging requires Linux x86_64.' >&2
   exit 1
 fi
-pkg-config --exists gtk+-3.0 'gstreamer-1.0 >= 1.22' gstreamer-app-1.0 gstreamer-video-1.0
+pkg-config --exists gtk+-3.0 'gstreamer-1.0 >= 1.22' gstreamer-app-1.0 \
+  gstreamer-video-1.0 'gstreamer-codecparsers-1.0 >= 1.22'
 for element in appsrc appsink h264parse avdec_h264 opusdec videoconvert audioconvert audioresample; do
   gst-inspect-1.0 "$element" >/dev/null
 done

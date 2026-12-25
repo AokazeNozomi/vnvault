@@ -81,6 +81,20 @@ try {
     Write-Output "Testing with GStreamer $($spec.gstreamer) and $($spec.plugins.Count) release plugins."
     & flutter test --no-pub @targets -d windows --reporter expanded
     if ($LASTEXITCODE -ne 0) { throw 'Streaming integration test failed.' }
+    if ($Test -contains 'Playback') {
+        # Use the CMake binary selected by Flutter, even if another toolchain
+        # appears first on PATH. Keep the release plugin allowlist active.
+        $build = 'build/windows/x64'
+        $cache = Get-Content -LiteralPath "$build/CMakeCache.txt" -Encoding utf8
+        $cmake = ($cache | Where-Object { $_ -like 'CMAKE_COMMAND:INTERNAL=*' }) -replace '^CMAKE_COMMAND:INTERNAL=', ''
+        if (!$cmake -or !(Test-Path -LiteralPath $cmake -PathType Leaf)) {
+            throw 'Could not find the CMake executable selected by Flutter.'
+        }
+        & $cmake --build $build --config Debug --target gstreamer_color_test
+        if ($LASTEXITCODE -ne 0) { throw 'Color test build failed.' }
+        & "$build/native-tests/Debug/gstreamer_color_test.exe" 'assets/bars.h264'
+        if ($LASTEXITCODE -ne 0) { throw 'Decoded color range check failed.' }
+    }
     $passed = $true
 } finally {
     Pop-Location
