@@ -414,8 +414,20 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Conflict · '
 	String get conflictingSave => 'Conflict · ';
 
-	/// en: '$heading$date $files files · $bytes bytes'
-	String saveDescription({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} files · ${bytes} bytes';
+	/// en: '(one) {$n file} (other) {$n files}'
+	String saveFileCount({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n,
+		one: '${n} file',
+		other: '${n} files',
+	);
+
+	/// en: '(one) {$n byte} (other) {$n bytes}'
+	String saveByteCount({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n,
+		one: '${n} byte',
+		other: '${n} bytes',
+	);
+
+	/// en: '$heading$date $files · $bytes'
+	String saveDescription({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} · ${bytes}';
 
 	/// en: '$length min'
 	String durationMinutes({required Object length}) => '${length} min';
@@ -583,7 +595,9 @@ extension on Translations {
 			'protonPath' => 'Proton directory',
 			'currentSave' => 'Current · ',
 			'conflictingSave' => 'Conflict · ',
-			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} files · ${bytes} bytes',
+			'saveFileCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} file', other: '${n} files', ),
+			'saveByteCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} byte', other: '${n} bytes', ),
+			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} · ${bytes}',
 			'durationMinutes' => ({required Object length}) => '${length} min',
 			'numberedScreenshot' => ({required Object number}) => 'Screenshot ${number}',
 			'sessionSuspended' => 'Suspended',

@@ -8,13 +8,20 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:vnvault/app/home.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
+import 'package:vnvault/features/connections/connection_view.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
+import 'package:vnvault/features/launcher/launcher_view.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/library/details_view.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/features/work/work_repository.dart';
+import 'package:vnvault/i18n/strings.g.dart';
+import 'package:vnvault/main.dart' show VNVault;
 import 'package:vnvault_client/installer.dart';
 
 const _source = r'''
@@ -66,8 +73,27 @@ Future<String> _fixture(Directory library) async {
   return _digest(exe);
 }
 
-// Only the newly compiled fixture is eligible for CreateProcess. Enforce this
-// at the last possible point, after save synchronization and before launch.
+// Verify against the compiler output, independently of any server receipt.
+// Do not allow a downloaded DLL beside the approved executable.
+void _verifyProgram(Directory root, File file, String hash) {
+  expect(p.basename(file.path), 'game.exe');
+  expect(
+    p.isWithin(
+      root.resolveSymbolicLinksSync(),
+      file.resolveSymbolicLinksSync(),
+    ),
+    isTrue,
+  );
+  for (final entry in file.parent.listSync(followLinks: false)) {
+    expect(entry, isNot(isA<Link>()));
+    expect(
+      p.basename(entry.path),
+      isIn(['game.exe', 'edition.dat', '.vnvault-manifest.json', 'Saves']),
+    );
+  }
+  expect(sha256.convert(file.readAsBytesSync()).toString(), hash);
+}
+
 class _FixtureRuntime extends GameRuntime {
   _FixtureRuntime(this.profile, this.hash) : super(private: true) {
     enablePrivate(profile);
@@ -82,18 +108,12 @@ class _FixtureRuntime extends GameRuntime {
     required Directory prefix,
     LaunchProfile profile = const LaunchProfile(),
   }) async {
-    expect(executable, 'game.exe');
     expect(profile.arguments, isEmpty);
-    final path = await directory.resolveSymbolicLinks();
-    expect(p.isWithin(await this.profile.resolveSymbolicLinks(), path), isTrue);
-    await for (final entry in directory.list(followLinks: false)) {
-      expect(entry, isNot(isA<Link>()));
-      expect(
-        p.basename(entry.path),
-        isIn(['game.exe', 'edition.dat', '.vnvault-manifest.json', 'Saves']),
-      );
-    }
-    expect(await _digest(File(p.join(path, executable))), hash);
+    _verifyProgram(
+      this.profile,
+      File(p.join(directory.path, executable)),
+      hash,
+    );
     final game = await super.launch(
       directory: directory,
       executable: executable,
@@ -237,7 +257,7 @@ Future<Uri> _start(Directory library, String key) async {
   expect(address, matches(RegExp(r'^127\.0\.0\.1:\d+$')));
   final origin = Uri.parse('http://$address/');
   expect(origin.port, isNot(8080));
-  final client = HttpClient()..findProxy = (_) => 'DIRECT';
+  final client = _Loopback(origin).createHttpClient(null);
   try {
     await _ready(() async {
       try {
@@ -274,20 +294,36 @@ class _Loopback extends HttpOverrides {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+  late String hash, key;
+  late Uri origin;
+  late List<String> paths;
+  setUp(() async {
+    // The wrapper points Windows profile paths into this temporary project.
+    // Never use a real desktop profile when exercising the production UI.
+    final profile = Platform.environment['USERPROFILE'];
+    if (profile == null ||
+        !p.equals(profile, p.join(Directory.current.path, 'profile')) ||
+        !p.basename(Directory.current.path).startsWith('vnv-launch-')) {
+      fail('Run through tool/check-windows-launch.ps1');
+    }
+    root = await Directory.systemTemp.createTemp('fixture-');
+    addTearDown(() => root.delete(recursive: true));
+    final library = Directory(p.join(root.path, 'source'));
+    hash = await _fixture(library);
+    key = _secret();
+    origin = await _start(library, key);
+    final guard = _Loopback(origin);
+    paths = guard.paths;
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = guard;
+    addTearDown(() => HttpOverrides.global = previous);
+  });
+
   test(
     'verified install, native play, patch, offline rollback and save recovery',
     () async {
-      final root = await Directory.systemTemp.createTemp('fixture-');
-      addTearDown(() => root.delete(recursive: true));
-      final library = Directory(p.join(root.path, 'source'));
-      final hash = await _fixture(library);
-      final key = _secret();
-      final origin = await _start(library, key);
-      final guard = _Loopback(origin);
-      final paths = guard.paths;
-      final previous = HttpOverrides.current;
-      HttpOverrides.global = guard;
-      addTearDown(() => HttpOverrides.global = previous);
       const id = 1;
 
       Future<void> session(
@@ -424,6 +460,190 @@ void main() {
       });
     },
     timeout: const Timeout(Duration(minutes: 4)),
+    skip: !Platform.isWindows,
+  );
+
+  testWidgets(
+    'connect, install, play, patch, restore and roll back through launcher controls',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final support = Directory(p.join(root.path, 'screen'))..createSync();
+
+      // The test binding advances animation time. Real sockets, SQLite and
+      // Windows process handles also need turns of the actual event loop.
+      Future<void> pump([int frames = 1]) async {
+        for (var i = 0; i < frames; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 45));
+          final Object? error = tester.takeException();
+          if (error != null) throw error;
+        }
+      }
+
+      Future<void> wait(String what, bool Function() ready) async {
+        final elapsed = Stopwatch()..start();
+        while (!ready()) {
+          if (elapsed.elapsed > const Duration(seconds: 45)) {
+            fail('Timed out waiting for $what');
+          }
+          await pump();
+        }
+      }
+
+      Future<void> see(String label) =>
+          wait(label, () => find.text(label).evaluate().isNotEmpty);
+      Future<void> tap(Finder control) async {
+        await tester.ensureVisible(control);
+        await tester.pump(const Duration(milliseconds: 90));
+        await tester.tap(control);
+        await pump(2);
+      }
+
+      Future<void> press(String label) async {
+        await see(label);
+        // Confirmation dialogs can repeat their title on the action.
+        await tap(find.text(label).last);
+      }
+
+      Future<void> idle() => wait(
+        'launcher action',
+        () => find.byType(LinearProgressIndicator).evaluate().isEmpty,
+      );
+      Future<void> openTile() async {
+        await see('Synthetic');
+        await tap(
+          find
+              .descendant(
+                of: find.byType(GridView),
+                matching: find.byType(InkWell),
+              )
+              .first,
+        );
+        await pump(10);
+        expect(find.byType(DetailsView), findsOneWidget);
+      }
+
+      String? slot(File file) {
+        final save = File(p.join(file.parent.path, 'Saves', 'slot01.dat'));
+        return save.existsSync() ? save.readAsStringSync() : null;
+      }
+
+      // Read the selected release, never drive an action through a controller.
+      Future<File> verify(String edition, String? expected) async {
+        final context = tester.element(find.byType(LauncherView));
+        final connection = ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(connectionProvider);
+        final file = await tester.runAsync(
+          () => connection.installer.executable(1),
+        );
+        if (file == null) fail('No verified fixture release');
+        _verifyProgram(support, file, hash);
+        expect(
+          File(p.join(file.parent.path, 'edition.dat')).readAsStringSync(),
+          edition,
+        );
+        expect(slot(file), expected);
+        return file;
+      }
+
+      Future<void> play(String edition, String? before, String after) async {
+        await idle();
+        await see('Play');
+        final control = find.text('Play');
+        await tester.ensureVisible(control);
+        await tester.pump(const Duration(milliseconds: 60));
+        final file = await verify(edition, before);
+        await tester.tap(control);
+        await pump(3);
+        await wait('native save $after', () => slot(file) == after);
+        await idle();
+        await verify(edition, after);
+        expect(find.textContaining('Operation failed.'), findsNothing);
+      }
+
+      try {
+        await tester.pumpWidget(
+          TranslationProvider(child: VNVault(support: support)),
+        );
+        await see('Connect');
+        expect(find.byType(ConnectForm), findsOneWidget);
+        await tester.enterText(find.byType(TextField).first, origin.toString());
+        await tester.enterText(find.byType(TextField).last, key);
+        await press('Connect');
+        await see('Library');
+        expect(find.byType(Home), findsOneWidget);
+        await see('Synthetic');
+        await tester.enterText(find.byType(TextField).first, 'absent-title');
+        await see('No matches');
+        await tester.enterText(find.byType(TextField).first, 'Synth');
+        await openTile();
+        await press('Install');
+        await see('Play');
+        await play('A', null, 'A');
+
+        await press('Patches');
+        await see('second');
+        await pump(7);
+        await press('second');
+        await pump(8);
+        await play('B', 'A', 'AB');
+
+        await press('Saves');
+        await see('Keep local version and upload');
+        await pump(8);
+        // The snapshot byte count includes archive framing.
+        final summary = RegExp(r'\b1 files? · \d+ bytes?$');
+        expect(find.textContaining(summary), findsNWidgets(2));
+        expect(find.textContaining('Current · '), findsOneWidget);
+        final old = find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              (widget.data ?? '').contains(summary) &&
+              !(widget.data ?? '').contains('Current · '),
+        );
+        await tap(old);
+        await see('Restore saves');
+        await pump(8);
+        await press('Restore saves');
+        await pump(12);
+        await idle();
+        expect(find.text('Saves synchronized.'), findsOneWidget);
+        await verify('B', 'A');
+
+        await press('Roll back');
+        await see('Return to the previous installation?');
+        await pump(8);
+        await press('Roll back');
+        await pump(9);
+        await idle();
+        await verify('A', 'A');
+        await press('Back');
+        await pump(11);
+        await tap(find.byTooltip('Installed'));
+        await see('Synthetic');
+        await tap(find.byTooltip('Settings'));
+        await press('Disconnect');
+        await see('Open a library');
+        await pump(8);
+        final count = paths.length;
+        await press('Open offline');
+        await openTile();
+        await verify('A', 'A');
+        expect(find.text('Saves'), findsNothing);
+        expect(paths, hasLength(count));
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await pump(16);
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 6)),
     skip: !Platform.isWindows,
   );
 }

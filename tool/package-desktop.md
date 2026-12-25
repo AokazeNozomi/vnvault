@@ -49,7 +49,9 @@ This check builds its own Win32 program and verifies its digest before each
 launch. It drives the transfer queue, game runtime, overlay patch, offline
 restart, rollback, save sync and second-profile restore through a temporary
 loopback gateway. It uses an isolated test project and no personal library.
-It exercises the launcher services separately from the packaged window.
+It also drives the Flutter screens with synthetic input, including search,
+install, play, patch selection, save restore, rollback and offline reopen.
+The ZIP startup check covers the packaged window separately.
 
 Check `apps/vnvault/build/packages/vnvault-windows-x64.zip` and its
 `.sha256` file. Extract the entire archive, install the x64 Visual C++
@@ -71,7 +73,8 @@ transitive DLLs, source digest and license pins when upgrading the SDK.
 
 The [workflow](../.github/workflows/desktop.yml) lists Ubuntu 24.04 packages.
 The build needs Clang, GTK 3 headers, CMake, Ninja, pkg-config, GStreamer
-1.22 or newer with the base developer headers, the GStreamer tools, base,
+1.22 or newer with the base and codec parser development headers
+(`libgstreamer-plugins-bad1.0-dev` on Ubuntu), the GStreamer tools, base,
 good, bad and libav plugins. Run the script from the repository root.
 
 ```sh
@@ -85,6 +88,16 @@ The startup check uses Xvfb, Xauth, D-Bus, xwininfo and software OpenGL.
 It checks the archive digest and waits for the first Flutter frame in an
 isolated home directory. It does not need a library or account. The workflow
 also runs the separate [encrypted storage check](../docs/privacy.md#lock-and-recovery).
+
+The native test checks H.264 range metadata and black and white levels in
+the decoded texture. Run from the repository root after building. CI uses
+`--software-only`. Omit the flag to exercise both software and VA-API.
+
+```sh
+build=apps/vnvault/build/linux/x64/release
+cmake --build "$build" --target gstreamer_color_test
+"$build/native-tests/gstreamer_color_test" apps/stream_probe/assets/bars.h264 --software-only
+```
 
 Extract the archive in an empty directory, preserving permissions, and run
 `./vnvault` on a configured Linux desktop. Keep the AOT-compiled

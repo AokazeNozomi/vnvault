@@ -3,7 +3,8 @@
 # the workspace's resolved packages and verified SQLite asset.
 # Example invocation from the repository root
 # ./tool/check-windows-launch.ps1 -Image vnvault:local
-# No pub get, image pulls, registry credentials or real endpoint arguments.
+# Runs both the service checks and the headless Flutter controls on fresh
+# databases. No pub get, image pulls, credentials or real endpoint arguments.
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^vnvault:[a-zA-Z0-9][a-zA-Z0-9_.-]*$')]
@@ -25,10 +26,20 @@ if (!$sqlite.Count) { throw 'A cached Windows Flutter test build of SQLite is re
 # Running in the checkout could replace sqlite3.dll while another test uses it.
 $root = [IO.Directory]::CreateTempSubdirectory('vnv-launch-').FullName
 $original = Get-Location
+$profileRoot = Join-Path $root 'profile'
 $settings = @{
     TEMP = $root
     TMP = $root
     TMPDIR = $root
+    PUB_CACHE = $env:PUB_CACHE ?? (Join-Path $env:LOCALAPPDATA 'Pub/Cache')
+    USERPROFILE = $profileRoot
+    USERNAME = 'Synthetic'
+    HOME = $profileRoot
+    HOMEDRIVE = [IO.Path]::GetPathRoot($profileRoot).TrimEnd('\')
+    HOMEPATH = $profileRoot.Substring(2)
+    LOCALAPPDATA = Join-Path $profileRoot 'Local'
+    APPDATA = Join-Path $profileRoot 'Roaming'
+    DOCKER_CONFIG = Join-Path $profileRoot 'docker'
     CI = 'true'
     FLUTTER_SUPPRESS_ANALYTICS = 'true'
     DART_SUPPRESS_ANALYTICS = 'true'
@@ -40,6 +51,7 @@ $settings = @{
 }
 $previous = @{}
 try {
+    [void](New-Item -ItemType Directory -Path $settings.LOCALAPPDATA, $settings.APPDATA, $settings.DOCKER_CONFIG)
     foreach ($key in $settings.Keys) {
         $previous[$key] = [Environment]::GetEnvironmentVariable($key)
         [Environment]::SetEnvironmentVariable($key, $settings[$key])

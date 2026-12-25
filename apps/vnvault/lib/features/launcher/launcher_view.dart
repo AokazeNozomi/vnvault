@@ -286,8 +286,8 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
               ? context.t.conflictingSave
               : '',
           date: item.createdAt.toLocal(),
-          files: item.files,
-          bytes: item.bytes,
+          files: context.t.saveFileCount(n: item.files),
+          bytes: context.t.saveByteCount(n: item.bytes),
         ),
     });
     if (selected == null || !mounted) return;

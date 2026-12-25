@@ -162,7 +162,13 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get protonPath => 'Proton のディレクトリ';
 	@override String get currentSave => '最新版 · ';
 	@override String get conflictingSave => '競合 · ';
-	@override String saveDescription({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} ファイル · ${bytes} バイト';
+	@override String saveFileCount({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n,
+		other: '${n} ファイル',
+	);
+	@override String saveByteCount({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n,
+		other: '${n} バイト',
+	);
+	@override String saveDescription({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} · ${bytes}';
 	@override String durationMinutes({required Object length}) => '${length}分';
 	@override String numberedScreenshot({required Object number}) => 'スクリーンショット ${number}';
 	@override String get sessionSuspended => '一時停止中';
@@ -308,7 +314,9 @@ extension on TranslationsJa {
 			'protonPath' => 'Proton のディレクトリ',
 			'currentSave' => '最新版 · ',
 			'conflictingSave' => '競合 · ',
-			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} ファイル · ${bytes} バイト',
+			'saveFileCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n, other: '${n} ファイル', ),
+			'saveByteCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n, other: '${n} バイト', ),
+			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} · ${bytes}',
 			'durationMinutes' => ({required Object length}) => '${length}分',
 			'numberedScreenshot' => ({required Object number}) => 'スクリーンショット ${number}',
 			'sessionSuspended' => '一時停止中',
