@@ -1313,6 +1313,7 @@ void main() {
           : File(p.join(temp.path, uri.path.substring(1))).readAsString();
       final manager = build(sources);
       await manager.install(trusted, extId);
+      await manager.setCredential(extId, 'token');
       final cat = await manager.invoke(extId, 'refresh', {});
       await expectLater(
         manager.download(extId, '1', temp, snapshot: cat['snapshot'] as String),
@@ -1490,6 +1491,7 @@ void main() {
         : File(p.join(temp.path, uri.path.substring(1))).readAsString();
     final manager = build(sources);
     await manager.install(trusted, extId);
+    await manager.setCredential(extId, 'token');
     final res = await manager.invoke(extId, 'refresh', {});
     expect((res['items'] as List<dynamic>).cast<Json>().map((r) => r['id']), [
       '3',
@@ -1744,7 +1746,7 @@ void main() {
       expect(jsonEncode(snapshot), isNot(contains('hidden')));
       final uploads = await manager.invoke(store, 'uploads', {'id': '1'});
       expect(uploads['items'], [
-        {'id': '234', 'title': 'book.zip', 'size': 3},
+        {'id': '234', 'title': 'book.zip', 'size': 3, 'canDownload': false},
       ]);
       Future<File> download(String id) => manager.download(
         store,
@@ -1826,7 +1828,10 @@ void main() {
       const store = 'store-gog';
       final standard = build(sources, standardOnly: true);
       await standard.install('bundled', store);
-      await standard.setCredential(store, jsonEncode({'token': 'private'}));
+      await standard.setCredential(
+        store,
+        jsonEncode({'token': 'private', 'purchases': <Json>[]}),
+      );
       http.route = (uri, _) async {
         if (uri.path.startsWith('/account/gameDetails/')) {
           return jsonEncode({
