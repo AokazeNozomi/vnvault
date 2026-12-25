@@ -86,6 +86,7 @@ void main() {
       server.listen((request) async {
         if (request.uri.path == '/large') {
           request.response.contentLength = ArtworkClient.maxBytes + 1;
+          request.response.add([0]);
           await request.response.flush();
           return;
         }

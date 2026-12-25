@@ -16,11 +16,13 @@ Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a 
 
 See [Linux and Steam Deck setup](../../docs/linux.md) for per-game prefixes, Japanese text and video troubleshooting.
 
+When the runtime supplies logical gamepad buttons, use the shoulders to change sections, X to focus search and Y to switch layouts. Use A to select and B to go back. With Steam Input you can map directions to the arrow keys, confirm to Enter and back to Escape. Submitting a search moves focus to the first match. Open the on-screen keyboard through the device when needed.
+
 - Install adds a resumable task. Downloads lists pending and paused tasks. Retry after resolving an error. Patches applies a server-provided overlay to a new revision. Roll back selects the previous installed revision.
 - Play runs the local game on desktop. Linux needs a working UMU and Proton or Wine environment. Adjust the runtime settings before launch. Closing a running local game by locking can lose unsaved progress.
 - Save locations lets you add game-relative folders or choose a trusted Ludusavi manifest and enter the exact game name. Review the matched rules before saving. On Windows, registry sync requires explicit approval of named values. See [Save synchronization](../../docs/saves.md) for limitations and conflict recovery.
 - In a standard profile, Installed offers a separate button for reading installed Steam games and opening them with Steam. VNVault does not edit the Steam library.
-- Stream starts a game on an available host. Close the player to detach or press Shift+Escape. The library shows Resume for the first suspended game it can match. Open a title and select Stream to see other sessions or stop a game. Taking over a running or connecting session requires confirmation. If the session changes, refresh the library and try again.
+- Stream starts a game on an available host. Close the player, press Select or use Shift+Escape to detach, including while the decoder is starting. The library shows Resume for the first suspended game it can match. Open a title and select Stream to see other sessions or stop a game. Taking over a running or connecting session requires confirmation. If the session changes, refresh the library and try again.
 - Choose WebRTC only if the host is configured for that transport. WebSocket playback uses native GStreamer. Use software decoding if the local hardware decoder is unavailable.
 
 ## Experimental iPhone and iPad build

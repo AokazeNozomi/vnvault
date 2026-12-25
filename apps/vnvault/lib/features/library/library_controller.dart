@@ -44,7 +44,10 @@ class Library extends _$Library {
     return result;
   }
 
-  Future<void> refresh({bool local = false}) async {
+  Future<void> refresh({
+    bool local = false,
+    bool metadataRefresh = false,
+  }) async {
     final server = ref.read(connectionProvider);
     final previous = state.asData?.value;
     if (previous == null || server.closed) return;
@@ -63,6 +66,9 @@ class Library extends _$Library {
       await server.track(() async {
         var stale = previous.stale;
         if (!local && server.online) {
+          // Invalidate work started for the old match before taking a cache
+          // snapshot. A late response must not overwrite a new catalog.
+          _revision++;
           final cached = {
             for (final t in await server.database.all()) t.entry: t,
           };
@@ -74,13 +80,20 @@ class Library extends _$Library {
             for (final item in page) {
               final id = item.id!;
               final old = cached[id];
+              final cachedDetails = Novel.decode(old?.metadata);
               final metadata =
                   old?.folder == item.folder &&
-                      Novel.decode(old?.metadata)['id'] == item.vndbId
+                      cachedDetails['id'] == item.vndbId
                   ? old?.metadata
                   : null;
-              if (item.vndbId != null &&
-                  (metadata == null || Novel.decode(metadata).length < 2)) {
+              // A reviewed cover can exist without a VNDB match. It also
+              // accompanies the ID-only fallback when the provider is busy.
+              final partial =
+                  item.vndbId != null &&
+                  !cachedDetails.keys.any(
+                    (k) => k != 'id' && k != 'reviewedCover',
+                  );
+              if (metadataRefresh || metadata == null || partial) {
                 missing.add(id);
               }
               titles.add(
@@ -100,13 +113,14 @@ class Library extends _$Library {
             if (titles.length > 1000000) throw StateError('Library page limit');
           }
           if (server.closed) return;
+          _revision++;
           await server.database.replaceTitles(titles);
           stale = false;
         }
         final novels = await _read(server);
         if (!local && ref.mounted && server.online) {
           unawaited(
-            _hydrate(novels.where((n) => missing.contains(n.id)), ++_revision),
+            _hydrate(novels.where((n) => missing.contains(n.id)), _revision),
           );
         }
         if (ref.mounted) {
@@ -131,7 +145,7 @@ class Library extends _$Library {
   }
 
   Future<void> _hydrate(Iterable<Novel> missing, int revision) async {
-    // A persisted null record is retried after the next catalog refresh.
+    var failures = 0;
     for (final novel in missing) {
       if (!ref.mounted ||
           revision != _revision ||
@@ -140,21 +154,33 @@ class Library extends _$Library {
       }
       try {
         await details(novel);
+        failures = 0;
       } on Object {
-        break;
+        // Skip a single bad record, but stop sending requests during an
+        // outage. Missing entries are retried by the next catalog refresh.
+        if (++failures >= 3) return;
       }
     }
   }
 
   Future<Fields> details(Novel novel) async {
     final server = ref.read(connectionProvider);
+    final revision = _revision;
     if (!server.online) return novel.metadata;
     return server.track(() async {
       final json = await server.client.library.details(novel.id);
       final details = Novel.decode(json);
-      if (!server.closed && ref.mounted) {
+      if (server.closed || !ref.mounted || revision != _revision) {
+        return details;
+      }
+      final listed = state.asData?.value.novels
+          .where((entry) => entry.id == novel.id)
+          .firstOrNull;
+      if (listed?.folder == novel.folder &&
+          listed?.metadata['id'] == novel.metadata['id'] &&
+          details['id'] == novel.metadata['id']) {
         await server.database.updateMetadata(novel.id, json);
-        if (!ref.mounted) return details;
+        if (!ref.mounted || revision != _revision) return details;
         final catalog = state.asData?.value;
         if (catalog != null && ref.mounted) {
           final titles = [

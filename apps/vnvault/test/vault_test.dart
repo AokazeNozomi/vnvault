@@ -438,6 +438,28 @@ void main() {
   }, skip: !Platform.isWindows);
 
   test(
+    'prefix must be relative to the verified mount even when it does not exist',
+    () async {
+      final folder = await Directory(p.join(temp.path, 'root')).create();
+      final install = await Directory(p.join(folder.path, 'game')).create();
+      await File(p.join(install.path, 'game.exe')).create();
+      runtime.enablePrivate(folder);
+      final outside = Directory(p.join(temp.path, 'unrelated', 'prefix'));
+      await expectLater(
+        runtime.launch(
+          directory: install,
+          executable: 'game.exe',
+          prefix: outside,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await outside.exists(), isFalse);
+      await runtime.stopAll();
+    },
+    skip: !(Platform.isWindows || Platform.isLinux),
+  );
+
+  test(
     'private Windows child sees only redirected profile and temp paths',
     () async {
       final executable = p.join(

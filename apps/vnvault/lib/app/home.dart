@@ -41,10 +41,12 @@ class _HomeState extends ConsumerState<Home> {
       2 => const WorkView(),
       _ => SettingsView(onDisconnect: widget.onDisconnect),
     };
-    final availableHeight = MediaQuery.sizeOf(context).height -
+    final availableHeight =
+        MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).vertical -
         MediaQuery.viewInsetsOf(context).vertical;
-    final fullSidebar = spec.usesSidebar && availableHeight >= 218 + tabs.length * 54;
+    final fullSidebar =
+        spec.usesSidebar && availableHeight >= 218 + tabs.length * 54;
     final navigation = GlassContainer(
       tintColor: const Color(0xb7131d31),
       padding: const EdgeInsets.all(8),
@@ -123,16 +125,24 @@ class _HomeState extends ConsumerState<Home> {
                 padding: EdgeInsets.all(spec.usesSidebar ? 24 : 12),
                 // Retain the same element and child positions when rotating.
                 // Replacing Row with Column discards search, focus and scroll.
-                child: Flex(
-                  direction: spec.usesSidebar ? Axis.horizontal : Axis.vertical,
-                  verticalDirection: spec.usesSidebar
-                      ? VerticalDirection.down
-                      : VerticalDirection.up,
-                  children: [
-                    navigation,
-                    const SizedBox(width: 26, height: 10),
-                    Expanded(child: content),
-                  ],
+                // Keep shoulder shortcuts active even when the new tab has
+                // no controls. Give each tab a fresh initial focus on entry.
+                child: FocusScope(
+                  key: ValueKey(_index),
+                  autofocus: true,
+                  child: Flex(
+                    direction: spec.usesSidebar
+                        ? Axis.horizontal
+                        : Axis.vertical,
+                    verticalDirection: spec.usesSidebar
+                        ? VerticalDirection.down
+                        : VerticalDirection.up,
+                    children: [
+                      navigation,
+                      const SizedBox(width: 26, height: 10),
+                      Expanded(child: content),
+                    ],
+                  ),
                 ),
               ),
             ),

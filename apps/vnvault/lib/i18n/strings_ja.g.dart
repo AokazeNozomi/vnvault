@@ -169,6 +169,7 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get sessionRunning => 'プレイ中';
 	@override String get sessionWaiting => '接続待ち';
 	@override String get sessionClosing => 'セッションを終了しています…';
+	@override String get sessionInUse => '別のセッションが開いたままの可能性があります。端末を共有する前に、そのセッションを閉じて再試行してください。';
 	@override String get sessionCleanupFailed => 'セッションを終了できませんでした。ファイルにアクセスできる状態かもしれません。使用中のアプリを閉じて再試行してから、端末を共有してください。';
 	@override String get takeOver => '引き継ぐ';
 	@override String takeOverPrompt({required Object host}) => '${host} に接続すると現在の接続が切断されます。引き継ぎますか？';
@@ -314,6 +315,7 @@ extension on TranslationsJa {
 			'sessionRunning' => 'プレイ中',
 			'sessionWaiting' => '接続待ち',
 			'sessionClosing' => 'セッションを終了しています…',
+			'sessionInUse' => '別のセッションが開いたままの可能性があります。端末を共有する前に、そのセッションを閉じて再試行してください。',
 			'sessionCleanupFailed' => 'セッションを終了できませんでした。ファイルにアクセスできる状態かもしれません。使用中のアプリを閉じて再試行してから、端末を共有してください。',
 			'takeOver' => '引き継ぐ',
 			'takeOverPrompt' => ({required Object host}) => '${host} に接続すると現在の接続が切断されます。引き継ぎますか？',

@@ -68,7 +68,12 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
               .toList()
         : <Uri>[];
     final poster = online ? artwork(meta['image'], prefs) : null;
-    final cover = poster == null ? null : connection.artwork.image(poster);
+    final reviewed = novel.reviewedCover(prefs);
+    final cover = reviewed != null
+        ? MemoryImage(reviewed)
+        : poster == null
+        ? null
+        : connection.artwork.image(poster);
     String description(Object? value) {
       final text = label(value);
       if (prefs.spoiler == 2) return text;
@@ -168,13 +173,18 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           ),
       ],
     );
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.gameButtonB): Navigator.of(
-          context,
-        ).maybePop,
-        const SingleActivator(LogicalKeyboardKey.escape): Navigator.of(context)
-            .maybePop,
+    // The action buttons can all be disabled while the host responds.
+    // Keep Back available in the scope even when no child has focus.
+    return FocusScope(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent ||
+            (event.logicalKey != LogicalKeyboardKey.gameButtonB &&
+                event.logicalKey != LogicalKeyboardKey.escape)) {
+          return KeyEventResult.ignored;
+        }
+        Navigator.of(context).maybePop();
+        return KeyEventResult.handled;
       },
       child: Scaffold(
         body: Stack(

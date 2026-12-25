@@ -10,6 +10,26 @@ import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 
 void main() {
+  test(
+    'reviewed covers respect both ratings on each read, including offline',
+    () {
+      final novel = Novel(7, 'Example', 'example', true, {
+        'reviewedCover': {'bytes': 'AQID', 'sexual': 1, 'violence': 2},
+      });
+      const accepted = Preferences(sexual: 1, violence: 2);
+      expect(novel.reviewedCover(accepted), [1, 2, 3]);
+      expect(novel.reviewedCover(accepted.copyWith(sexual: 0)), isNull);
+      expect(novel.reviewedCover(accepted.copyWith(violence: 1)), isNull);
+      expect(
+        novel.reviewedCover(accepted),
+        same(novel.reviewedCover(accepted)),
+      );
+      final invalid = Novel(1, 'B', 'b', false, {
+        'reviewedCover': {'bytes': '!', 'sexual': 0, 'violence': 0},
+      });
+      expect(invalid.reviewedCover(accepted), isNull);
+    },
+  );
   test('Only send a token to secure servers or loopback', () {
     expect(
       serverOrigin('https://books.example/catalog').toString(),

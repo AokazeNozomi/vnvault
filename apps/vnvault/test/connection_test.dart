@@ -12,6 +12,139 @@ import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_model.dart';
 
 void main() {
+  test(
+    'Unmatched covers load and an ID plus cover still retries metadata',
+    () async {
+      final root = await Directory.systemTemp.createTemp('vnvault-covers');
+      addTearDown(() => root.delete(recursive: true));
+      final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => api.close(force: true));
+      final requests = <int>[];
+      var reviewRemoved = false;
+      var match = 'v1';
+      final delayed = Completer<void>();
+      final release = Completer<void>();
+      var holdNext = false;
+      api.listen((request) async {
+        final body =
+            jsonDecode(await utf8.decoder.bind(request).join()) as Fields;
+        request.response.headers.contentType = ContentType.json;
+        if (request.uri.path == '/api/rpc/library/list') {
+          request.response.write(
+            jsonEncode([
+              for (final id in [1, 2])
+                {
+                  'id': id,
+                  'folder': 'title-$id',
+                  'title': 'title-$id',
+                  if (id == 1) 'vndbId': match,
+                  'executable': 'run.exe',
+                },
+            ]),
+          );
+        } else {
+          expect(request.uri.path, '/api/rpc/library/details');
+          final id = body['id'] as int;
+          requests.add(id);
+          final requestedMatch = match;
+          if (holdNext) {
+            holdNext = false;
+            delayed.complete();
+            await release.future;
+          }
+          request.response.write(
+            jsonEncode(
+              jsonEncode({
+                if (id == 1) 'id': requestedMatch,
+                if (id == 1 && requests.length > 1)
+                  'original': requestedMatch == 'v1' ? '新星' : '星雲',
+                if (!reviewRemoved)
+                  'reviewedCover': {
+                    'sexual': 0,
+                    'violence': 0,
+                    'bytes': 'AQID',
+                  },
+              }),
+            ),
+          );
+        }
+        await request.response.close();
+      });
+      final session = await LibraryConnection.open(
+        origin: Uri.parse('http://127.0.0.1:${api.port}'),
+        root: root,
+        key: 'fixture',
+        runtime: GameRuntime(),
+      );
+      addTearDown(session.close);
+      final container = ProviderContainer(
+        overrides: [connectionProvider.overrideWithValue(session)],
+      );
+      addTearDown(container.dispose);
+      final initial = Completer<void>();
+      final retried = Completer<void>();
+      final removed = Completer<void>();
+      final rematched = Completer<void>();
+      container.listen(libraryProvider, (_, value) {
+        final novels = value.asData?.value.novels;
+        if (novels == null || novels.length != 2) return;
+        if (!initial.isCompleted &&
+            novels.every((n) => n.reviewedCover(const Preferences()) != null)) {
+          initial.complete();
+        }
+        if (!retried.isCompleted && novels.first.metadata['original'] == '新星') {
+          retried.complete();
+        }
+        if (!rematched.isCompleted &&
+            novels.first.metadata['original'] == '星雲') {
+          rematched.complete();
+        }
+        if (reviewRemoved &&
+            !removed.isCompleted &&
+            novels.every((n) => !n.metadata.containsKey('reviewedCover'))) {
+          removed.complete();
+        }
+      });
+      const deadline = Duration(seconds: 10);
+      await initial.future.timeout(deadline);
+      expect(requests, [1, 2]);
+      final controller = container.read(libraryProvider.notifier);
+      await controller.refresh();
+      await retried.future.timeout(deadline);
+      expect(requests, [1, 2, 1]);
+      reviewRemoved = true;
+      await controller.refresh(metadataRefresh: true);
+      await removed.future.timeout(deadline);
+      expect(requests, [1, 2, 1, 1, 2]);
+      final rows = await session.database.all();
+      expect(Novel.decode(rows.first.metadata)['original'], '新星');
+      expect(Novel.decode(rows.last.metadata), isEmpty);
+
+      // A delayed detail response from before a rematch must not put the
+      // previous title back in the UI or in the offline database.
+      holdNext = true;
+      final prior = (await container.read(libraryProvider.future)).novels.first;
+      final pending = controller.details(prior);
+      try {
+        await delayed.future.timeout(deadline);
+        match = 'v2';
+        await controller.refresh();
+        await rematched.future.timeout(deadline);
+      } finally {
+        release.complete();
+      }
+      await pending;
+      final updated = (await container.read(libraryProvider.future))
+          .novels
+          .first;
+      expect(updated.metadata, {'id': 'v2', 'original': '星雲'});
+      expect(
+        Novel.decode((await session.database.title(1))?.metadata),
+        updated.metadata,
+      );
+    },
+  );
+
   test('Matched metadata is searchable after an offline restart', () async {
     final root = await Directory.systemTemp.createTemp('vnvault-details');
     addTearDown(() => root.delete(recursive: true));

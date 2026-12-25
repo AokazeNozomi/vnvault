@@ -13,6 +13,7 @@ import 'core/art.dart';
 import 'features/connections/connection_controller.dart';
 import 'features/connections/connection_view.dart';
 import 'features/launcher/runtime.dart';
+import 'features/vault/storage.dart' show DesktopVaultStorage;
 import 'features/vault/vault.dart';
 import 'i18n/strings.g.dart';
 
@@ -28,12 +29,29 @@ Future<void> main() async {
 bool get _useFallbackGlass => Platform.isLinux || Platform.isWindows;
 
 class VNVault extends StatefulWidget {
-  const VNVault({required this.support, this.storage, super.key});
+  const VNVault({
+    required this.support,
+    this.storage,
+    this.startupCheck,
+    super.key,
+  });
   final Directory support;
   final VaultStorage? storage;
+  final Future<bool> Function()? startupCheck;
+
+  static Map<ShortcutActivator, Intent> get shortcuts => {
+    ...WidgetsApp.defaultShortcuts,
+    const SingleActivator(LogicalKeyboardKey.gameButtonA):
+        const ActivateIntent(),
+    const SingleActivator(LogicalKeyboardKey.gameButtonB):
+        const DismissIntent(),
+  };
+
   @override
   State<VNVault> createState() => _VNVaultState();
 }
+
+enum _Startup { checking, blocked, ready }
 
 class _VNVaultState extends State<VNVault> {
   final _standardRuntime = GameRuntime();
@@ -54,11 +72,36 @@ class _VNVaultState extends State<VNVault> {
   Duration _lastTap = Duration.zero;
   Uri? _iosOrigin;
   File get _last => File(p.join(widget.support.path, 'last-server'));
+  _Startup _startup = _Startup.ready;
 
   @override
   void initState() {
     super.initState();
     _vault.addListener(_changed);
+    if (GameRuntime.supported &&
+        (_vault.usesDesktopStorage || widget.startupCheck != null)) {
+      _startup = _Startup.checking;
+      unawaited(_checkStartup());
+    }
+  }
+
+  Future<void> _checkStartup() async {
+    var ready = false;
+    try {
+      final check = widget.startupCheck ?? DesktopVaultStorage.startupReady;
+      ready = await check().timeout(const Duration(seconds: 5));
+    } on Object {
+      // Never include system paths or storage diagnostics on this screen.
+    }
+    if (mounted) {
+      setState(() => _startup = ready ? _Startup.ready : _Startup.blocked);
+    }
+  }
+
+  void _retryStartup() {
+    if (_startup != _Startup.blocked) return;
+    setState(() => _startup = _Startup.checking);
+    unawaited(_checkStartup());
   }
 
   void _changed() {
@@ -277,8 +320,20 @@ class _VNVaultState extends State<VNVault> {
         ? (_unlocked ?? _standard)
         : (_vault.session != null ? _unlocked : _standard);
     final unlock = _showUnlock && _unlocked == null;
-    final body = cleanup
-        ? _ReleaseSession(closing: _vault.closing, retry: _lock)
+    final body = _startup != _Startup.ready
+        ? _SessionNotice(
+            message: _startup == _Startup.blocked
+                ? context.t.sessionInUse
+                : null,
+            retry: _startup == _Startup.blocked ? _retryStartup : null,
+          )
+        : cleanup
+        ? _SessionNotice(
+            message: _vault.closing
+                ? context.t.sessionClosing
+                : context.t.sessionCleanupFailed,
+            retry: _vault.closing ? null : _lock,
+          )
         : unlock
         ? UnlockForm(
             configured: _configured,
@@ -297,13 +352,7 @@ class _VNVaultState extends State<VNVault> {
             : current,
       ),
       title: 'VNVault',
-      shortcuts: {
-        ...WidgetsApp.defaultShortcuts,
-        const SingleActivator(LogicalKeyboardKey.gameButtonA):
-            const ActivateIntent(),
-        const SingleActivator(LogicalKeyboardKey.gameButtonB):
-            const DismissIntent(),
-      },
+      shortcuts: VNVault.shortcuts,
       debugShowCheckedModeBanner: false,
       locale: TranslationProvider.of(context).flutterLocale,
       supportedLocales: AppLocaleUtils.supportedLocales,
@@ -346,7 +395,8 @@ class _VNVaultState extends State<VNVault> {
       onLock: _conceal,
       onExit: () async => _standard?.close(),
       onUnlock: () {
-        if ((widget.storage != null || VaultController.supported) &&
+        if (_startup == _Startup.ready &&
+            (widget.storage != null || VaultController.supported) &&
             _vault.session == null &&
             !_showUnlock) {
           setState(() => _showUnlock = true);
@@ -363,11 +413,11 @@ class _VNVaultState extends State<VNVault> {
   }
 }
 
-class _ReleaseSession extends StatelessWidget {
-  const _ReleaseSession({required this.closing, required this.retry});
+class _SessionNotice extends StatelessWidget {
+  const _SessionNotice({required this.message, required this.retry});
 
-  final bool closing;
-  final VoidCallback retry;
+  final String? message;
+  final VoidCallback? retry;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -380,14 +430,11 @@ class _ReleaseSession extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  closing
-                      ? context.t.sessionClosing
-                      : context.t.sessionCleanupFailed,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
-                if (closing)
+                if (message case final text?) ...[
+                  Text(text, textAlign: TextAlign.center),
+                  const SizedBox(height: 20),
+                ],
+                if (retry == null)
                   const CircularProgressIndicator()
                 else
                   FilledButton(

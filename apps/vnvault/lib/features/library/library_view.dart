@@ -23,12 +23,43 @@ class LibraryView extends ConsumerStatefulWidget {
 class _LibraryViewState extends ConsumerState<LibraryView> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
+  final _firstResult = FocusNode();
+  final _scroll = ScrollController();
   int _hostRevision = 0;
   @override
   void dispose() {
     _search.dispose();
     _searchFocus.dispose();
+    _firstResult.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _filter() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {});
+  }
+
+  void _results() {
+    if (_firstResult.context != null) {
+      _firstResult.requestFocus();
+    } else if (_scroll.hasClients) {
+      // A scrolled shelf may have disposed the first tile.
+      _searchFocus.focusInDirection(TraversalDirection.down);
+    } else if (_search.text.isEmpty) {
+      _searchFocus.focusInDirection(TraversalDirection.up);
+    } else {
+      _searchFocus.requestFocus();
+    }
+  }
+
+  void _clear() {
+    _search.clear();
+    _filter();
+    // The first tile may not exist until the empty search rebuilds.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ModalRoute.isCurrentOf(context) == true) _results();
+    });
   }
 
   @override
@@ -51,18 +82,17 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
     void changeLayout() => ref
         .read(settingsProvider.notifier)
         .update((current) => current.copyWith(grid: !current.grid));
-    void clear() {
-      _search.clear();
-      setState(() {});
-    }
-
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
             _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.gameButtonX):
+            _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.gameButtonY): changeLayout,
-        if (_search.text.isNotEmpty)
-          const SingleActivator(LogicalKeyboardKey.escape): clear,
+        if (_search.text.isNotEmpty) ...{
+          const SingleActivator(LogicalKeyboardKey.escape): _clear,
+          const SingleActivator(LogicalKeyboardKey.gameButtonB): _clear,
+        },
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,27 +141,49 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                     ? null
                     : () {
                         setState(() => _hostRevision++);
-                        ref.read(libraryProvider.notifier).refresh();
+                        ref
+                            .read(libraryProvider.notifier)
+                            .refresh(metadataRefresh: true);
                       },
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
-            focusNode: _searchFocus,
-            controller: _search,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search_rounded),
-              hintText: t.search,
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: clear,
-                      tooltip: t.close,
-                    ),
+          ValueListenableBuilder(
+            valueListenable: _search,
+            builder: (context, value, field) => CallbackShortcuts(
+              bindings: {
+                // Committing an IME candidate can change just the composing
+                // range. Keep the arrows and Enter available until then.
+                if (value.composing.isCollapsed) ...{
+                  const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                      _searchFocus.focusInDirection(TraversalDirection.up),
+                  const SingleActivator(LogicalKeyboardKey.arrowDown): _results,
+                  const SingleActivator(LogicalKeyboardKey.enter): _results,
+                },
+                const SingleActivator(LogicalKeyboardKey.gameButtonA): _results,
+                const SingleActivator(LogicalKeyboardKey.escape): _clear,
+                const SingleActivator(LogicalKeyboardKey.gameButtonB): _clear,
+              },
+              child: field!,
+            ),
+            child: TextField(
+              focusNode: _searchFocus,
+              controller: _search,
+              onChanged: (_) => _filter(),
+              onSubmitted: (_) => _results(),
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search_rounded),
+                hintText: t.search,
+                suffixIcon: _search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: _clear,
+                        tooltip: t.close,
+                      ),
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -159,6 +211,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             child: value.hasError
                 ? Center(
                     child: TextButton(
+                      autofocus: true,
                       onPressed: () => ref.invalidate(libraryProvider),
                       child: Text(t.retry),
                     ),
@@ -166,22 +219,29 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 : catalog == null
                 ? const Center(child: CircularProgressIndicator())
                 : entries.isEmpty
-                ? Center(
-                    child: Text(
-                      catalog.refreshing
-                          ? context.t.syncingLibrary
-                          : _search.text.isNotEmpty
-                          ? context.t.noMatches
-                          : widget.installed
-                          ? context.t.nothingInstalled
-                          : context.t.emptyLibrary,
-                      style: const TextStyle(color: mist),
+                ? Focus(
+                    // Keep library shortcuts working without occupying a
+                    // tile's initial focus when the first sync completes.
+                    autofocus: true,
+                    skipTraversal: true,
+                    child: Center(
+                      child: Text(
+                        catalog.refreshing
+                            ? context.t.syncingLibrary
+                            : _search.text.isNotEmpty
+                            ? context.t.noMatches
+                            : widget.installed
+                            ? context.t.nothingInstalled
+                            : context.t.emptyLibrary,
+                        style: const TextStyle(color: mist),
+                      ),
                     ),
                   )
                 : LayoutBuilder(
                     builder: (context, box) {
                       Widget card(BuildContext context, int i) {
                         final novel = entries[i];
+                        final reviewed = novel.reviewedCover(prefs);
                         final poster = online
                             ? artwork(
                                 novel.metadata['image'],
@@ -192,8 +252,10 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                         return _Tile(
                           key: ValueKey(novel.id),
                           novel: novel,
-                          autofocus: i == 0,
-                          image: poster == null
+                          focusNode: i == 0 ? _firstResult : null,
+                          image: reviewed != null
+                              ? MemoryImage(reviewed)
+                              : poster == null
                               ? null
                               : server.artwork.image(poster),
                           onPressed: () async {
@@ -212,6 +274,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                       if (grid) {
                         return GridView.builder(
                           key: const PageStorageKey('grid'),
+                          controller: _scroll,
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           gridDelegate:
                               const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -229,6 +292,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                           height: box.maxHeight.clamp(0, 520).toDouble(),
                           child: ListView.separated(
                             key: const PageStorageKey('carousel'),
+                            controller: _scroll,
                             scrollDirection: Axis.horizontal,
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             itemCount: entries.length,
@@ -254,12 +318,12 @@ class _Tile extends StatefulWidget {
   const _Tile({
     super.key,
     required this.novel,
-    required this.autofocus,
+    required this.focusNode,
     required this.image,
     required this.onPressed,
   });
   final Novel novel;
-  final bool autofocus;
+  final FocusNode? focusNode;
   final ImageProvider? image;
   final VoidCallback onPressed;
   @override
@@ -331,7 +395,8 @@ class _TileState extends State<_Tile> {
             Material(
               type: MaterialType.transparency,
               child: InkWell(
-                autofocus: widget.autofocus,
+                focusNode: widget.focusNode,
+                autofocus: widget.focusNode != null,
                 onTap: widget.onPressed,
                 onFocusChange: (focus) {
                   if (mounted) setState(() => _focus = focus);

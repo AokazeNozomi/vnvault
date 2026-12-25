@@ -25,7 +25,11 @@ void main() {
     addTearDown(tester.view.reset);
     final root = Directory.systemTemp.createTempSync('vnvault-fresh');
     addTearDown(() => root.deleteSync(recursive: true));
-    await tester.pumpWidget(TranslationProvider(child: VNVault(support: root)));
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: VNVault(support: root, startupCheck: () async => true),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Connect'), findsOneWidget);
     expect(find.text('Open offline'), findsOneWidget);
@@ -51,7 +55,11 @@ void main() {
     addTearDown(tester.view.reset);
     final root = Directory.systemTemp.createTempSync('vnvault-ja');
     addTearDown(() => root.deleteSync(recursive: true));
-    await tester.pumpWidget(TranslationProvider(child: VNVault(support: root)));
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: VNVault(support: root, startupCheck: () async => true),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('サーバーアドレス'), findsOneWidget);
     expect(find.text('オフラインで開く'), findsOneWidget);

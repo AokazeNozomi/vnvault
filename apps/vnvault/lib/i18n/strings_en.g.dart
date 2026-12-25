@@ -435,6 +435,9 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Closing session…'
 	String get sessionClosing => 'Closing session…';
 
+	/// en: 'Another session may still be open. Close it and retry before sharing this device.'
+	String get sessionInUse => 'Another session may still be open. Close it and retry before sharing this device.';
+
 	/// en: 'Could not close the session. Files may still be accessible. Close any programs using them, then retry before sharing this device.'
 	String get sessionCleanupFailed => 'Could not close the session. Files may still be accessible. Close any programs using them, then retry before sharing this device.';
 
@@ -587,6 +590,7 @@ extension on Translations {
 			'sessionRunning' => 'Playing now',
 			'sessionWaiting' => 'Awaiting connection',
 			'sessionClosing' => 'Closing session…',
+			'sessionInUse' => 'Another session may still be open. Close it and retry before sharing this device.',
 			'sessionCleanupFailed' => 'Could not close the session. Files may still be accessible. Close any programs using them, then retry before sharing this device.',
 			'takeOver' => 'Take over',
 			'takeOverPrompt' => ({required Object host}) => 'Connecting to ${host} will replace the current connection. Continue?',

@@ -147,6 +147,10 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
 
   Future<void> _run(Future<void> Function(Launcher) action) async {
     if (_busy) return;
+    final previous = FocusManager.instance.primaryFocus;
+    final restore =
+        previous?.context?.findAncestorWidgetOfExactType<LauncherView>() ==
+        widget;
     setState(() {
       _busy = true;
       _status = null;
@@ -160,22 +164,40 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     } on Object {
       if (mounted) _status = context.t.error;
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        // Disabling the controls clears focus. Restore the invoking button
+        // after it re-enables, without interrupting subsequent navigation.
+        if (restore) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                previous?.context != null &&
+                ModalRoute.isCurrentOf(context) == true &&
+                FocusScope.of(context).focusedChild == null) {
+              previous!.requestFocus();
+            }
+          });
+        }
+      }
     }
   }
 
   Future<String?> _choose(String title, Map<String, String> options) async {
-    if (!mounted) return null;
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return null;
     return showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(title),
         children: [
-          for (final option in options.entries)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, option.key),
+          for (final (index, option) in options.entries.indexed)
+            InkWell(
+              autofocus: index == 0,
+              onTap: () => Navigator.pop(context, option.key),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 16,
+                  horizontal: 24,
+                ),
                 child: Text(option.value),
               ),
             ),
@@ -366,7 +388,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
               ),
             if (online)
               FilledButton.tonalIcon(
-                autofocus: !desktop,
+                autofocus: !desktop || queued,
                 onPressed: _busy ? null : () => _run(_remote),
                 icon: const Icon(Icons.cast_rounded),
                 label: Text(t.stream),
@@ -474,6 +496,7 @@ Future<String?> _playRemote(
   l.server.rememberLease(lease, l.id, host);
   try {
     if (!context.mounted ||
+        ModalRoute.of(context)?.isCurrent == false ||
         l.server.closed ||
         (GameRuntime.supported && l.server.runtime.locked)) {
       return null;
@@ -527,30 +550,35 @@ class _Player extends StatelessWidget {
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            SelkiesPlayer(
-              endpoint: endpoint,
-              token: token,
-              webRtc: webRtc,
-              software: software,
-              onDisconnected: (_) => exit(true),
-            ),
-            Align(
-              alignment: Alignment.topLeft,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: IconButton.filledTonal(
-                    tooltip: context.t.detach,
-                    onPressed: exit,
-                    icon: const Icon(Icons.close_rounded),
+        // Keep detach shortcuts live while the decoder opens. RemoteInput
+        // can still autofocus when its first frame becomes available.
+        body: FocusScope(
+          autofocus: true,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              SelkiesPlayer(
+                endpoint: endpoint,
+                token: token,
+                webRtc: webRtc,
+                software: software,
+                onDisconnected: (_) => exit(true),
+              ),
+              Align(
+                alignment: Alignment.topLeft,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: IconButton.filledTonal(
+                      tooltip: context.t.detach,
+                      onPressed: exit,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

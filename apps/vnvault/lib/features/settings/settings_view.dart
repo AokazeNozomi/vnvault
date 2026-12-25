@@ -20,8 +20,17 @@ class SettingsView extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 28, 16, 8),
       child: Text(label, style: Theme.of(context).textTheme.titleLarge),
     );
-    Widget toggle(String title, bool value, void Function(bool value) update) =>
-        SwitchListTile(title: Text(title), value: value, onChanged: update);
+    Widget toggle(
+      String title,
+      bool value,
+      void Function(bool value) update, {
+      bool autofocus = false,
+    }) => SwitchListTile(
+      title: Text(title),
+      value: value,
+      onChanged: update,
+      autofocus: autofocus,
+    );
     Widget level(String title, int value, void Function(int value) update) =>
         ListTile(
           title: Text(title),
@@ -56,6 +65,7 @@ class SettingsView extends ConsumerWidget {
           context.t.reduceTransparency,
           p.solid,
           (v) => update((current) => current.copyWith(solid: v)),
+          autofocus: true,
         ),
         toggle(
           context.t.contentTags,

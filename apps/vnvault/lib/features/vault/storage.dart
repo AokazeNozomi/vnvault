@@ -17,6 +17,134 @@ abstract interface class VaultStorageMonitor implements VaultStorage {
   Future<bool> attached();
 }
 
+int? _windowsAttributes(String path) => using((arena) {
+  final result = win.GetFileAttributes(
+    win.PCWSTR(path.toNativeUtf16(allocator: arena)),
+  );
+  if (result.value != 0xffffffff) return result.value;
+  if (result.error == win.ERROR_FILE_NOT_FOUND ||
+      result.error == win.ERROR_PATH_NOT_FOUND) {
+    return null;
+  }
+  throw StateError('Cannot verify storage path');
+});
+
+void _checkWindowsFile(String path) {
+  final attributes = _windowsAttributes(path);
+  if (attributes != null &&
+      attributes &
+              (win.FILE_ATTRIBUTE_DIRECTORY |
+                  win.FILE_ATTRIBUTE_REPARSE_POINT) !=
+          0) {
+    throw StateError('Invalid storage file');
+  }
+}
+
+// Expand 8.3 names without using the physical path as the expected path.
+// A separate component walk rejects redirected ancestors, even when a later
+// component is missing or a redirect happens to lead back to the same tree.
+String? _windowsDirectory(String path) {
+  final parts = p.split(path);
+  var current = parts.first;
+  for (final part in parts.skip(1)) {
+    current = p.join(current, part);
+    final attributes = _windowsAttributes(current);
+    if (attributes == null) return null;
+    if (attributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 ||
+        attributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0) {
+      throw StateError('Storage directory must be a direct path');
+    }
+  }
+  return using((arena) {
+    final input = win.PCWSTR(path.toNativeUtf16(allocator: arena));
+    final size = win.GetLongPathName(input, null, 0).value;
+    if (size == 0) throw StateError('Cannot verify storage path');
+    final output = win.wsalloc(size, arena);
+    final length = win.GetLongPathName(input, output, size).value;
+    if (length == 0 || length >= size) {
+      throw StateError('Cannot verify storage path');
+    }
+    return output.toDartString(length: length);
+  });
+}
+
+Future<Directory?> _directDirectory(Directory directory) async {
+  final path = directory.path;
+  if (!p.isAbsolute(path) ||
+      path.contains('\x00') ||
+      p.split(path).contains('..')) {
+    throw StateError('Invalid storage directory');
+  }
+  final normalized = p.normalize(path);
+  final String expected;
+  if (Platform.isWindows) {
+    final expanded = _windowsDirectory(normalized);
+    if (expanded == null) return null;
+    expected = expanded;
+  } else {
+    final kind = await FileSystemEntity.type(path, followLinks: false);
+    if (kind == FileSystemEntityType.notFound) return null;
+    if (kind != FileSystemEntityType.directory) {
+      throw StateError('Invalid storage directory');
+    }
+    expected = normalized;
+  }
+  if (!p.equals(await directory.resolveSymbolicLinks(), expected)) {
+    throw StateError('Storage directory must be a direct path');
+  }
+  return Directory(expected);
+}
+
+/// The mount owner holds an exclusive byte until release is verified.
+/// The startup check only tries a shared read lock on an existing file.
+/// Opening a second handle here could drop the owner's POSIX process lock.
+final class _SessionLease {
+  _SessionLease._(this.path, this.file);
+  final String path;
+  final RandomAccessFile file;
+  static final _held = <String>{};
+
+  static Future<_SessionLease?> open(
+    Directory parent, {
+    required bool probe,
+  }) async {
+    final path = p.join(parent.path, '.session');
+    final key = p.canonicalize(path);
+    if (!_held.add(key)) throw StateError('Session in use');
+    RandomAccessFile? handle;
+    try {
+      if (Platform.isWindows) _checkWindowsFile(path);
+      final kind = await FileSystemEntity.type(path, followLinks: false);
+      if (kind != FileSystemEntityType.file &&
+          kind != FileSystemEntityType.notFound) {
+        throw StateError('Invalid session file');
+      }
+      try {
+        handle = await File(path)
+            .open(mode: probe ? FileMode.read : FileMode.append);
+      } on PathNotFoundException {
+        if (!probe) rethrow;
+        _held.remove(key);
+        return null;
+      }
+      await handle.lock(probe ? FileLock.shared : FileLock.exclusive, 0, 1);
+      return _SessionLease._(key, handle);
+    } catch (_) {
+      try {
+        await handle?.close();
+      } finally {
+        _held.remove(key);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> close() async {
+    await file.close();
+    _held.remove(path);
+  }
+}
+
 /// gocryptfs on Linux. Windows support requires explicit opt-in with a
 /// trusted cppcryptfsctl binary and a running cppcryptfs desktop process.
 final class DesktopVaultStorage implements VaultStorageMonitor {
@@ -51,7 +179,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
   String get _tool => Platform.isLinux
       ? '/usr/bin/gocryptfs'
       : Platform.environment['VNV_CRYPT_CTL']!;
-  RandomAccessFile? _lease;
+  _SessionLease? _lease;
   bool _owned = false;
   bool _unverifiedMount = false;
   bool _foreignMount = false;
@@ -60,7 +188,12 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
   @override
   Future<bool> configured() async {
     if (!available) return false;
-    return File(p.join(_cipher.path, 'gocryptfs.conf')).exists();
+    final config = File(p.join(_cipher.path, 'gocryptfs.conf'));
+    if (Platform.isWindows) {
+      if (await _directDirectory(_cipher) == null) return false;
+      _checkWindowsFile(config.path);
+    }
+    return config.exists();
   }
 
   static bool mountedLinux(String table, String path) =>
@@ -82,22 +215,67 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     return identity;
   }
 
+  /// Check only the known runtime path, even if mount tools are no longer
+  /// installed. Never inspect a cipher directory or adopt an existing mount.
+  static Future<bool> startupReady({Directory? runtime}) async {
+    if (!Platform.isWindows && !Platform.isLinux) return true;
+    final base =
+        runtime?.path ??
+        Platform.environment[Platform.isLinux
+            ? 'XDG_RUNTIME_DIR'
+            : 'LOCALAPPDATA'];
+    // This launcher cannot create a Linux mount without a runtime directory.
+    if (base == null) return Platform.isLinux;
+    if (!p.isAbsolute(base)) return false;
+    try {
+      final requested = Directory(p.join(base, 'vnvault'));
+      final parent = await _directDirectory(requested) ?? requested;
+      final point = Directory(p.join(parent.path, 'run'));
+      final lease = await _SessionLease.open(parent, probe: true);
+      try {
+        if (await _identityAt(point, allowMissing: true) != null) return false;
+        if (Platform.isWindows) return true;
+        final type = await FileSystemEntity.type(
+          point.path,
+          followLinks: false,
+        );
+        return type == FileSystemEntityType.notFound ||
+            type == FileSystemEntityType.directory;
+      } finally {
+        await lease?.close();
+      }
+    } on Object {
+      // Busy, inaccessible and ambiguous states all need the same neutral UI.
+      return false;
+    }
+  }
+
   Future<String?> _identity() async {
+    if (Platform.isWindows && await _directDirectory(_point.parent) == null) {
+      throw StateError('Cannot verify mount directory');
+    }
+    return _identityAt(_point);
+  }
+
+  static Future<String?> _identityAt(
+    Directory point, {
+    bool allowMissing = false,
+  }) async {
     if (Platform.isLinux) {
       final table = await File('/proc/self/mountinfo').readAsString();
-      return linuxMountIdentity(table, p.normalize(_point.absolute.path));
+      if (table.trim().isEmpty) throw StateError('Cannot read mount table');
+      return linuxMountIdentity(table, p.normalize(point.absolute.path));
     }
     // Mounted Dokany directory volumes are reparse points. If the OS cannot
     // verify this directory, retain ownership and refuse further use.
-    return using((arena) {
-      final flags = win.GetFileAttributes(
-        win.PCWSTR(_point.path.toNativeUtf16(allocator: arena)),
-      ).value;
-      if (flags == 0xffffffff) {
-        throw StateError('Cannot verify directory mount');
-      }
-      return flags & 0x400 != 0 ? 'reparse' : null;
-    });
+    final attributes = _windowsAttributes(point.path);
+    if (attributes == null && allowMissing) return null;
+    if (attributes == null || attributes & win.FILE_ATTRIBUTE_DIRECTORY == 0) {
+      throw StateError('Invalid mount point');
+    }
+    return attributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0
+        ? 'reparse'
+        : null;
   }
 
   @override
@@ -129,25 +307,30 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     }
   }
 
-  Future<void> _prepare(Directory directory) async {
-    if (!p.isAbsolute(directory.path)) {
-      throw StateError('Invalid storage directory');
+  static Future<Directory> _prepare(Directory directory) async {
+    final existing = await _directDirectory(directory);
+    if (existing != null) return existing;
+    if (p.equals(directory.parent.path, directory.path)) {
+      throw StateError('Storage volume missing');
     }
-    if (await FileSystemEntity.type(directory.path, followLinks: false) ==
-        FileSystemEntityType.notFound) {
-      if (p.equals(directory.parent.path, directory.path)) {
-        throw StateError('Storage volume missing');
-      }
-      await _prepare(directory.parent);
-      await directory.create();
-    }
-    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
-            FileSystemEntityType.directory ||
-        !p.equals(
-          await directory.resolveSymbolicLinks(),
-          p.normalize(directory.absolute.path),
-        )) {
-      throw StateError('Storage directory must be a direct path');
+    await _prepare(directory.parent);
+    await directory.create();
+    return await _directDirectory(directory) ??
+        (throw StateError('Cannot verify storage directory'));
+  }
+
+  /// Both directories must be separate even when Windows spells one through
+  /// a short alias and the other through its long path.
+  static Future<void> prepareDirectories(
+    Directory cipher,
+    Directory point,
+  ) async {
+    final data = await _prepare(cipher);
+    final mount = await _prepare(point);
+    if (p.isWithin(mount.path, data.path) ||
+        p.isWithin(data.path, mount.path) ||
+        p.equals(mount.path, data.path)) {
+      throw StateError('Storage directory busy');
     }
   }
 
@@ -160,16 +343,9 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         (Platform.isWindows && passphrase.contains(RegExp(r'[^\x20-\x7e]')))) {
       throw const FormatException('Invalid passphrase');
     }
-    await _prepare(_point.parent);
-    final lease = await File(p.join(_point.parent.path, '.session'))
-        .open(mode: FileMode.append);
-    try {
-      await lease.lock();
-    } catch (_) {
-      await lease.close();
-      rethrow;
-    }
-    _lease = lease;
+    final parent = await _prepare(_point.parent);
+    _lease = await _SessionLease.open(parent, probe: false);
+    if (_lease == null) throw StateError('Storage unavailable');
     try {
       if ((Platform.isLinux || await _point.exists()) &&
           await _identity() != null) {
@@ -178,16 +354,12 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
         _foreignMount = true;
         throw StateError('Storage directory busy');
       }
-      await _prepare(_cipher);
-      await _prepare(_point);
+      await prepareDirectories(_cipher, _point);
       if (await _identity() != null) {
         _foreignMount = true;
         throw StateError('Storage directory busy');
       }
-      if (!await _point.list().isEmpty ||
-          p.isWithin(_point.path, _cipher.path) ||
-          p.isWithin(_cipher.path, _point.path) ||
-          p.equals(_point.path, _cipher.path)) {
+      if (!await _point.list().isEmpty) {
         throw StateError('Storage directory busy');
       }
       if (initialize) {

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../../core/profile.dart';
 
@@ -26,8 +27,7 @@ bool permitted(Fields item, Preferences prefs) {
   };
 }
 
-Uri? artwork(Object? value, Preferences prefs, {bool small = false}) {
-  if (value is! Fields) return null;
+bool _allowedImage(Fields value, Preferences prefs) {
   final sex = value['sexual'], violence = value['violence'];
   if (value['votecount'] == 0 ||
       sex is! num ||
@@ -38,8 +38,13 @@ Uri? artwork(Object? value, Preferences prefs, {bool small = false}) {
       violence < 0 ||
       sex > prefs.sexual ||
       violence > prefs.violence) {
-    return null;
+    return false;
   }
+  return true;
+}
+
+Uri? artwork(Object? value, Preferences prefs, {bool small = false}) {
+  if (value is! Fields || !_allowedImage(value, prefs)) return null;
   final thumbnail = label(value['thumbnail']);
   final uri = Uri.tryParse(
     small && thumbnail.isNotEmpty ? thumbnail : label(value['url']),
@@ -59,6 +64,25 @@ class Novel {
   final String title, folder;
   final bool installed;
   final Fields metadata;
+  Uint8List? _cachedCover;
+
+  /// Cache bytes only after both ratings permit display. The grid and detail
+  /// views reuse the same reviewed rendition, including offline.
+  Uint8List? reviewedCover(Preferences prefs) {
+    final selection = metadata['reviewedCover'];
+    if (selection is! Fields || !_allowedImage(selection, prefs)) return null;
+    final data = selection['bytes'];
+    const maxBase64Length = ((512 * 1024 + 2) ~/ 3) * 4;
+    if (data is! String || data.isEmpty || data.length > maxBase64Length) {
+      return null;
+    }
+    try {
+      return _cachedCover ??= base64Decode(data);
+    } on FormatException {
+      return null;
+    }
+  }
+
   static Fields decode(String? data) {
     if (data == null) return {};
     try {

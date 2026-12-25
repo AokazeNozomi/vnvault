@@ -125,8 +125,12 @@ class GameRuntime {
     String? privateHome;
     if (mount != null) {
       final root = await mount.resolveSymbolicLinks();
+      // An uncreated prefix still uses the mount's spelling. Windows can
+      // expand an 8.3 parent name when resolving an existing installation.
+      // Compare like paths, then check the actual directory after creation.
+      final requestedRoot = p.normalize(mount.absolute.path);
       if (!p.isWithin(root, install) ||
-          !p.isWithin(root, p.normalize(prefix.absolute.path)) ||
+          !p.isWithin(requestedRoot, prefix.absolute.path) ||
           prefix.absolute.path != p.normalize(prefix.absolute.path)) {
         throw const FileSystemException('Invalid private launch paths');
       }
@@ -146,6 +150,11 @@ class GameRuntime {
             p.join(mount.path, name),
       ]) {
         await _preparePrivate(mount.path, directory, generation);
+        final expected = p.join(root, p.relative(directory, from: mount.path));
+        final resolved = await Directory(directory).resolveSymbolicLinks();
+        if (!p.isWithin(root, resolved) || !p.equals(resolved, expected)) {
+          throw const FileSystemException('Invalid private directory');
+        }
       }
     }
     if (generation != _generation) throw StateError('Runtime locked');
