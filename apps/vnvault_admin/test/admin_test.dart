@@ -28,6 +28,7 @@ class Harness {
   final redirects = <Uri>[];
   Json? issued;
   bool enabled = true;
+  bool installed = true;
   bool expired = false;
   bool includeStore = false;
   bool externalStore = false;
@@ -38,7 +39,9 @@ class Harness {
   String generation = 'generation-1';
   bool includeTitle = false;
   bool includeSource = false;
+  bool covers = false;
   String approval = 'a' * 64;
+  String revision = 'd' * 64;
   bool includeMetadataExport = false;
   bool matchingRecord = true;
   bool damaged = false;
@@ -98,14 +101,43 @@ class Harness {
         final action = params['action'] as String;
         final payload = jsonDecode(params['payload'] as String) as Json;
         operations.add((action, payload));
+        if (action == 'previewCover') {
+          return rpc({
+            'game': payload['game'],
+            'index': payload['index'],
+            'count': 2,
+            'digest': 'selection-${payload['index']}',
+            'standardOnly': true,
+            'bytes': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          });
+        }
+        if (action == 'saveCover') return rpc({'saved': true});
+        if (action == 'configureApproved') {
+          if (payload['expectedApproval'] != approval ||
+              payload['expectedRevision'] != revision) {
+            return http.Response('', 409);
+          }
+          if (payload['action'] == 'remove') {
+            installed = false;
+          } else {
+            enabled = payload['action'] == 'enable';
+          }
+          return rpc({});
+        }
         if (action == 'credentialApproved') {
-          if (payload['expectedApproval'] != approval) {
+          if (payload['expectedApproval'] != approval ||
+              payload['expectedRevision'] != revision) {
             return http.Response('', 409);
           }
           available = payload['credential'] != '';
           return rpc({});
         }
         if (action == 'installApproved') {
+          if (!payload.containsKey('expectedRevision') ||
+              payload['expectedRevision'] !=
+                  (includeSource ? revision : null)) {
+            return http.Response('', 409);
+          }
           includeSource = true;
           return rpc({});
         }
@@ -181,16 +213,13 @@ class Harness {
               },
             ],
         });
-      case '/api/rpc/extension/configure':
-        enabled = params['action'] == 'enable';
-        return rpc({});
       case '/api/rpc/extension/invoke':
         final input = jsonDecode(params['input'] as String) as Json;
         if (params['operation'] == 'search') {
           return rpc({
             'items': [
               {
-                'id': includeMetadataExport ? '123' : 'v17',
+                'id': includeMetadataExport || covers ? '123' : 'v17',
                 'title': 'Example record',
               },
             ],
@@ -201,6 +230,7 @@ class Harness {
           return rpc({
             'id': matchingRecord ? input['id'] : 'v99',
             'title': 'Example record',
+            if (covers) 'artwork': <Json>[{}, {}],
             'developers': [
               {'name': 'Example studio'},
             ],
@@ -237,6 +267,7 @@ class Harness {
                 'id': 'metadata-erogamescape',
                 'repository': 'bundled',
                 'approval': approval,
+                'revision': revision,
                 'version': '1.0.0',
                 'kind': 'metadata',
                 'configured': available,
@@ -249,6 +280,7 @@ class Harness {
                 'version': '1.0.0',
                 'sha256': 'b' * 64,
                 'approval': 'a' * 64,
+                'revision': revision,
                 'repository': 'bundled',
                 'kind': 'metadata',
                 'enabled': true,
@@ -262,6 +294,7 @@ class Harness {
                     ? 'https://third.example/index.json'
                     : 'bundled',
                 'approval': approval,
+                'revision': revision,
                 if (catalogOnly || linkedPurchases) 'authHost': 'example.org',
                 if (linkedPurchases) 'canMirror': true,
                 if (linkedPurchases) 'canListUploads': true,
@@ -269,13 +302,17 @@ class Harness {
                 'enabled': true,
                 'kind': 'store',
               },
-            {
-              'id': 'metadata-vndb',
-              'name': 'VNDB',
-              'version': '1.0.0',
-              'enabled': enabled,
-              'kind': 'metadata',
-            },
+            if (installed)
+              {
+                'id': 'metadata-vndb',
+                'name': 'VNDB',
+                'version': '1.0.0',
+                'approval': approval,
+                'repository': 'https://catalog.example/index.json',
+                'revision': revision,
+                'enabled': enabled,
+                'kind': 'metadata',
+              },
           ],
         });
       case '/api/rpc/extension/repository':
@@ -373,6 +410,57 @@ Finder inDialog(Finder target) =>
     find.descendant(of: find.byType(AlertDialog), matching: target);
 
 void main() {
+  testWidgets('reviewed cover requires both ratings on the exact preview', (
+    tester,
+  ) async {
+    final server = Harness()
+      ..includeTitle = true
+      ..covers = true;
+    await server.open(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Library'));
+    await tap(tester, find.text('Manage'));
+    await openDialog(tester, find.text('Choose SteamGridDB cover'));
+    await openDialog(tester, find.byTooltip('Search'));
+    await openDialog(tester, find.byTooltip('Details'));
+    await openDialog(tester, find.text('Review cover'));
+    Future<void> waitForPreview() async {
+      for (
+        var attempt = 0;
+        attempt < 40 && find.byType(ChoiceChip).evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byType(ChoiceChip), findsNWidgets(4));
+    }
+
+    await waitForPreview();
+    final save = find.widgetWithText(FilledButton, 'Save cover');
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await openDialog(tester, find.byType(ChoiceChip).first);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await openDialog(tester, find.byType(ChoiceChip).last);
+    await openDialog(tester, find.byIcon(Icons.chevron_right).last);
+    await waitForPreview();
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await openDialog(tester, find.byType(ChoiceChip).first);
+    await openDialog(tester, find.byType(ChoiceChip).last);
+    await tap(tester, save);
+    expect(server.operations.where((o) => o.$1 == 'saveCover').single.$2, {
+      'id': 5,
+      'game': '123',
+      'index': 1,
+      'version': null,
+      'digest': 'selection-1',
+      'sexual': 0,
+      'violence': 2,
+    });
+    expect(find.text('Cover updated.'), findsOneWidget);
+  });
+
   test('Playnite import validates each mapping and strips extra fields', () {
     expect(
       parseMatches('[{"folder":"JP/Title","vndbId":"v42","private":true}]'),
@@ -459,7 +547,61 @@ void main() {
     await tap(tester, find.text('Disable'));
     expect(server.enabled, isFalse);
     expect(find.text('Enable'), findsOneWidget);
+    await tap(tester, find.text('Enable'));
+    expect(server.enabled, isTrue);
+    expect(
+      server.operations
+          .where((op) => op.$1 == 'configureApproved')
+          .map((op) => op.$2),
+      [
+        for (final action in ['disable', 'enable'])
+          {
+            'id': 'metadata-vndb',
+            'action': action,
+            'expectedApproval': server.approval,
+            'expectedRevision': server.revision,
+          },
+      ],
+    );
   });
+
+  testWidgets(
+    'a stale removal confirmation preserves a replaced installation',
+    (tester) async {
+      final server = Harness();
+      await server.open(tester);
+      await tap(tester, find.text('Extensions'));
+      await openDialog(tester, find.text('Remove'));
+      expect(
+        find.textContaining('https://catalog.example/index.json'),
+        findsOneWidget,
+      );
+      // A reinstall or a credential change can preserve the exact manifest.
+      server.revision = 'e' * 64;
+      await tap(tester, inDialog(find.text('Remove extension')).last);
+      expect(server.installed, isTrue);
+      expect(
+        server.operations.where((op) => op.$1 == 'configureApproved').single.$2,
+        {
+          'id': 'metadata-vndb',
+          'action': 'remove',
+          'expectedApproval': 'a' * 64,
+          'expectedRevision': 'd' * 64,
+        },
+      );
+      await openDialog(tester, find.text('Remove'));
+      await tap(tester, inDialog(find.text('Remove extension')).last);
+      expect(server.installed, isFalse);
+      expect(find.text('Remove'), findsNothing);
+      expect(
+        server.operations
+            .where((op) => op.$1 == 'configureApproved')
+            .last
+            .$2['expectedRevision'],
+        server.revision,
+      );
+    },
+  );
 
   testWidgets('mirroring requires selection and explicit confirmation', (
     tester,
@@ -655,6 +797,7 @@ void main() {
         'id': 'store-steam',
         'credential': 'synthetic',
         'expectedApproval': 'a' * 64,
+        'expectedRevision': 'd' * 64,
       });
       expect(server.available, isFalse);
       await openDialog(tester, find.text('Connect'));
@@ -670,12 +813,17 @@ void main() {
         find.textContaining('Credential destination · example.org'),
         findsOneWidget,
       );
-      server.approval = 'c' * 64;
+      server.revision = 'e' * 64;
       await tap(tester, inDialog(find.text('Clear credential')).last);
       expect(server.available, isTrue);
       expect(
         server.operations.where((op) => op.$1 == 'credentialApproved').last.$2,
-        {'id': 'store-steam', 'credential': '', 'expectedApproval': 'b' * 64},
+        {
+          'id': 'store-steam',
+          'credential': '',
+          'expectedApproval': 'b' * 64,
+          'expectedRevision': 'd' * 64,
+        },
       );
     },
   );
@@ -848,6 +996,7 @@ void main() {
           'url': 'bundled',
           'expectedDigest': 'b' * 64,
           'expectedApproval': 'a' * 64,
+          'expectedRevision': null,
         },
       );
       expect(server.includeSource, isTrue);
@@ -857,6 +1006,17 @@ void main() {
       // A new permission set requires approval even at the same version.
       server.approval = 'c' * 64;
       await tap(tester, find.byTooltip('Refresh'));
+      expect(find.text('Update'), findsOneWidget);
+      await openDialog(tester, find.text('Update'));
+      server.revision = 'e' * 64;
+      await tap(tester, inDialog(find.text('Update extension')).last);
+      expect(
+        server.operations
+            .where((op) => op.$1 == 'installApproved')
+            .last
+            .$2['expectedRevision'],
+        'd' * 64,
+      );
       expect(find.text('Update'), findsOneWidget);
     },
   );

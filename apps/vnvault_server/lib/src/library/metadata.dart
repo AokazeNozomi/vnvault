@@ -4,6 +4,7 @@ import 'package:serverpod/serverpod.dart';
 
 import '../generated/protocol.dart';
 import '../extensions/extensions.dart';
+import 'cover.dart';
 
 String checkedVndbId(Object? value) {
   if (value is! String || !RegExp(r'^v[1-9][0-9]{0,9}$').hasMatch(value)) {
@@ -21,6 +22,13 @@ bool _loading = false;
 Future<String> libraryDetails(Session session, int id) async {
   final entry = await LibraryEntry.db.findById(session, id);
   if (entry == null) throw StateError('Unknown library entry');
+  final raw = await _providerDetails(session, entry);
+  final cover = await readCover(session, id);
+  return combineCover(raw, cover);
+}
+
+Future<String> _providerDetails(Session session, LibraryEntry entry) async {
+  final id = entry.id!;
   final vndbId = entry.vndbId;
   if (vndbId == null) return '{}';
   final record = await MetadataRecord.db.findFirstRow(

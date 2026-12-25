@@ -165,6 +165,25 @@ class ProviderTransport {
         return Uri.parse(location);
       });
 
+  /// Fetch a small artwork rendition using the same vetted TLS connection as
+  /// provider requests. Artwork servers never receive an API credential.
+  Future<List<int>> artwork(Uri uri, {required int limit}) =>
+      _request(uri, null, null, const Duration(seconds: 20), (response) async {
+        if (response.statusCode != HttpStatus.ok ||
+            !{
+              'image/jpeg',
+              'image/png',
+              'image/webp',
+            }.contains(response.headers.contentType?.mimeType)) {
+          throw StateError('Invalid artwork response');
+        }
+        final bytes = <int>[];
+        await for (final chunk in _bounded(response, limit)) {
+          bytes.addAll(chunk);
+        }
+        return bytes;
+      });
+
   Future<String> read(
     Uri uri, {
     String? body,

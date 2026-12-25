@@ -27,26 +27,50 @@ class ExtensionView extends ConsumerStatefulWidget {
 class _ExtensionState extends ConsumerState<ExtensionView> {
   String? repository;
 
-  Future<void> change(String id, String action) async {
+  Future<void> change(Json item, String action) async {
+    final id = item.field('id');
+    final approval = item.field('approval');
+    final revision = item.field('revision');
+    final source = item.field('repository');
+    if (approval.isEmpty || revision.isEmpty || source.isEmpty) {
+      throw StateError('Missing review information');
+    }
     if (action == 'remove' &&
         (!await confirm(
               context,
               'Remove extension',
-              'Remove $id from this server?',
+              'Remove $id ${item.field("version")} from this server? This also deletes its saved credential and cached purchases.\n\nRepository · $source',
             ) ||
             !mounted)) {
       return;
     }
-    await ref.read(backendProvider).configure(id, action);
-    if (mounted) ref.invalidate(extensionsProvider);
+    try {
+      await ref.read(backendProvider).execute(Operation.configureApproved, {
+        'id': id,
+        'action': action,
+        'expectedApproval': approval,
+        'expectedRevision': revision,
+      });
+    } finally {
+      if (mounted) {
+        ref.invalidate(extensionsProvider);
+        ref.invalidate(storeProvider);
+      }
+    }
   }
 
-  Future<void> install(String url, Json item, String label) async {
+  Future<void> install(
+    String url,
+    Json item,
+    String label,
+    Json? package,
+  ) async {
     final id = item.field('id');
     final hosts = (item['hosts'] as List<dynamic>).join(', ');
     final digest = item.field('sha256');
     final approval = item.field('approval');
-    if (digest.isEmpty || approval.isEmpty) {
+    final revision = package?.field('revision');
+    if (digest.isEmpty || approval.isEmpty || revision == '') {
       throw StateError('Missing review information');
     }
     if (!await confirm(
@@ -69,12 +93,15 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
         'id': id,
         'expectedDigest': digest,
         'expectedApproval': approval,
+        'expectedRevision': revision,
       });
     } finally {
-      if (mounted) ref.invalidate(repositoryProvider(url));
+      if (mounted) {
+        ref.invalidate(repositoryProvider(url));
+        ref.invalidate(extensionsProvider);
+      }
     }
     if (!mounted) return;
-    ref.invalidate(extensionsProvider);
     notify(context, '$id installed.');
   }
 
@@ -121,18 +148,18 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
                       ActionButton(
                         'Disable',
                         Icons.pause,
-                        () => change(item.field('id'), 'disable'),
+                        () => change(item, 'disable'),
                       )
                     else
                       ActionButton(
                         'Enable',
                         Icons.play_arrow,
-                        () => change(item.field('id'), 'enable'),
+                        () => change(item, 'enable'),
                       ),
                     ActionButton(
                       'Remove',
                       Icons.delete_outline,
-                      () => change(item.field('id'), 'remove'),
+                      () => change(item, 'remove'),
                       destructive: true,
                     ),
                   ],
@@ -190,7 +217,12 @@ class _ExtensionState extends ConsumerState<ExtensionView> {
                                     label == 'Installed' ||
                                             label == 'Different source'
                                         ? null
-                                        : () => install(current, item, label),
+                                        : () => install(
+                                            current,
+                                            item,
+                                            label,
+                                            package,
+                                          ),
                                   ),
                                 ],
                               );
@@ -216,6 +248,7 @@ class _Credential extends ConsumerWidget {
     final configured = extension['configured'] == true;
     final repository = extension.field('repository');
     final approval = extension.field('approval');
+    final revision = extension.field('revision');
     final bundled = repository == 'bundled';
     final host = extension.field('authHost');
     final metadata =
@@ -228,6 +261,7 @@ class _Credential extends ConsumerWidget {
         extension['authHost'] == null;
     if (repository.isEmpty ||
         approval.isEmpty ||
+        revision.isEmpty ||
         (!purchases && !metadata && host.isEmpty)) {
       return const SizedBox.shrink();
     }
@@ -267,6 +301,7 @@ class _Credential extends ConsumerWidget {
           'id': id,
           'credential': value,
           'expectedApproval': approval,
+          'expectedRevision': revision,
         });
       } finally {
         if (context.mounted) {

@@ -6,6 +6,7 @@ import 'package:serverpod/serverpod.dart';
 import '../builds/catalog.dart';
 import '../extensions/extensions.dart';
 import '../generated/protocol.dart';
+import '../library/cover.dart';
 import '../library/metadata.dart';
 import '../library/scan.dart';
 import '../play/broker.dart';
@@ -148,19 +149,34 @@ Future<String> executeAdmin(
   }.contains(action)) {
     return jsonEncode(await _storeOperation(action, values));
   }
-  if (action == 'credentialApproved') {
+  if (action == 'credentialApproved' || action == 'configureApproved') {
     final approval = values['expectedApproval'] as String;
-    if (approval.isEmpty) {
+    final revision = values['expectedRevision'] as String;
+    if (approval.isEmpty || revision.isEmpty) {
       throw const FormatException('Review the extension first');
     }
-    await Extensions.instance.setCredential(
-      values['id'] as String,
-      values['credential'] as String,
-      expectedApproval: approval,
-    );
+    final id = values['id'] as String;
+    if (action == 'credentialApproved') {
+      await Extensions.instance.setCredential(
+        id,
+        values['credential'] as String,
+        expectedApproval: approval,
+        expectedRevision: revision,
+      );
+    } else {
+      await Extensions.instance.configure(
+        id,
+        values['action'] as String,
+        expectedApproval: approval,
+        expectedRevision: revision,
+      );
+    }
     return jsonEncode(<String, dynamic>{});
   }
   if (!{
+    'previewCover',
+    'saveCover',
+    'removeCover',
     'installApproved',
     'rescan',
     'match',
@@ -204,10 +220,16 @@ Future<Map<String, dynamic>> _perform(
 ) async {
   final id = values['id'];
   switch (action) {
+    case 'previewCover':
+    case 'saveCover':
+    case 'removeCover':
+      return reviewCover(session, action, values);
     case 'installApproved':
       final digest = values['expectedDigest'] as String;
       final approval = values['expectedApproval'] as String;
-      if (digest.isEmpty || approval.isEmpty) {
+      if (digest.isEmpty ||
+          approval.isEmpty ||
+          !values.containsKey('expectedRevision')) {
         throw const FormatException('Review the extension first');
       }
       await Extensions.instance.install(
@@ -215,6 +237,7 @@ Future<Map<String, dynamic>> _perform(
         id as String,
         expectedDigest: digest,
         expectedApproval: approval,
+        expectedRevision: values['expectedRevision'] as String?,
       );
       return {};
     case 'rescan':

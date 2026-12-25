@@ -22,10 +22,10 @@ class ExtensionEndpoint extends Endpoint {
   Future<String> install(Session session, String url, String id) async =>
       throw StateError('Review the package and use admin.installApproved');
 
-  Future<String> configure(Session session, String id, String action) async {
-    await Extensions.instance.configure(id, action);
-    return catalog(session);
-  }
+  Future<String> configure(Session session, String id, String action) async =>
+      throw StateError(
+        'Review the installation and use admin.configureApproved',
+      );
 
   Future<String> credential(
     Session session,

@@ -6,8 +6,7 @@ import '../../core/translations.g.dart';
 import 'console_controller.dart';
 import 'widgets.dart';
 
-/// A provider lookup is read-only. Only the library's match dialog can commit
-/// a selected VNDB identifier, after the operator reviews it.
+/// A lookup returns a selected provider ID to the library review flow.
 class MetadataLookup extends ConsumerStatefulWidget {
   const MetadataLookup({
     required this.provider,
@@ -183,6 +182,14 @@ class _LookupState extends ConsumerState<MetadataLookup> {
           FilledButton(
             onPressed: () => Navigator.pop(context, details.field('id')),
             child: Text(text.chooseMatch),
+          ),
+        if (widget.matchTitle != null &&
+            widget.provider == 'metadata-steamgriddb' &&
+            details != null &&
+            details.rows('artwork').isNotEmpty)
+          FilledButton(
+            onPressed: () => Navigator.pop(context, details.field('id')),
+            child: Text(text.reviewCover),
           ),
       ],
     );

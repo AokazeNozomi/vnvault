@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
@@ -192,7 +193,54 @@ class Extensions {
             metadata['sha256']) {
       throw StateError('Extension unavailable');
     }
-    return {...metadata, 'source': raw['source'], 'enabled': raw['enabled']};
+    return {
+      ...metadata,
+      'source': raw['source'],
+      'enabled': raw['enabled'],
+      // Pre-revision installations are upgraded on the next local write.
+      'generation': raw['generation'] as String?,
+    };
+  }
+
+  Future<void> _saveInstallation(File file, Json data) {
+    final random = Random.secure();
+    return _persist(file, {
+      ...data,
+      'generation': base64Url.encode(
+        List.generate(24, (_) => random.nextInt(256)),
+      ),
+    });
+  }
+
+  // A reviewed manifest alone cannot distinguish two installs of the same
+  // release. Include the server-generated generation and encrypted credential
+  // bytes, which change even when the same value is entered twice. Keep this
+  // marker separate from the stable authenticated data for stored secrets.
+  Future<({String revision, bool configured})> _review(Json data) async {
+    final file = _file(data['id'] as String, 'secret');
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    final digest = switch (type) {
+      FileSystemEntityType.notFound => null,
+      FileSystemEntityType.file =>
+        (await sha256.bind(file.openRead()).first).toString(),
+      _ => throw StateError('Invalid extension credential file'),
+    };
+    final revision = sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              data['approval'],
+              data['generation'],
+              data['enabled'],
+              digest,
+            ]),
+          ),
+        )
+        .toString();
+    return (
+      revision: revision,
+      configured: digest != null && secretKey != null,
+    );
   }
 
   Future<Json> catalog() async {
@@ -207,9 +255,11 @@ class Extensions {
         }
         try {
           final data = await _load(name);
+          final review = await _review(data);
           data.remove('source');
-          data['configured'] =
-              await _file(name, 'secret').exists() && secretKey != null;
+          data.remove('generation');
+          data['revision'] = review.revision;
+          data['configured'] = review.configured;
           if (data['repository'] == 'bundled' && data['kind'] == 'store') {
             data['canMirror'] = false;
             data['canListUploads'] = false;
@@ -253,6 +303,7 @@ class Extensions {
     String id, {
     String? expectedDigest,
     String? expectedApproval,
+    String? expectedRevision,
   }) => _locked(id, () async {
     final file = _file(id, 'json');
     final index = await repository(url);
@@ -264,26 +315,62 @@ class Extensions {
             metadata['approval'] != expectedApproval)) {
       throw StateError('Extension changed. Review the new manifest.');
     }
-    final source = await _fetch(url, 'sources/$id.js');
-    if (sha256.convert(utf8.encode(source)).toString() != metadata['sha256']) {
-      throw StateError('Extension digest mismatch');
-    }
     var enabled = true;
     if (await file.exists()) {
       final old = await _load(id);
+      if ((expectedApproval != null || expectedRevision != null) &&
+          expectedRevision != (await _review(old)).revision) {
+        throw StateError('Installation changed. Review the update again.');
+      }
       if (old['repository'] != url || old['authHost'] != metadata['authHost']) {
         throw StateError(
           'Remove the previous installation before changing trust',
         );
       }
       enabled = old['enabled'] as bool;
+    } else if (expectedRevision != null) {
+      throw StateError('Installation removed. Review the new installation.');
     }
-    await _persist(file, {...metadata, 'source': source, 'enabled': enabled});
+    final source = await _fetch(url, 'sources/$id.js');
+    if (sha256.convert(utf8.encode(source)).toString() != metadata['sha256']) {
+      throw StateError('Extension digest mismatch');
+    }
+    await _saveInstallation(file, {
+      ...metadata,
+      'source': source,
+      'enabled': enabled,
+    });
   });
 
-  Future<void> configure(String id, String action) => _locked(id, () async {
+  // Check the normalized manifest while the per-extension lock is held.
+  // A repository cannot supply its own approval in the saved manifest.
+  Future<Json> _reviewed(
+    String id,
+    String? expectedApproval,
+    String? expectedRevision,
+  ) async {
+    final data = await _load(id);
+    if ((expectedApproval != null || expectedRevision != null) &&
+        (data['approval'] != expectedApproval ||
+            expectedRevision != (await _review(data)).revision)) {
+      throw StateError('Extension changed. Review the current installation.');
+    }
+    return data;
+  }
+
+  Future<void> configure(
+    String id,
+    String action, {
+    String? expectedApproval,
+    String? expectedRevision,
+  }) => _locked(id, () async {
     final file = _file(id, 'json');
     if (action == 'remove') {
+      // An operator can still purge corrupt or policy-hidden files locally.
+      // Remote administration always supplies a nonempty approval.
+      if (expectedApproval != null || expectedRevision != null) {
+        await _reviewed(id, expectedApproval, expectedRevision);
+      }
       final secret = _file(id, 'secret');
       await _clearCache(id);
       if (await secret.exists()) await secret.delete();
@@ -293,7 +380,8 @@ class Extensions {
     if (action != 'enable' && action != 'disable') {
       throw const FormatException('Unknown action');
     }
-    await _persist(file, {...await _load(id), 'enabled': action == 'enable'});
+    final data = await _reviewed(id, expectedApproval, expectedRevision);
+    await _saveInstallation(file, {...data, 'enabled': action == 'enable'});
   });
 
   static final _cipher = AesGcm.with256bits();
@@ -306,13 +394,13 @@ class Extensions {
     String id,
     String credential, {
     String? expectedApproval,
+    String? expectedRevision,
   }) => _locked(id, () async {
-    final data = await _load(id);
-    if (expectedApproval != null && data['approval'] != expectedApproval) {
-      throw StateError('Extension changed. Review the current installation.');
-    }
+    final data = await _reviewed(id, expectedApproval, expectedRevision);
     final file = _file(id, 'secret');
     if (credential.isEmpty) {
+      // A save followed by a clear must not restore an older empty revision.
+      await _saveInstallation(_file(id, 'json'), data);
       await _clearCache(id);
       if (await file.exists()) await file.delete();
       return;

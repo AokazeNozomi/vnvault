@@ -17,6 +17,10 @@ enum Operation {
   overview,
   installApproved,
   credentialApproved,
+  configureApproved,
+  previewCover,
+  saveCover,
+  removeCover,
   rescan,
   match,
   override,
@@ -138,8 +142,6 @@ class Admin {
   Future<Json> details(int id) => _json(_rpc.library.details(id));
   Future<Json> extensions() => _json(_rpc.extension.catalog());
   Future<Json> repository(String url) => _json(_rpc.extension.repository(url));
-  Future<Json> configure(String id, String action) =>
-      _json(_rpc.extension.configure(id, action));
   Future<Json> uploads(String id, String product) =>
       _json(_rpc.extension.invoke(id, 'uploads', jsonEncode({'id': product})));
   Future<Json> searchMetadata(String provider, String query, int page) => _json(

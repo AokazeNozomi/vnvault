@@ -279,6 +279,77 @@ void main() {
   );
 
   test(
+    'stale configuration cannot change or remove replacement package data',
+    () async {
+      await fakePackage();
+      await registry.install('bundled', id);
+      Future<Json> entry() async =>
+          ((await registry.catalog())['extensions'] as List<Json>).single;
+      final old = (await entry())['approval'] as String;
+      final oldRevision = (await entry())['revision'] as String;
+      await registry.configure(
+        id,
+        'remove',
+        expectedApproval: old,
+        expectedRevision: oldRevision,
+      );
+      http.route = (uri, _) =>
+          File(p.join(temp.path, uri.path.substring(1))).readAsString();
+      await registry.install(trusted, id);
+      final current = (await entry())['approval'] as String;
+      await registry.setCredential(
+        id,
+        'new-value',
+        expectedApproval: current,
+        expectedRevision: (await entry())['revision'] as String,
+      );
+      final cache = await File(p.join(root.path, '$id.purchases'))
+          .writeAsString('new cache');
+      final secret = File(p.join(root.path, '$id.secret'));
+      final encrypted = await secret.readAsBytes();
+      for (final action in ['disable', 'enable', 'remove']) {
+        if (action == 'enable') {
+          await registry.configure(
+            id,
+            'disable',
+            expectedApproval: current,
+            expectedRevision: (await entry())['revision'] as String,
+          );
+        }
+        final before = await entry();
+        await expectLater(
+          registry.configure(
+            id,
+            action,
+            expectedApproval: old,
+            expectedRevision: oldRevision,
+          ),
+          throwsStateError,
+        );
+        expect(await entry(), before);
+        expect(await secret.readAsBytes(), encrypted);
+        expect(await cache.readAsString(), 'new cache');
+      }
+      await registry.configure(
+        id,
+        'enable',
+        expectedApproval: current,
+        expectedRevision: (await entry())['revision'] as String,
+      );
+      expect((await entry())['enabled'], isTrue);
+      await registry.configure(
+        id,
+        'remove',
+        expectedApproval: current,
+        expectedRevision: (await entry())['revision'] as String,
+      );
+      expect((await registry.catalog())['extensions'], isEmpty);
+      expect(await secret.exists(), isFalse);
+      expect(await cache.exists(), isFalse);
+    },
+  );
+
+  test(
     'stale reviews cannot save or clear a replacement extension credential',
     () async {
       await fakePackage();
@@ -288,6 +359,11 @@ void main() {
                   .single['approval']
               as String;
       final old = await approval();
+      Future<String> revision() async =>
+          ((await registry.catalog())['extensions'] as List<Json>)
+                  .single['revision']
+              as String;
+      final oldRevision = await revision();
       await registry.configure(id, 'remove');
       http.route = (uri, _) =>
           File(p.join(temp.path, uri.path.substring(1))).readAsString();
@@ -296,23 +372,130 @@ void main() {
       expect(current, isNot(old));
       final secret = File(p.join(root.path, '$id.secret'));
       await expectLater(
-        registry.setCredential(id, 'old-value', expectedApproval: old),
+        registry.setCredential(
+          id,
+          'old-value',
+          expectedApproval: old,
+          expectedRevision: oldRevision,
+        ),
         throwsStateError,
       );
       expect(await secret.exists(), isFalse);
-      await registry.setCredential(id, 'new-value', expectedApproval: current);
+      await registry.setCredential(
+        id,
+        'new-value',
+        expectedApproval: current,
+        expectedRevision: await revision(),
+      );
       final encrypted = await secret.readAsBytes();
       for (final input in ['', 'stale-value']) {
         await expectLater(
-          registry.setCredential(id, input, expectedApproval: old),
+          registry.setCredential(
+            id,
+            input,
+            expectedApproval: old,
+            expectedRevision: oldRevision,
+          ),
           throwsStateError,
         );
         expect(await secret.readAsBytes(), encrypted);
       }
-      await registry.setCredential(id, '', expectedApproval: current);
+      await registry.setCredential(
+        id,
+        '',
+        expectedApproval: current,
+        expectedRevision: await revision(),
+      );
       expect(await secret.exists(), isFalse);
     },
   );
+
+  test('review revisions distinguish identical installs, credentials and old dialogs', () async {
+    await fakePackage();
+    final item =
+        ((await registry.repository('bundled'))['extensions'] as List<Json>)
+            .single;
+    final approval = item['approval'] as String;
+    Future<String> revision() async {
+      final installed =
+          ((await registry.catalog())['extensions'] as List<Json>).single;
+      expect(installed['approval'], approval);
+      expect(installed.containsKey('generation'), isFalse);
+      return installed['revision'] as String;
+    }
+
+    Future<void> install(String? reviewed) => registry.install(
+      'bundled',
+      id,
+      expectedDigest: item['sha256'] as String,
+      expectedApproval: approval,
+      expectedRevision: reviewed,
+    );
+    Future<void> change(String action, String reviewed) => registry.configure(
+      id,
+      action,
+      expectedApproval: approval,
+      expectedRevision: reviewed,
+    );
+    Future<void> credential(String value, String reviewed) =>
+        registry.setCredential(
+          id,
+          value,
+          expectedApproval: approval,
+          expectedRevision: reviewed,
+        );
+    await install(null);
+    final original = await revision();
+    expect(await revision(), original);
+    await expectLater(install(null), throwsStateError);
+    await expectLater(
+      registry.configure(id, 'remove', expectedApproval: approval),
+      throwsStateError,
+    );
+    await expectLater(
+      registry.setCredential(id, 'secret', expectedApproval: approval),
+      throwsStateError,
+    );
+    await change('remove', original);
+    await expectLater(install(original), throwsStateError);
+    await install(null);
+    final replacement = await revision();
+    expect(replacement, isNot(original));
+    await expectLater(change('remove', original), throwsStateError);
+    await expectLater(credential('old', original), throwsStateError);
+
+    // Both administrators saw the same initial row. Only the first update wins.
+    final saving = credential('same-value', replacement);
+    await expectLater(change('remove', replacement), throwsStateError);
+    await saving;
+    final connected = await revision();
+    await expectLater(credential('stale', replacement), throwsStateError);
+    await expectLater(change('remove', replacement), throwsStateError);
+    await credential('same-value', connected);
+    final renewed = await revision();
+    expect(renewed, isNot(connected));
+    final secret = File(p.join(root.path, '$id.secret'));
+    final encrypted = await secret.readAsBytes();
+    await expectLater(credential('', connected), throwsStateError);
+    await expectLater(install(connected), throwsStateError);
+    await expectLater(change('disable', connected), throwsStateError);
+    expect(await secret.readAsBytes(), encrypted);
+    await install(renewed);
+    expect(await secret.readAsBytes(), encrypted);
+    await expectLater(change('remove', renewed), throwsStateError);
+    await credential('', await revision());
+    await expectLater(credential('old', replacement), throwsStateError);
+    expect(await secret.exists(), isFalse);
+    final empty = await revision();
+    await credential('once', empty);
+    await credential('', await revision());
+    expect(await revision(), isNot(empty));
+    await expectLater(change('remove', empty), throwsStateError);
+    final beforeToggle = await revision();
+    await change('disable', beforeToggle);
+    await change('enable', await revision());
+    await expectLater(change('remove', beforeToggle), throwsStateError);
+  });
 
   test('update respects disabled state, repository ownership and credential removal', () async {
     await fakePackage();
@@ -844,6 +1027,20 @@ void main() {
         );
         await registry.install('bundled', id);
         await registry.setCredential(id, 'secret');
+        // Restore a pre-revision installation without touching its credential.
+        final file = File(p.join(root.path, '$id.json'));
+        final legacy = jsonDecode(await file.readAsString()) as Json;
+        legacy.remove('generation');
+        await file.writeAsString(jsonEncode(legacy));
+        final row =
+            ((await registry.catalog())['extensions'] as List<Json>).single;
+        await registry.install(
+          'bundled',
+          id,
+          expectedDigest: row['sha256'] as String,
+          expectedApproval: row['approval'] as String,
+          expectedRevision: row['revision'] as String,
+        );
         final data = await registry.invoke(id, 'test', {
           'url': 'https://$host/ok',
         });

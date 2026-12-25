@@ -38,4 +38,19 @@ void main() {
       );
     }
   });
+
+  test('legacy RPC cannot change or remove an installation by ID', () async {
+    for (final action in ['enable', 'disable', 'remove']) {
+      await expectLater(
+        ExtensionEndpoint().configure(_Session(), 'metadata-vndb', action),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'migration',
+            contains('configureApproved'),
+          ),
+        ),
+      );
+    }
+  });
 }

@@ -52,6 +52,42 @@ class Translations$console$en {
 	/// en: 'Library'
 	String get library => 'Library';
 
+	/// en: 'Choose SteamGridDB cover'
+	String get chooseCover => 'Choose SteamGridDB cover';
+
+	/// en: 'Review cover'
+	String get reviewCover => 'Review cover';
+
+	/// en: 'Refresh cover'
+	String get refreshCover => 'Refresh cover';
+
+	/// en: 'Remove cover'
+	String get removeCover => 'Remove cover';
+
+	/// en: 'Remove this selection and return to the provider’s cover?'
+	String get removeCoverPrompt => 'Remove this selection and return to the provider’s cover?';
+
+	/// en: 'Check the preview and rate both categories before saving. The server keeps this exact image.'
+	String get reviewRatings => 'Check the preview and rate both categories before saving. The server keeps this exact image.';
+
+	/// en: 'Sexual content'
+	String get sexualRating => 'Sexual content';
+
+	/// en: 'Violence'
+	String get violenceRating => 'Violence';
+
+	/// en: 'Save cover'
+	String get saveCover => 'Save cover';
+
+	/// en: 'Cover updated.'
+	String get coverChanged => 'Cover updated.';
+
+	/// en: 'This preview is unavailable or has changed. Try another image or refresh.'
+	String get coverUnavailable => 'This preview is unavailable or has changed. Try another image or refresh.';
+
+	/// en: 'Image $current of $total'
+	String coverPosition({required Object current, required Object total}) => 'Image ${current} of ${total}';
+
 	/// en: 'Extensions'
 	String get extensions => 'Extensions';
 
@@ -76,8 +112,8 @@ class Translations$console$en {
 	/// en: 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.'
 	String get inboxHelp => 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.';
 
-	/// en: '$count files · $size staged · $free free'
-	String inboxSummary({required Object count, required Object size, required Object free}) => '${count} files · ${size} staged · ${free} free';
+	/// en: 'Files · $count · $size staged · $free free'
+	String inboxSummary({required Object count, required Object size, required Object free}) => 'Files · ${count} · ${size} staged · ${free} free';
 
 	/// en: 'Verify checksum'
 	String get verify => 'Verify checksum';
@@ -321,6 +357,18 @@ extension on Translations {
 		return switch (path) {
 			'console.overview' => 'Overview',
 			'console.library' => 'Library',
+			'console.chooseCover' => 'Choose SteamGridDB cover',
+			'console.reviewCover' => 'Review cover',
+			'console.refreshCover' => 'Refresh cover',
+			'console.removeCover' => 'Remove cover',
+			'console.removeCoverPrompt' => 'Remove this selection and return to the provider’s cover?',
+			'console.reviewRatings' => 'Check the preview and rate both categories before saving. The server keeps this exact image.',
+			'console.sexualRating' => 'Sexual content',
+			'console.violenceRating' => 'Violence',
+			'console.saveCover' => 'Save cover',
+			'console.coverChanged' => 'Cover updated.',
+			'console.coverUnavailable' => 'This preview is unavailable or has changed. Try another image or refresh.',
+			'console.coverPosition' => ({required Object current, required Object total}) => 'Image ${current} of ${total}',
 			'console.extensions' => 'Extensions',
 			'console.stores' => 'Stores',
 			'console.jobs' => 'Jobs',
@@ -329,7 +377,7 @@ extension on Translations {
 			'console.inboxUnavailable' => 'Configure STORE_INBOX on the server to stage purchases.',
 			'console.inboxEmpty' => 'There are no staged downloads on this page.',
 			'console.inboxHelp' => 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.',
-			'console.inboxSummary' => ({required Object count, required Object size, required Object free}) => '${count} files · ${size} staged · ${free} free',
+			'console.inboxSummary' => ({required Object count, required Object size, required Object free}) => 'Files · ${count} · ${size} staged · ${free} free',
 			'console.verify' => 'Verify checksum',
 			'console.verified' => 'The file matches its original SHA-256 checksum.',
 			'console.damaged' => 'The checksum changed. Keep this file out of the library.',
