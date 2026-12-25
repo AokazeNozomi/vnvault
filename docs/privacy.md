@@ -61,6 +61,9 @@ in `/proc/self/mountinfo` before writing settings. Linux can
 after an unmount. VNVault gives each gocryptfs invocation a fresh opaque
 [`-fsname` label](https://github.com/rfjakob/gocryptfs/blob/master/Documentation/MANPAGE.md#-fsname-string)
 and checks it alongside the mount ID, device, root and filesystem type.
+Each label starts with a letter so a random leading dash cannot be parsed
+as a mount option. A failed mount command can leave a FUSE entry behind.
+The launcher checks its identity before attempting normal cleanup.
 The label is visible to the OS. It distinguishes a new mount from the
 original one, but cannot authenticate a process running as the same user.
 If the mount disappears, changes identity or cannot be verified, the launcher
@@ -189,6 +192,11 @@ existence or size of a volume, erase immutable Dart strings on demand,
 or control OS history, screenshots, paging, hibernation, network logs,
 external tools or a game's own telemetry.
 
+The iOS client covers the screen when its scene becomes inactive. After
+backgrounding it waits for Flutter to report a fresh frame of the ordinary
+view. A delayed response from an earlier activation cannot remove the
+current cover. Tap the circular arrow to retry if rendering was interrupted.
+Check the app switcher and the first visible frame on the device.
 Mobile clients cannot launch local games or mount these desktop filesystems.
 An additional platform would need its own `VaultStorage` implementation
 and lifecycle tests before enabling private storage.

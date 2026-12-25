@@ -106,7 +106,7 @@ Run the primary acceptance test in both directions with the full server and laun
 1. Start autoplay or a timer. Lock the first client. Confirm immediate picture cover, input release, silence, disconnect, credential revocation and local unmount.
 2. Inspect the entire host process tree and verify the timer, audio and rendering have paused. Show detached status unless suspension is confirmed. A stopped group leader alone is insufficient.
 3. Authenticate on the second device, acquire exclusive control, resume the same process and verify the position. Send a delayed disconnect from the old client and try its stale credential. Neither may affect the new controller.
-4. Repeat with abrupt network loss, transport change, simultaneous attach, idle expiry, host failure and broker restart. Verify bounded cleanup, no unauthorized reattachment, accurate status and recovery from the last durable save after process loss.
+4. Repeat with abrupt network loss, transport change, simultaneous attach, idle expiry, host failure and broker restart. On a disposable host, include a stopped agent, a stopped watchdog, a failed game supervisor and a competing replacement agent. Run the [Linux lifecycle tests](../apps/vnvault_server/test/host_lifecycle_test.dart) first and repeat the viewer checks against Selkies. Verify bounded cleanup, no unauthorized reattachment, accurate status and recovery from the last durable save after process loss.
 5. Exit normally, confirm the uploaded revision, reopen locally and compare progress. Local locking closes local processes. Only hosted play promises live resume while the host remains available.
 
 ## 09 · Private Vault release gate (phase 10)
@@ -121,7 +121,7 @@ Verify no private requests while locked. Check both accounts on the shared Deck 
 
 Follow the [launcher build instructions](../apps/vnvault/README.md). Build the exact candidate with the checked GStreamer framework. Check simulator health and available storage first. Install, launch and identify the new build on both phone and tablet simulators. Capture sanitized evidence for a valid HTTPS offline connection, settings persistence, reconnect, search, rotation and touch. Record installation timeouts separately from application crashes. A compile, a previous app screen or a widget test cannot establish runtime success.
 
-On signed physical devices verify VideoToolbox, audio, touch and controller input, passcode-protected Keychain access, background cover, lock, reauthentication, memory-only private data and step 08 handoff. Test denied authentication and missing passcode. Keep desktop-only local execution and mounts unavailable.
+On signed physical devices verify VideoToolbox, audio, touch and controller input, passcode-protected Keychain access, background cover, lock, reauthentication, memory-only private data and step 08 handoff. Test denied authentication and missing passcode. Open the app switcher from a private test screen, then interrupt and resume repeatedly. Check the snapshot, the first visible frame and the retry path after an interrupted resume. Confirm an authentication prompt alone can return to its original form. Keep desktop-only local execution and mounts unavailable.
 
 ## 11 · Isolated Steam decision (phase 12)
 
