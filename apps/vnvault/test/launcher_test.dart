@@ -17,6 +17,13 @@ import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 
 void main() {
+  setUpAll(() async {
+    // Use the launcher's icons instead of the host OS's missing-glyph boxes.
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
+  });
+
   testWidgets('A fresh install shows only the normal connection form', (
     tester,
   ) async {
