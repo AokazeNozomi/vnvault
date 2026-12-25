@@ -26,11 +26,13 @@ Use only disposable controller sessions. Both live checks click the center of th
 
 | Windows command from the repository root | Requirements |
 | --- | --- |
-| `./tool/test-stream-windows.ps1` | H.264 hardware and software decoders, silent Opus |
+| `./tool/test-stream-windows.ps1` | H.264 hardware and software decoders, silent 5, 10 and 20 ms Opus packets |
 | `./tool/test-stream-windows.ps1 -Test WebSocket` | `VNVAULT_TEST_HOST`, `SELKIES_USER`, `SELKIES_PASSWORD` |
 | `./tool/test-stream-windows.ps1 -Test WebRTC` | `VNVAULT_TEST_RTC` and either the same Basic variables or `SELKIES_TOKEN`, a WebRTC host with reachable ICE candidates |
 
 Both host variables accept a full `wss://host/api/websockets` URL. The script rejects missing credentials for selected live tests. On Linux, run `flutter test integration_test/playback_test.dart -d linux` in this directory. Substitute `host_test.dart` or `webrtc_test.dart` for a live check. Direct Flutter runs skip live tests without a host variable.
+
+The playback test uses [single-frame Opus packets](https://www.rfc-editor.org/rfc/rfc6716.html#section-3.1) to check that the compressed audio queue drains and video continues at each packet duration. It cannot establish the host's packet duration, audible playback or audio/video timing.
 
 ## Comparing Wi-Fi sessions
 
