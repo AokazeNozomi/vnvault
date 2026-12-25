@@ -1118,6 +1118,98 @@ void main() {
     expect(await stageLive.list().toList(), isEmpty);
   });
 
+  test('SteamDepotDownloader cancels only its setsid process group on Linux', () async {
+    final childPidFile = File(p.join(temp.path, 'grandchild.pid'));
+    final helper = await File(p.join(temp.path, 'fake-depot-pg.sh')).writeAsString(
+      '#!/bin/sh\nsleep 30 &\necho "\$!" > "${childPidFile.path}"\nexec sleep 30\n',
+    );
+    final chmod = await Process.run('chmod', ['700', helper.path]);
+    expect(chmod.exitCode, 0);
+    final stage = await Directory(p.join(temp.path, 'stage-pg')).create();
+    final sentinel = await Process.start('sleep', ['30']);
+    var sentinelExited = false;
+    unawaited(sentinel.exitCode.then((_) => sentinelExited = true));
+    var cancelNow = false;
+    Timer? cancelTimer;
+    int? grandchildPid;
+    var grandchildConfirmedDead = false;
+    String? procState(int pid) {
+      final statFile = File('/proc/$pid/stat');
+      if (!statFile.existsSync()) return null;
+      try {
+        final stat = statFile.readAsStringSync();
+        final close = stat.lastIndexOf(')');
+        if (close < 0 || close + 2 >= stat.length) return null;
+        return stat[close + 2];
+      } on FileSystemException {
+        return null;
+      }
+    }
+
+    try {
+      final downloader = SteamDepotDownloader(
+        executable: helper.path,
+        environment: {'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin'},
+      );
+      cancelTimer = Timer(
+        const Duration(milliseconds: 250),
+        () => cancelNow = true,
+      );
+      await expectLater(
+        downloader.download(
+          appId: '220',
+          username: 'steamuser',
+          token: 'super-secret-token',
+          stage: stage,
+          cancelled: () => cancelNow,
+          timeout: const Duration(seconds: 15),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Download cancelled',
+          ),
+        ),
+      );
+      expect(await childPidFile.exists(), isTrue);
+      grandchildPid = int.parse((await childPidFile.readAsString()).trim());
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      bool grandchildDead() {
+        final state = procState(grandchildPid!);
+        return state == null || state == 'Z' || state == 'X';
+      }
+
+      while (!grandchildDead() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      grandchildConfirmedDead = grandchildDead();
+      expect(
+        grandchildConfirmedDead,
+        isTrue,
+        reason: 'Grandchild $grandchildPid survived process-group SIGKILL',
+      );
+      final sentinelState = procState(sentinel.pid);
+      expect(sentinelState, isNotNull);
+      expect(sentinelState, isNot(anyOf('Z', 'X')));
+      expect(sentinelExited, isFalse);
+      expect(await stage.list().toList(), isEmpty);
+    } finally {
+      cancelTimer?.cancel();
+      if (grandchildPid != null && !grandchildConfirmedDead) {
+        Process.killPid(grandchildPid, ProcessSignal.sigkill);
+      }
+      sentinel.kill(ProcessSignal.sigterm);
+      await sentinel.exitCode.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {
+          sentinel.kill(ProcessSignal.sigkill);
+          return -9;
+        },
+      );
+    }
+  }, skip: !Platform.isLinux);
+
   test('external store extensions must supply a non-null sha256 digest', () {
     const externalStore = <String, dynamic>{
       'id': 'store-custom',

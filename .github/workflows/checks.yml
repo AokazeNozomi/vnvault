@@ -22,18 +22,7 @@ jobs:
             command -v 7zz
             command -v innoextract
             test -x /usr/bin/setsid
-            test -x /usr/bin/kill
-            sleep 30 &
-            keep=$!
-            /usr/bin/setsid -- sleep 30 &
-            pg=$!
-            sleep 0.2
-            /usr/bin/kill -s KILL -- "-$pg"
-            rc=0; wait "$pg" 2>/dev/null || rc=$?
-            test "$rc" -eq 137
-            /usr/bin/kill -0 "$keep"
-            /usr/bin/kill -s KILL "$keep"
-            wait "$keep" 2>/dev/null || true'
+            /usr/bin/setsid -- true'
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: '3.14.4'

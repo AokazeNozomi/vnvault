@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -15,9 +16,15 @@ typedef DepotProcessStarter = Future<Process> Function(
   required bool includeParentEnvironment,
 });
 
+typedef _PosixKillNative = Int32 Function(Int32 pid, Int32 sig);
+typedef _PosixKillDart = int Function(int pid, int sig);
+
 /// Optional Steam depot helper backed by an operator-supplied
-/// `DEPOT_DOWNLOADER_BIN` executable. Credentials are written only to process
-/// stdin from memory (wiped in `finally`) and never placed on argv or disk.
+/// `DEPOT_DOWNLOADER_BIN` executable (an operator-trusted, non-daemonizing CLI
+/// tool; process-group teardown cleans up normal foreground wrapper/child
+/// processes on cancel, timeout, or quota limit). Credentials are written only
+/// to process stdin from memory (wiped in `finally`) and never placed on argv
+/// or disk.
 final class SteamDepotDownloader {
   SteamDepotDownloader({
     required this.executable,
@@ -39,18 +46,25 @@ final class SteamDepotDownloader {
   static final appIdPattern = RegExp(r'^[1-9]\d{0,9}$');
   static final _safeCred = RegExp(r'^[\x21-\x7e]{1,4096}$');
   static const _allowedEnv = ['PATH', 'LANG', 'HOME', 'TMPDIR'];
+  static const _sigKill = 9;
+  static final _PosixKillDart? _posixKill = _loadPosixKill();
+
+  static _PosixKillDart? _loadPosixKill() {
+    if (!Platform.isLinux) return null;
+    try {
+      return DynamicLibrary.process()
+          .lookupFunction<_PosixKillNative, _PosixKillDart>('kill');
+    } on ArgumentError {
+      return null;
+    } on UnsupportedError {
+      return null;
+    }
+  }
 
   static String? _setsidPath() {
     if (!Platform.isLinux) return null;
     if (File('/usr/bin/setsid').existsSync()) return '/usr/bin/setsid';
     if (File('/bin/setsid').existsSync()) return '/bin/setsid';
-    return null;
-  }
-
-  static String? _killPath() {
-    if (!Platform.isLinux) return null;
-    if (File('/usr/bin/kill').existsSync()) return '/usr/bin/kill';
-    if (File('/bin/kill').existsSync()) return '/bin/kill';
     return null;
   }
 
@@ -60,8 +74,11 @@ final class SteamDepotDownloader {
     required Map<String, String> environment,
     required bool includeParentEnvironment,
   }) {
-    final setsid = _setsidPath();
-    if (setsid != null && _killPath() != null) {
+    if (Platform.isLinux) {
+      final setsid = _setsidPath();
+      if (setsid == null || _posixKill == null) {
+        throw StateError('Process-group isolation unavailable on Linux');
+      }
       return Process.start(
         setsid,
         ['--', executable, ...arguments],
@@ -77,26 +94,14 @@ final class SteamDepotDownloader {
     );
   }
 
-  static Future<void> _killProcessTree(
-    Process process, {
-    required bool processGroup,
-  }) async {
-    if (processGroup && Platform.isLinux && process.pid > 1) {
-      final killBin = _killPath();
-      if (killBin != null) {
-        try {
-          await Process.run(
-            killBin,
-            ['-s', 'KILL', '--', '-${process.pid}'],
-            environment: const {'LC_ALL': 'C'},
-            includeParentEnvironment: false,
-          );
-        } on ProcessException {
-          // Fall back to direct child kill below.
-        }
-      }
+  static void _killProcessTree(Process process, {required bool processGroup}) {
+    final pid = process.pid;
+    final canSignalGroup =
+        processGroup && Platform.isLinux && pid > 1 && pid <= 0x7fffffff;
+    final killedLeader = process.kill(ProcessSignal.sigkill);
+    if (canSignalGroup && killedLeader) {
+      _posixKill?.call(-pid, _sigKill);
     }
-    process.kill(ProcessSignal.sigkill);
   }
 
   static Future<void> _restoreOwnerPermissions(String dir) async {
@@ -223,23 +228,24 @@ final class SteamDepotDownloader {
     }
 
     checkCancelled();
+    final useProcessGroup =
+        Platform.isLinux && _startProcess == _defaultStartProcess;
+    if (useProcessGroup && (_setsidPath() == null || _posixKill == null)) {
+      throw StateError('Process-group isolation unavailable on Linux');
+    }
     final folder = await stage.createTemp('steam-');
     final outDir = await Directory(p.join(folder.path, 'depot')).create();
     final pending = File(p.join(folder.path, 'pending.part'));
     final credBytes = Uint8List.fromList(utf8.encode('$username\n$token\n'));
     File? finalFile;
     Process? process;
-    Future<void>? pendingKill;
+    var killSent = false;
     Timer? watcher;
     var wasCancelled = false;
     var wasTimedOut = false;
     var wasOverLimit = false;
     var processExited = false;
     var polling = false;
-    final useProcessGroup =
-        _startProcess == _defaultStartProcess &&
-        _setsidPath() != null &&
-        _killPath() != null;
 
     try {
       checkCancelled();
@@ -267,12 +273,10 @@ final class SteamDepotDownloader {
         credBytes.fillRange(0, credBytes.length, 0);
       }
 
-      Future<void> triggerKill(Process target) {
-        if (processExited) return Future<void>.value();
-        return pendingKill ??= _killProcessTree(
-          target,
-          processGroup: useProcessGroup,
-        );
+      void triggerKill(Process target) {
+        if (processExited || killSent) return;
+        killSent = true;
+        _killProcessTree(target, processGroup: useProcessGroup);
       }
 
       final elapsed = Stopwatch()..start();
@@ -282,12 +286,12 @@ final class SteamDepotDownloader {
         }
         if (cancelled?.call() == true) {
           wasCancelled = true;
-          unawaited(triggerKill(child));
+          triggerKill(child);
           return;
         }
         if (elapsed.elapsed >= timeout) {
           wasTimedOut = true;
-          unawaited(triggerKill(child));
+          triggerKill(child);
           return;
         }
         if (polling) return;
@@ -299,15 +303,14 @@ final class SteamDepotDownloader {
                     wasCancelled ||
                     wasTimedOut ||
                     wasOverLimit) {
-                  return null;
+                  return;
                 }
                 if (usage.unreadable ||
                     usage.bytes > maxBytes ||
                     usage.count > maxFiles) {
                   wasOverLimit = true;
-                  return triggerKill(child);
+                  triggerKill(child);
                 }
-                return null;
               })
               .catchError((Object _) {})
               .whenComplete(() => polling = false),
@@ -319,10 +322,6 @@ final class SteamDepotDownloader {
       process = null;
       watcher.cancel();
       watcher = null;
-      if (pendingKill != null) {
-        await pendingKill;
-        pendingKill = null;
-      }
       await Future.wait([outDrain, errDrain])
           .timeout(const Duration(seconds: 5), onTimeout: () => const []);
       if (wasCancelled) throw StateError('Download cancelled');
@@ -376,21 +375,16 @@ final class SteamDepotDownloader {
     } catch (_) {
       watcher?.cancel();
       if (process != null && !processExited) {
-        pendingKill ??= _killProcessTree(
-          process,
-          processGroup: useProcessGroup,
-        );
-        await pendingKill;
-        pendingKill = null;
+        if (!killSent) {
+          killSent = true;
+          _killProcessTree(process, processGroup: useProcessGroup);
+        }
         await process.exitCode.timeout(
           const Duration(seconds: 5),
           onTimeout: () => -9,
         );
         processExited = true;
         process = null;
-      } else if (pendingKill != null) {
-        await pendingKill;
-        pendingKill = null;
       }
       if (finalFile != null && await finalFile.exists()) {
         await finalFile.delete();
