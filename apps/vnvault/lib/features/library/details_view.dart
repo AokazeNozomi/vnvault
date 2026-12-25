@@ -52,6 +52,9 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
         .where((e) => e.editionKey == novel.editionKey)
         .toList();
     final meta = novel.metadata;
+    final original = label(meta['original']);
+    final romaji = label(meta['romaji']);
+    final alternateTitles = novel.alternateTitles;
     final owned = {
       for (final n in titles)
         if (label(n.metadata['id']).isNotEmpty) n.metadata['id']: n,
@@ -94,23 +97,14 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           style: Theme.of(context).textTheme.headlineLarge
               ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.6),
         ),
-        if (label(meta['original']).isNotEmpty)
-          Text(
-            label(meta['original']),
-            style: const TextStyle(color: mist, fontSize: 18),
-          ),
-        if (label(meta['romaji']).isNotEmpty &&
-            meta['romaji'] != novel.title &&
-            meta['romaji'] != meta['original'])
-          Text(label(meta['romaji']), style: const TextStyle(color: mist)),
-        if (meta['aliases'] case final List<Object?> aliases)
-          Text(
-            aliases
-                .whereType<String>()
-                .where((name) => name != meta['romaji'])
-                .join(' · '),
-            style: const TextStyle(color: mist),
-          ),
+        if (original.isNotEmpty && original != novel.title.trim())
+          Text(original, style: const TextStyle(color: mist, fontSize: 18)),
+        if (romaji.isNotEmpty &&
+            romaji != novel.title.trim() &&
+            romaji != original)
+          Text(romaji, style: const TextStyle(color: mist)),
+        if (alternateTitles.isNotEmpty)
+          Text(alternateTitles, style: const TextStyle(color: mist)),
         if (novel.publishers.isNotEmpty)
           Text(
             '${t.publishers} · ${novel.publishers}',

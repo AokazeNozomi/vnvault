@@ -11,6 +11,33 @@ import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 
 void main() {
+  test('alternate titles retain only distinct nonempty provider names', () {
+    final novel = Novel(2, 'Tide', 'tide', false, {
+      'title': ' Tide ',
+      'romaji': 'Shio',
+      'original': '潮',
+      'aliases': [' Tide', 'Shio ', '潮', ' ', null, 1],
+    });
+    expect(novel.alternateTitles, isEmpty);
+    novel.metadata['title'] = 'Wave';
+    novel.metadata.remove('aliases');
+    expect(novel.alternateTitles, 'Wave');
+  });
+
+  test('spoiler-like headings stay visible at every level', () {
+    const heading = '[Spoiler-free review] Intro [spoilers] [Spoiler policy]';
+    for (final level in [0, 1, 2]) {
+      expect(
+        visibleDescription(
+          '$heading [SPOILER = route]secret[/spoiler ] End',
+          Preferences(spoiler: level),
+          '…',
+        ),
+        level == 2 ? '$heading secret End' : '$heading … End',
+      );
+    }
+  });
+
   test('nested spoilers preserve public text and hide the whole block', () {
     const text =
         '港 [Spoiler=ending]A[spoiler]B[/spoiler]C[/SPOILER] '
@@ -31,6 +58,8 @@ void main() {
     for (final text in [
       'Intro [spoiler]secret',
       'Intro [spoiler=secret',
+      'Intro [spoiler',
+      'Intro [spoiler = secret',
       'Intro [spoiler]a [spoiler]b[/spoiler] secret',
       'Intro [spoiler]a[/spoiler?] secret',
     ]) {

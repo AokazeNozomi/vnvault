@@ -11,7 +11,7 @@ List<Fields> objects(Object? raw) =>
 String label(Object? value) => value is String ? value.trim() : '';
 
 final _spoilerTag = RegExp(
-  r'\[/spoiler\s*\]|\[spoiler(?:[^\[\]]*\])?',
+  r'\[/spoiler\s*\]|\[spoiler\s*(?:\]|=[^\[\]]*\]?|$)',
   caseSensitive: false,
 );
 
@@ -125,6 +125,23 @@ class Novel {
   }
 
   String get developer => names(metadata['developers']);
+
+  /// Preserve a distinct provider title when the shelf has a custom name.
+  String get alternateTitles {
+    final titles =
+        {
+          label(metadata['title']),
+          if (metadata['aliases'] case final List<Object?> aliases)
+            ...aliases.map(label),
+        }..removeAll([
+          '',
+          title.trim(),
+          label(metadata['original']),
+          label(metadata['romaji']),
+        ]);
+    return titles.join(' · ');
+  }
+
   String get publishers => {
     for (final publisher in objects(metadata['publishers']))
       if (label(publisher['name']).isNotEmpty) label(publisher['name']),

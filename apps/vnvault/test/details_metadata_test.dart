@@ -157,9 +157,18 @@ void main() {
         tester,
         {
           'id': 'v41',
+          'title': 'Lighthouse Letters',
           'original': '潮の便り',
           'romaji': 'Shio no Tayori',
-          'aliases': ['Cape Mail', 'Shio no Tayori', 'Beacon Post'],
+          'aliases': [
+            'Cape Mail',
+            'Shio no Tayori',
+            'Tide Letters',
+            '潮の便り',
+            'Beacon Post',
+            ' Cape Mail ',
+            '',
+          ],
           'developers': <Fields>[
             {'name': 'Cove Studio'},
           ],
@@ -204,7 +213,7 @@ void main() {
         'Tide Letters',
         '潮の便り',
         'Shio no Tayori',
-        'Cape Mail · Beacon Post',
+        'Lighthouse Letters · Cape Mail · Beacon Post',
         'Cove Studio',
         'Publishers · Kite, Moss',
         '2020-01-02',
