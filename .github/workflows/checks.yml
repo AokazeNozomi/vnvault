@@ -19,6 +19,11 @@ jobs:
             test -s "$ADMIN_ROOT/index.html"
             test -s "$EXTENSION_BUNDLED/index.json"
             command -v xdelta3'
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.4'
+      - name: Test separate TLS sites and restore the database and data volume
+        run: dart tool/check_deployment.dart vnvault:check
   workspace:
     runs-on: ubuntu-24.04
     steps:

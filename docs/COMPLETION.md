@@ -36,9 +36,11 @@ git diff --check
 flutter pub get --enforce-lockfile
 dart analyze --fatal-infos
 dart tool/check_server.dart
+docker build -t vnvault:check .
+dart tool/check_deployment.dart vnvault:check
 ```
 
-Run the server check with Docker available. Capture existing failures before edits. Preserve unrelated work. Use separate checkouts or build directories for simultaneous builds. Assign one owner to schema, generated client and dependency updates. Integrate shared contracts before parallel consumers change them.
+Run the server check with Docker available. Follow the [deployment rehearsal](../deploy/README.md#test-the-image-before-promotion) for the previous-image test and optional local match projection. Capture existing failures before edits. Preserve unrelated work. Use separate checkouts or build directories for simultaneous builds. Assign one owner to schema, generated client and dependency updates. Integrate shared contracts before parallel consumers change them.
 
 - Run 03 and 04 in parallel with device preparation in 06 and 10. Start 05 once a test catalog exists. Start 07 with a host fixture, then repeat with 05's real title.
 - Run 08 and 09 against the integrated candidate. Run 11 independently in isolation. Join all results in 12.

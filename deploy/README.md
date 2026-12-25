@@ -20,3 +20,29 @@ The [Compose project](compose.yaml) targets Linux x86-64 and a recent Docker Com
 - Keep space available for temporary patch data in the scratch volume. Remove stale scratch data only while the server is stopped. Back up PostgreSQL, the data volume, configuration, original games and patches before upgrades. The service uses one in-memory build index per process. Run one application container per database.
 
 The example excludes streaming host privileges. Configure GPU and input access on the separate game host.
+
+## Test the image before promotion
+
+From the repository root, use a recent Docker Compose plugin with `!override` support. The test uses temporary directories, internal bridges and new volumes on the selected Docker engine. It starts two HTTPS sites without publishing ports. It does not read your deployment's environment files or connect to a running library.
+
+```sh
+docker build -t vnvault:check .
+dart tool/check_deployment.dart vnvault:check
+```
+
+The check resolves each local image to its immutable ID. It verifies the process identity, read-only application filesystem, proxy trust, browser sessions, scoped keys, range downloads, library import, storage, QuickJS store catalog and save history. It rejects credentials from the other site before and after restoring. Each instance gets its own private Caddy certificate authority, database and data volume. The test client trusts only its site's temporary CA.
+
+To rehearse an upgrade and rollback, supply the previous local image as the second argument. Both images must support the same test API for the library, administration, saves and authentication. The harness creates the initial state with the older image. It stops writes, makes a PostgreSQL custom-format dump, copies the data volume, runs the candidate against the original state, and restores the backup into an empty database and fresh volume. It then checks the previous image against the restored state before starting the candidate again. The review-based extension checks run on the candidate. Run the single-image case as well to verify the encrypted store cache across a restore.
+
+```sh
+dart tool/check_deployment.dart vnvault:check vnvault:previous
+```
+
+For either command, optionally add `--matches=/absolute/path/to/export.json`. The harness reads only VNDB identifiers from a local Playnite export and projects them onto generated folders in the private test site. The test performs no real library scan or provider lookup. Keep exports outside the checkout. The harness removes both projects on normal completion or test failure.
+
+## Restore a deployment
+
+1. Stop writes and stop the application container. Record its immutable image ID and the deployed configuration. Keep each site's database dump, data volume backup and encryption key together in a protected recovery set. Back up the source library independently.
+2. Restore to a **new isolated** Compose project with its own database, private proxy network and empty data volume. Keep the original deployment stopped and its storage intact. Restore the database as the original owner using `pg_restore --exit-on-error` and restore the data files with ownership `1000:10000`. Reuse the matching extension encryption key. Keep external polling and host agents disconnected until the restore is verified.
+3. Start the image associated with the backup, confirm both web and RPC listeners, sign in and compare titles, manifests, a saved revision, store configuration and storage. Apply the candidate to the isolated copy and repeat. An older binary may require the matching pre-upgrade database and files.
+4. If a check fails, stop the candidate, preserve the failed copy for diagnosis and recover with the prior image and matching backup. Reconcile any writes made after the backup before reopening access. Revoke disposable keys and review remaining sessions.
