@@ -285,16 +285,40 @@ void main() {
       () async {
         await folder.create();
         final other = await Directory(p.join(runtime.path, 'other')).create();
+        final alternate = Platform.isWindows
+            ? _shortDirectory(Directory(await runtime.resolveSymbolicLinks()))
+            : null;
         final link = await Link(p.join(folder.path, '.session'))
             .create(other.path);
         try {
           expect(await clear(), isFalse);
+          if (alternate != null) {
+            expect(
+              await DesktopVaultStorage.startupReady(runtime: alternate),
+              isFalse,
+            );
+          }
           expect(await link.exists(), isTrue);
           expect(await other.list().isEmpty, isTrue);
         } finally {
           await link.delete();
         }
+        expect(
+          await FileSystemEntity.type(link.path, followLinks: false),
+          FileSystemEntityType.notFound,
+        );
         expect(await clear(), isTrue);
+        if (alternate != null) {
+          // A new regular lease must be possible at exactly the same name.
+          // Exclusive creation fails if the old redirect is still present.
+          final lease = await File(link.path).create(exclusive: true);
+          expect(
+            await DesktopVaultStorage.startupReady(runtime: alternate),
+            isTrue,
+          );
+          expect(await lease.length(), 0);
+          expect(await other.list().isEmpty, isTrue);
+        }
       },
     );
   }, skip: !GameRuntime.supported);

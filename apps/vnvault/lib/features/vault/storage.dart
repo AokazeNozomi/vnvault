@@ -22,12 +22,23 @@ abstract interface class VaultStorageMonitor implements VaultStorage {
 }
 
 int? _windowsAttributes(String path) => using((arena) {
-  final result = win.GetFileAttributes(
-    win.PCWSTR(path.toNativeUtf16(allocator: arena)),
-  );
+  final name = win.PCWSTR(path.toNativeUtf16(allocator: arena));
+  final result = win.GetFileAttributes(name);
   if (result.value != 0xffffffff) return result.value;
-  if (result.error == win.ERROR_FILE_NOT_FOUND ||
-      result.error == win.ERROR_PATH_NOT_FOUND) {
+  var error = result.error;
+  // An invalid result can arrive with no error code. Only an independent
+  // query confirming absence can resolve that ambiguity. A newly visible
+  // entry, an access error or another missing code still blocks startup.
+  if (error == win.ERROR_SUCCESS) {
+    final check = win.GetFileAttributesEx(
+      name,
+      win.GetFileExInfoStandard,
+      arena<win.WIN32_FILE_ATTRIBUTE_DATA>(),
+    );
+    if (check.value) throw StateError('Cannot verify storage path');
+    error = check.error;
+  }
+  if (error == win.ERROR_FILE_NOT_FOUND || error == win.ERROR_PATH_NOT_FOUND) {
     return null;
   }
   throw StateError('Cannot verify storage path');
