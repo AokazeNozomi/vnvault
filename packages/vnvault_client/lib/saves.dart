@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'src/save_paths.dart';
+import 'src/storage_paths.dart';
 import 'vnvault_client.dart';
 
 const _maxBytes = 32 * 1024 * 1024;
@@ -58,15 +59,20 @@ typedef _Version = ({String id, String digest});
 
 /// Create once per game session. Keep stateDirectory on the same side of the
 /// privacy boundary as the game. Use a distinct profile for each account.
+/// For a verified private volume, pass its mount as trustedMount. All save
+/// locations and the local marker must then be direct paths on that volume.
 final class SaveSync {
   SaveSync(
     Client client,
     int id,
     String gameDirectory, {
     String? prefix,
+    String? windowsProfile,
     String? title,
     String wineUser = 'steamuser',
     String? stateDirectory,
+    Directory? trustedMount,
+    Future<void> Function()? verifyStorage,
     String? profile,
     List<String> extraDirectories = const [],
     Set<String> packagedFiles = const {},
@@ -77,12 +83,15 @@ final class SaveSync {
          id,
          gameDirectory,
          stateDirectory: stateDirectory,
+         trustedMount: trustedMount,
+         verifyStorage: verifyStorage,
          profile: '${client.host}|${profile ?? "default"}',
          extraDirectories: extraDirectories,
          packagedFiles: packagedFiles,
          locations: locations,
          rules: rules,
          prefix: prefix,
+         windowsProfile: windowsProfile,
          title: title,
          wineUser: wineUser,
        );
@@ -92,15 +101,20 @@ final class SaveSync {
     this.id,
     String gameDirectory, {
     String? prefix,
+    String? windowsProfile,
     String? title,
     String wineUser = 'steamuser',
     String? stateDirectory,
+    Directory? trustedMount,
+    Future<void> Function()? verifyStorage,
     String profile = 'default',
     List<String> extraDirectories = const [],
     Set<String> packagedFiles = const {},
     Map<String, String> locations = const {},
     LudusaviRules? rules,
-  }) : _game = p.normalize(p.absolute(gameDirectory)),
+  }) : _paths = StoragePaths(trustedMount, verifyStorage: verifyStorage),
+       _windowsProfile = windowsProfile ?? rules?._windowsProfile,
+       _game = p.normalize(p.absolute(gameDirectory)),
        _packaged = _PackagedFiles(gameDirectory, packagedFiles),
        _rules = rules,
        _state = File(
@@ -111,6 +125,18 @@ final class SaveSync {
        ),
        _extra = Map.of(locations) {
     if (id < 1) throw ArgumentError('Invalid game ID');
+    final redirected = _windowsProfile;
+    if (redirected != null &&
+        (!_paths.mounted ||
+            prefix != null ||
+            !_paths.contains(redirected) ||
+            rules?._windowsProfile != null &&
+                !p.equals(rules!._windowsProfile!, redirected))) {
+      throw ArgumentError('Expected a private Windows profile on the mount');
+    }
+    if (_paths.mounted && rules?._registry.isNotEmpty == true) {
+      throw UnsupportedError('Private saves cannot access the registry');
+    }
     for (final directory in extraDirectories) {
       final parts = p.split(directory);
       if (parts.isEmpty || p.isAbsolute(directory)) {
@@ -130,8 +156,10 @@ final class SaveSync {
     if (rules == null &&
         title != null &&
         _validSegment(title) &&
-        (prefix != null || Platform.isWindows)) {
-      final roots = _windows(prefix, wineUser);
+        (prefix != null ||
+            redirected != null ||
+            Platform.isWindows && !_paths.mounted)) {
+      final roots = _windows(prefix, wineUser, redirected);
       for (final entry in roots.entries) {
         _extra.putIfAbsent(
           'win-${entry.key}',
@@ -143,6 +171,8 @@ final class SaveSync {
 
   final SaveRequest _send;
   final int id;
+  final StoragePaths _paths;
+  final String? _windowsProfile;
   final File _state;
   final String _game;
   final _PackagedFiles _packaged;
@@ -180,7 +210,7 @@ final class SaveSync {
   }
 
   Future<_Version?> _base() async {
-    await _noLinks(_state.path);
+    await _verifyState();
     if (!await _state.exists()) return null;
     if (await _state.length() > 512) {
       throw const FormatException('Invalid local save marker');
@@ -197,27 +227,37 @@ final class SaveSync {
     return version;
   }
 
+  Future<void> _verifyState({bool create = false}) async {
+    await _paths.verify();
+    await _paths.check(_state.path, createParents: create);
+  }
+
   Future<SaveSnapshot> _mark(SaveSnapshot snapshot) async {
     if (snapshot.conflict || !snapshot.current) {
       throw SaveConflict(preserved: snapshot);
     }
-    await _noLinks(_state.path);
-    await _state.parent.create(recursive: true);
+    await _verifyState(create: true);
     final temp = File('${_state.path}.${_nonce()}.part');
+    await _paths.check(temp.path);
     await temp.create(exclusive: true);
     try {
       await temp.writeAsString(
         jsonEncode({'id': snapshot.id, 'digest': snapshot.digest}),
         flush: true,
       );
+      await _paths.check(temp.path);
+      await _verifyState();
       await temp.rename(_state.path);
     } finally {
+      await _paths.verify();
+      await _paths.check(temp.path);
       if (await temp.exists()) await temp.delete();
     }
     return snapshot;
   }
 
   Future<SaveSnapshot> _upload(_Archive archive, String? parent) async {
+    await _verifyState();
     final start = await _request({
       'op': 'begin',
       'bytes': archive.data.length,
@@ -242,6 +282,7 @@ final class SaveSync {
         'payload': base64Encode(bytes),
       });
     }
+    await _verifyState();
     final record = SaveSnapshot._(
       await _request({'op': 'commit', 'id': revision}),
     );
@@ -370,7 +411,9 @@ final class SaveSync {
   }
 
   Future<_Locations> _locations({bool embeddedOnly = false}) async {
-    await _noLinks(_game);
+    await _verifyState();
+    await _paths.check(_game);
+    if (_windowsProfile case final String profile) await _paths.check(profile);
     final game = Directory(_game);
     if (!await game.exists()) throw StateError('Game directory unavailable');
     final roots = <String, String>{};
@@ -411,7 +454,7 @@ final class SaveSync {
           roots.values.any((other) => p.isWithin(root, other))) {
         throw ArgumentError('Overlapping save locations');
       }
-      await _noLinks(root);
+      await _paths.check(root);
     }
     final files = <String, _FileRule>{
       for (final root in roots.entries) root.key: _FileRule(root.value),
@@ -427,7 +470,7 @@ final class SaveSync {
         if (files.containsKey(rule.key)) {
           throw ArgumentError('Duplicate save label');
         }
-        await _noLinks(rule.value.path);
+        await _paths.check(rule.value.path);
         files[rule.key] = rule.value;
       }
     }
@@ -437,6 +480,7 @@ final class SaveSync {
       rules?._store,
       _state.path,
       _packaged,
+      _paths,
     );
   }
 }
@@ -465,32 +509,30 @@ void _segment(String name) {
   if (!_validSegment(name)) throw const FormatException('Unsafe save path');
 }
 
-Future<void> _noLinks(String path) async {
-  var here = path;
-  while (true) {
-    if (await FileSystemEntity.type(here, followLinks: false) ==
-        FileSystemEntityType.link) {
-      throw const FormatException('Linked save path');
-    }
-    final next = p.dirname(here);
-    if (next == here) return;
-    here = next;
-  }
-}
-
-Map<String, String> _windows(String? prefix, String wineUser) {
+Map<String, String> _windows(
+  String? prefix,
+  String wineUser,
+  String? windowsProfile,
+) {
   _segment(wineUser);
-  if (prefix == null && !Platform.isWindows) return {};
-  final home = prefix == null
-      ? Platform.environment['USERPROFILE']
-      : p.join(p.absolute(prefix), 'drive_c', 'users', wineUser);
+  if (windowsProfile != null &&
+      (prefix != null || !p.isAbsolute(windowsProfile))) {
+    throw ArgumentError('Expected one absolute Windows profile');
+  }
+  final native = prefix == null && windowsProfile == null;
+  if (native && !Platform.isWindows) return {};
+  final home =
+      windowsProfile ??
+      (prefix == null
+          ? Platform.environment['USERPROFILE']
+          : p.join(p.absolute(prefix), 'drive_c', 'users', wineUser));
   if (home == null) return {};
   return {
     'winAppData':
-        (prefix == null ? Platform.environment['APPDATA'] : null) ??
+        (native ? Platform.environment['APPDATA'] : null) ??
         p.join(home, 'AppData', 'Roaming'),
     'winLocalAppData':
-        (prefix == null ? Platform.environment['LOCALAPPDATA'] : null) ??
+        (native ? Platform.environment['LOCALAPPDATA'] : null) ??
         p.join(home, 'AppData', 'Local'),
     'winLocalAppDataLow': p.join(home, 'AppData', 'LocalLow'),
     'winDocuments': p.join(home, 'Documents'),
@@ -505,6 +547,7 @@ Map<String, String> ludusaviSaveDirectories(
   String title,
   String gameDirectory, {
   String? prefix,
+  String? windowsProfile,
   String wineUser = 'steamuser',
 }) {
   final entries = loadYaml(manifest);
@@ -515,7 +558,7 @@ Map<String, String> ludusaviSaveDirectories(
   if (game is! YamlMap || game['files'] is! YamlMap) return {};
   final locations = <String, String>{
     'base': p.absolute(gameDirectory),
-    ..._windows(prefix, wineUser),
+    ..._windows(prefix, wineUser, windowsProfile),
   };
   final result = <String, String>{};
   for (final row in (game['files'] as YamlMap).entries) {
@@ -539,7 +582,9 @@ Map<String, String> ludusaviSaveDirectories(
       continue;
     }
     if (options['when'] case final YamlList rules) {
-      final os = prefix != null || Platform.isWindows ? 'windows' : 'linux';
+      final os = prefix != null || windowsProfile != null || Platform.isWindows
+          ? 'windows'
+          : 'linux';
       if (!rules.any(
         (r) =>
             r is YamlMap &&
@@ -559,12 +604,14 @@ Map<String, String> ludusaviSaveDirectories(
 final class LudusaviRules {
   LudusaviRules._(
     this._game,
+    this._windowsProfile,
     this._files,
     this._registry,
     this._store,
     this.filePatterns,
   );
   final String _game;
+  final String? _windowsProfile;
   final Map<String, _FileRule> _files;
   final Map<String, _Slot> _registry;
   final SaveRegistry? _store;
@@ -594,9 +641,9 @@ class _FileRule {
 
   bool matches(String relative) => pattern?.matches(relative) ?? true;
 
-  Stream<FileSystemEntity> list() async* {
+  Stream<FileSystemEntity> list(StoragePaths paths) async* {
     final start = exact == null ? path : p.join(path, exact);
-    await _noLinks(start);
+    await paths.check(start);
     final type = await FileSystemEntity.type(start, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
     if (type == FileSystemEntityType.file && exact != null) {
@@ -610,7 +657,7 @@ class _FileRule {
     var count = 0;
     while (queue.isNotEmpty) {
       final (directory, level) = queue.removeLast();
-      await _noLinks(directory.path);
+      await paths.check(directory.path);
       await for (final item in directory.list(followLinks: false)) {
         if (++count > 20000) {
           throw const FormatException('Save scan limit exceeded');
@@ -664,18 +711,26 @@ class _PackagedFiles {
 }
 
 class _Locations {
-  _Locations(this.files, this.registry, this.store, this.marker, this.packaged);
+  _Locations(
+    this.files,
+    this.registry,
+    this.store,
+    this.marker,
+    this.packaged,
+    this.paths,
+  );
   final Map<String, _FileRule> files;
   final Map<String, _Slot> registry;
   final SaveRegistry? store;
   final String marker;
   final _PackagedFiles packaged;
+  final StoragePaths paths;
 
   Future<Map<String, File>> listFiles() async {
     final selected = <String, File>{};
     final seen = <String>{};
     for (final root in files.entries) {
-      await for (final file in root.value.list()) {
+      await for (final file in root.value.list(paths)) {
         if (file is! File) {
           throw const FormatException('Linked or invalid save file');
         }
@@ -718,6 +773,7 @@ LudusaviRules ludusaviRules(
   String title,
   String gameDirectory, {
   String? prefix,
+  String? windowsProfile,
   String wineUser = 'steamuser',
   Map<String, List<String>> registryValues = const {},
   SaveRegistry? registryStore,
@@ -729,8 +785,13 @@ LudusaviRules ludusaviRules(
     throw const FormatException('Manifest title missing');
   }
   final game = entries[title] as YamlMap;
-  final os = prefix != null || Platform.isWindows ? 'windows' : 'linux';
-  final anchors = {'base': gamePath, ..._windows(prefix, wineUser)};
+  final os = prefix != null || windowsProfile != null || Platform.isWindows
+      ? 'windows'
+      : 'linux';
+  final anchors = {
+    'base': gamePath,
+    ..._windows(prefix, wineUser, windowsProfile),
+  };
   final files = <String, _FileRule>{};
   final patterns = <String>[];
   if (game['files'] case final YamlMap rows) {
@@ -760,7 +821,9 @@ LudusaviRules ludusaviRules(
       final first = parts.indexWhere((s) => s.contains(RegExp(r'[*?]')));
       // Never scan an entire AppData or Documents tree.
       if (anchor != '<base>' && first == 0) continue;
-      if (anchor != '<base>' && !allowWindowsProfile) {
+      if (anchor != '<base>' &&
+          !allowWindowsProfile &&
+          windowsProfile == null) {
         throw const FormatException('Profile saves are disabled');
       }
       if (first < 0) {
@@ -796,6 +859,7 @@ LudusaviRules ludusaviRules(
     final parts = key.split('/');
     final records = game['registry'];
     if (!allowWindowsProfile ||
+        windowsProfile != null ||
         prefix != null ||
         (registryStore == null && !Platform.isWindows)) {
       throw UnsupportedError('Registry saves require native Windows');
@@ -848,6 +912,7 @@ LudusaviRules ludusaviRules(
   }
   return LudusaviRules._(
     gamePath,
+    windowsProfile,
     files,
     values,
     values.isEmpty ? null : registryStore ?? _WindowsRegistry(),
@@ -1093,7 +1158,7 @@ class _Archive {
     final builder = BytesBuilder(copy: false);
     for (final name in [...files.keys, ...registry.keys]..sort()) {
       final file = files[name];
-      if (file != null) await _noLinks(file.path);
+      if (file != null) await roots.paths.check(file.path);
       final label = utf8.encode(name);
       final length = file == null
           ? registry[name]!.length
@@ -1142,6 +1207,8 @@ Future<void> _replace(
   _Archive incoming,
 ) async {
   incoming.validate(roots);
+  await roots.paths.verify();
+  await roots.paths.check(roots.marker);
   if ((await _Archive.read(roots))?.digest != old?.digest) {
     throw const SaveConflict();
   }
@@ -1154,24 +1221,27 @@ Future<void> _replace(
     for (final entry in incoming.items.entries) {
       if (roots.registry.containsKey(entry.key)) continue;
       final target = _target(roots, entry.key);
-      await _noLinks(target);
-      final directory = File(target).parent;
-      await directory.create(recursive: true);
+      await roots.paths.check(target, createParents: true);
       final temp = File('$target.$token.part');
+      await roots.paths.check(temp.path);
       await temp.create(exclusive: true);
       staged[target] = temp;
       await temp.writeAsBytes(entry.value, flush: true);
     }
+    await roots.paths.verify();
     if (old != null) {
       for (final name in old.items.keys) {
         if (roots.registry.containsKey(name)) continue;
         final target = _target(roots, name);
-        await _noLinks(target);
-        previous[target] = await File(target).rename('$target.$token.previous');
+        await roots.paths.check(target);
+        final backup = '$target.$token.previous';
+        await roots.paths.check(backup);
+        previous[target] = await File(target).rename(backup);
       }
     }
     for (final move in staged.entries) {
-      await _noLinks(move.key);
+      await roots.paths.check(move.value.path);
+      await roots.paths.check(move.key);
       if (await FileSystemEntity.type(move.key, followLinks: false) !=
           FileSystemEntityType.notFound) {
         throw const SaveConflict();
@@ -1194,18 +1264,22 @@ Future<void> _replace(
   } catch (_) {
     // A failed registry process may have committed its last write. Try every
     // rollback even if access to a different file or value has been revoked.
+    await roots.paths.verify();
     var incomplete = false;
     for (final file in installed.reversed) {
       try {
+        await roots.paths.check(file.path);
         await file.delete();
-      } on FileSystemException {
+      } on Object {
         incomplete = true;
       }
     }
     for (final backup in previous.entries) {
       try {
+        await roots.paths.check(backup.value.path);
+        await roots.paths.check(backup.key);
         await backup.value.rename(backup.key);
-      } on FileSystemException {
+      } on Object {
         incomplete = true;
       }
     }
@@ -1227,11 +1301,14 @@ Future<void> _replace(
     if (incomplete) throw StateError('Save rollback requires recovery');
     rethrow;
   } finally {
+    if (staged.isNotEmpty) await roots.paths.verify();
     for (final file in staged.values) {
+      await roots.paths.check(file.path);
       if (await file.exists()) await file.delete();
     }
   }
   for (final backup in previous.values) {
+    await roots.paths.check(backup.path);
     await backup.delete();
   }
 }

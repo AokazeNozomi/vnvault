@@ -1,0 +1,86 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+/// Only the previously verified mount may be a redirect. Pin its target
+/// across asynchronous work and inspect each child without following links.
+/// Directories addressed by Windows short names are legitimate.
+final class StoragePaths {
+  StoragePaths(Directory? trustedMount, {this.verifyStorage})
+    : _mount = trustedMount?.absolute,
+      _destination = trustedMount?.resolveSymbolicLinksSync();
+
+  final Directory? _mount;
+  final String? _destination;
+  final Future<void> Function()? verifyStorage;
+
+  /// Check the owner's live mount identity at operation and commit boundaries.
+  /// A FUSE mount and its empty backing directory have the same real path.
+  Future<void> verify() async => verifyStorage?.call();
+
+  bool get mounted => _mount != null;
+
+  bool contains(String target) =>
+      _mount == null || p.isWithin(_mount.path, target);
+
+  /// [reuseBelow] allows a file-to-directory build change to decline reuse.
+  /// A write never enables this exception. Create missing parents one at a
+  /// time so the operation cannot recreate a missing mount point.
+  Future<bool> check(
+    String target, {
+    String? reuseBelow,
+    bool createParents = false,
+  }) async {
+    if (!p.isAbsolute(target) ||
+        !contains(target) ||
+        p.split(target).contains('..') ||
+        target.contains('\x00')) {
+      throw const FormatException('Unsafe storage path');
+    }
+    final mount = _mount;
+    var cursor = p.rootPrefix(target);
+    if (mount != null) {
+      if (!await mount.exists() ||
+          !p.equals(await mount.resolveSymbolicLinks(), _destination!)) {
+        throw const FormatException('Storage mount changed');
+      }
+      cursor = mount.path;
+    }
+    var profile = mounted;
+    for (final segment in p.split(p.relative(target, from: cursor))) {
+      cursor = p.join(cursor, segment);
+      final leaf = p.equals(cursor, target);
+      var kind = await FileSystemEntity.type(cursor, followLinks: false);
+      if (profile) {
+        // Only the authenticated connection may initialize this directory.
+        if (kind != FileSystemEntityType.directory) {
+          throw const FormatException('Storage profile unavailable');
+        }
+        profile = false;
+      }
+      if (kind == FileSystemEntityType.notFound) {
+        if (!createParents || leaf) break;
+        await Directory(cursor).create();
+        kind = await FileSystemEntity.type(cursor, followLinks: false);
+      }
+      // Apple's fixed system aliases precede the application directory.
+      if ((Platform.isMacOS || Platform.isIOS) &&
+          !leaf &&
+          (cursor == '/var' || cursor == '/tmp') &&
+          await Directory(cursor).resolveSymbolicLinks() == '/private$cursor') {
+        continue;
+      }
+      if (reuseBelow != null &&
+          !leaf &&
+          p.isWithin(reuseBelow, cursor) &&
+          kind == FileSystemEntityType.file) {
+        return false;
+      }
+      if (kind == FileSystemEntityType.link ||
+          !leaf && kind != FileSystemEntityType.directory) {
+        throw const FormatException('Unsafe storage path');
+      }
+    }
+    return true;
+  }
+}

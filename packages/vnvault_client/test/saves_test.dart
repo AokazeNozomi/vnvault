@@ -103,6 +103,245 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  group('private mount', () {
+    late Link point;
+    late Directory mount, game;
+    late String owner, marker, windows;
+    late File slot;
+
+    setUp(() async {
+      point = await Link(p.join(temp.path, 'run')).create(gameA.path);
+      mount = Directory(point.path);
+      owner = p.join(point.path, 'account');
+      game = await Directory(p.join(owner, 'games', '1', 'release'))
+          .create(recursive: true);
+      marker = p.join(owner, 'sync', '1');
+      windows = p.join(owner, 'prefixes', '1', 'profile');
+      slot = File(p.join(game.path, 'Saves', 'slot.sav'));
+    });
+
+    SaveSync sync({
+      SaveRequest? request,
+      Future<void> Function()? verify,
+      String? state,
+      Map<String, String> locations = const {},
+    }) => SaveSync.withRequest(
+      request ?? remote.request,
+      1,
+      game.path,
+      trustedMount: mount,
+      verifyStorage: verify,
+      stateDirectory: state ?? marker,
+      locations: locations,
+      extraDirectories: const ['custom'],
+    );
+
+    test('sync and restore use the same verified junction', () async {
+      await slot.create(recursive: true);
+      await slot.writeAsString('first');
+      final extra = await File(p.join(game.path, 'custom', 'data.bin'))
+          .create(recursive: true);
+      await extra.writeAsString('extra');
+      final managed = sync();
+      await managed.validateLocations();
+      expect(await managed.additionalGameFiles(), ['custom/data.bin']);
+      final initial = (await managed.beforeLaunch())!;
+      expect(initial.files, 2);
+      await slot.writeAsString('second');
+      await extra.delete();
+      final updated = (await managed.afterExit())!;
+      expect(updated.parent, initial.id);
+      final restored = await managed.restore(initial.id);
+      expect(restored.parent, updated.id);
+      expect(await slot.readAsString(), 'first');
+      expect(await extra.readAsString(), 'extra');
+      final pointer = (await Directory(marker).list().single) as File;
+      final record =
+          jsonDecode(await pointer.readAsString()) as Map<String, dynamic>;
+      expect(record['id'], restored.id);
+      await expectLater(
+        SaveSync.withRequest(remote.request, 1, game.path).beforeLaunch(),
+        throwsFormatException,
+      );
+    });
+
+    test('rejects links below the mount and out-of-bounds locations', () async {
+      final other = await gameB.createTemp('unrelated-');
+      final stateLink = await Link(p.join(owner, 'sync')).create(other.path);
+      await expectLater(sync().beforeLaunch(), throwsFormatException);
+      await stateLink.delete();
+      final savesLink = await Link(slot.parent.path).create(other.path);
+      await expectLater(sync().beforeLaunch(), throwsFormatException);
+      await savesLink.delete();
+      await expectLater(
+        sync(state: other.path).beforeLaunch(),
+        throwsFormatException,
+      );
+      await expectLater(
+        sync(locations: {'other': other.path}).validateLocations(),
+        throwsFormatException,
+      );
+      expect(
+        () => SaveSync.withRequest(
+          remote.request,
+          1,
+          game.path,
+          trustedMount: mount,
+          windowsProfile: other.path,
+        ),
+        throwsArgumentError,
+      );
+      expect(await other.list().isEmpty, isTrue);
+      expect(remote.records, isEmpty);
+    });
+
+    test('substituting the mount blocks exit and restore', () async {
+      await slot.create(recursive: true);
+      await slot.writeAsString('first');
+      final managed = sync();
+      final initial = (await managed.beforeLaunch())!;
+      await point.delete();
+      await point.create(gameB.path);
+      await expectLater(managed.afterExit(), throwsFormatException);
+      await expectLater(managed.restore(initial.id), throwsFormatException);
+      expect(remote.records, hasLength(1));
+      expect(await gameB.list().isEmpty, isTrue);
+    });
+
+    for (final replaced in [false, true]) {
+      test(
+        'cannot write to a ${replaced ? 'substituted' : 'detached'} volume after a download',
+        () async {
+          await b.create(recursive: true);
+          await b.writeAsString('cloud');
+          await second.beforeLaunch();
+          final volume = await temp.createTemp('volume-');
+          final account = await Directory(p.join(volume.path, 'account'))
+              .create();
+          final release = await Directory(p.join(account.path, 'game'))
+              .create();
+          var attached = true;
+          final managed = SaveSync.withRequest(
+            (id, body) async {
+              final result = await remote.request(id, body);
+              if ((jsonDecode(body) as Map<String, dynamic>)['op'] == 'read') {
+                // Unmounting a FUSE filesystem leaves the path itself intact.
+                await account.rename(p.join(temp.path, 'lost-account'));
+                if (replaced) await account.create();
+                attached = false;
+              }
+              return result;
+            },
+            1,
+            release.path,
+            trustedMount: volume,
+            verifyStorage: () async {
+              if (replaced && !attached) throw StateError('Detached');
+            },
+          );
+          await expectLater(
+            managed.beforeLaunch(),
+            replaced ? throwsStateError : throwsFormatException,
+          );
+          expect(attached, isFalse);
+          expect(await account.exists(), replaced);
+          if (replaced) expect(await account.list().isEmpty, isTrue);
+        },
+      );
+    }
+
+    for (final event in ['write', 'commit']) {
+      test(
+        'losing the live volume on $event prevents a marker write',
+        () async {
+          await slot.create(recursive: true);
+          await slot.writeAsString('progress');
+          var attached = true;
+          final managed = sync(
+            request: (id, body) async {
+              final result = await remote.request(id, body);
+              if ((jsonDecode(body) as Map<String, dynamic>)['op'] == event) {
+                attached = false;
+              }
+              return result;
+            },
+            verify: () async {
+              if (!attached) throw StateError('Detached');
+            },
+          );
+          await expectLater(managed.beforeLaunch(), throwsStateError);
+          expect(attached, isFalse);
+          expect(remote.records.single['current'] == true, event == 'commit');
+          expect(await Directory(marker).exists(), isFalse);
+        },
+      );
+    }
+
+    for (final mapped in [false, true]) {
+      test(
+        '${mapped ? 'Ludusavi' : 'automatic'} Windows to Wine and back uses only the redirected profile',
+        () async {
+          const manifest = '''
+Example:
+  files:
+    <winAppData>/Example/*.sav: {tags: [save], when: [{os: windows}]}
+''';
+          final prefix = p.join(owner, 'prefixes', 'wine');
+          final wineGame = await Directory(p.join(owner, 'games', 'wine'))
+              .create();
+          SaveSync device(bool wine) {
+            final directory = wine ? wineGame.path : game.path;
+            return SaveSync.withRequest(
+              remote.request,
+              1,
+              directory,
+              trustedMount: mount,
+              title: 'Example',
+              prefix: wine ? prefix : null,
+              windowsProfile: wine ? null : windows,
+              rules: mapped
+                  ? ludusaviRules(
+                      manifest,
+                      'Example',
+                      directory,
+                      windowsProfile: wine ? null : windows,
+                      prefix: wine ? prefix : null,
+                      allowWindowsProfile: wine,
+                    )
+                  : null,
+            );
+          }
+
+          File progress(String home) =>
+              File(p.join(home, 'AppData', 'Roaming', 'Example', 'slot.sav'));
+          final local = await progress(windows).create(recursive: true);
+          await local.writeAsString('from Windows');
+          final wineFile = progress(
+            p.join(prefix, 'drive_c', 'users', 'steamuser'),
+          );
+          final from = device(false);
+          final to = device(true);
+          final original = (await from.beforeLaunch())!;
+          expect(original.files, 1);
+          expect(await from.afterExit(), isNull);
+          await to.beforeLaunch();
+          expect(await wineFile.readAsString(), 'from Windows');
+          await wineFile.writeAsString('from Wine');
+          final updated = (await to.afterExit())!;
+          expect(updated.parent, original.id);
+          await from.beforeLaunch();
+          expect(await local.readAsString(), 'from Wine');
+          expect(await from.afterExit(), isNull);
+          expect(remote.records, hasLength(2));
+          await Directory(windows).rename(p.join(owner, 'saved-profile'));
+          await Link(windows).create(gameB.path);
+          await expectLater(from.beforeLaunch(), throwsFormatException);
+          expect(await gameB.list().isEmpty, isTrue);
+        },
+      );
+    }
+  });
+
   test('sync and restore leave packaged data intact across a patch', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

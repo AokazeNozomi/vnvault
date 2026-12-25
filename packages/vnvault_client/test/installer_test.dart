@@ -120,10 +120,12 @@ void main() {
   GameInstaller at(
     Directory folder, {
     Directory? trustedMount,
+    Future<void> Function()? verifyStorage,
     Future<String?> Function()? authorization,
   }) => GameInstaller(
     root: folder,
     trustedMount: trustedMount,
+    verifyStorage: verifyStorage,
     webBase: installer.webBase,
     authorization: authorization ?? installer.authorization,
   );
@@ -205,6 +207,52 @@ void main() {
       await expectLater(private.install(base), throwsFormatException);
       expect(await outside.list().isEmpty, isTrue);
       expect(hits, isEmpty);
+    },
+  );
+
+  test('installer never reinitializes a missing private account', () async {
+    final managed = at(
+      Directory('${root.path}/account/games'),
+      trustedMount: root,
+    );
+    await expectLater(
+      managed.install(manifest({'game.exe': 'abcdef'})),
+      throwsFormatException,
+    );
+    expect(await root.list().isEmpty, isTrue);
+    expect(hits, isEmpty);
+  });
+
+  test(
+    'a lost volume cannot activate a download on a same-path replacement',
+    () async {
+      final profile = await root.createTemp('account-');
+      var attached = true;
+      final managed = at(
+        Directory('${profile.path}/games'),
+        trustedMount: root,
+        verifyStorage: () async {
+          if (!attached) throw StateError('Detached');
+        },
+      );
+      final base = manifest({'game.exe': 'abcdef'});
+      final original = await managed.install(base);
+      files[0] = 'new';
+      await expectLater(
+        managed.install(
+          manifest({'game.exe': 'new'}),
+          onProgress: (received, total) {
+            if (received == total) attached = false;
+          },
+        ),
+        throwsStateError,
+      );
+      expect(attached, isFalse);
+      await expectLater(managed.currentBuild(5), throwsStateError);
+      attached = true;
+      expect(await managed.currentBuild(5), GameInstaller.buildId(base));
+      expect((await managed.executable(5))?.path, original.path);
+      expect(await original.readAsString(), 'abcdef');
     },
   );
 

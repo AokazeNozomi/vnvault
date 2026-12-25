@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
 import 'src/save_paths.dart';
+import 'src/storage_paths.dart';
 
 typedef DownloadProgress = void Function(int received, int total);
 
@@ -164,17 +165,14 @@ class GameInstaller {
   GameInstaller({
     required Directory root,
     Directory? trustedMount,
+    Future<void> Function()? verifyStorage,
     required this.webBase,
     required this.authorization,
   }) : root = root.absolute,
-       _mount = trustedMount?.absolute,
-       _mountTarget = trustedMount?.resolveSymbolicLinksSync();
+       _paths = StoragePaths(trustedMount, verifyStorage: verifyStorage);
 
   final Directory root;
-  // An already verified private mount can itself be a Windows reparse point.
-  // Its account profile and every directory below must still be direct paths.
-  final Directory? _mount;
-  final String? _mountTarget;
+  final StoragePaths _paths;
   final Uri webBase;
   final Future<String?> Function() authorization;
   static final _busy = <String>{};
@@ -187,6 +185,7 @@ class GameInstaller {
   }
 
   Future<_Revision?> _read(Directory game, {bool previous = false}) async {
+    await _paths.verify();
     final file = File(path.join(game.path, 'state.json'));
     await _guard(game, file.path);
     if (!await file.exists()) return null;
@@ -229,10 +228,8 @@ class GameInstaller {
     final game = _game(id);
     if (!_busy.add(game.path)) throw StateError('Install already active');
     try {
-      await _guard(root, game.path);
-      // A private profile must already exist on the verified mount. Never
-      // recreate the profile or its underlying mount point from the installer.
-      await root.create(recursive: _mount == null);
+      await _paths.verify();
+      await _guard(root, game.path, createParents: true);
       await _guard(root, game.path);
       await game.create();
       final lock = File(path.join(game.path, 'install.lock'));
@@ -255,6 +252,7 @@ class GameInstaller {
     _Revision? prior,
   ) async {
     final exe = File(path.join(game.path, next.folder, next.executable));
+    await _paths.verify();
     await _guard(game, exe.path);
     if (!await exe.exists()) throw StateError('Missing executable');
     final pointer = File(path.join(game.path, 'next.json'));
@@ -264,6 +262,7 @@ class GameInstaller {
       jsonEncode({'current': next, 'previous': prior}),
       flush: true,
     );
+    await _paths.verify();
     await _guard(game, path.join(game.path, 'state.json'));
     await pointer.rename(path.join(game.path, 'state.json'));
     return exe;
@@ -383,8 +382,7 @@ class GameInstaller {
           final part = manifest.files[i];
           final segments = part.name.split('/');
           final dest = File(path.joinAll([stage.path, ...segments]));
-          await _guard(stage, dest.path);
-          await dest.parent.create(recursive: true);
+          await _guard(stage, dest.path, createParents: true);
           final cache = File(path.join(pending.path, '$i'));
           await _guard(pending, cache.path);
           if (prior != null) {
@@ -417,6 +415,7 @@ class GameInstaller {
           onProgress?.call(done, manifest.total);
         }
         check();
+        await _paths.verify();
         final receipt = _receipt(game, release);
         await _guard(stage, receipt.path);
         await receipt.writeAsString(raw, flush: true);
@@ -438,6 +437,7 @@ class GameInstaller {
           isRepair ? await _read(game, previous: true) : prior,
         );
       } catch (_) {
+        await _paths.verify();
         await _guard(game, stage.path);
         await stage.delete(recursive: true);
         check();
@@ -447,6 +447,7 @@ class GameInstaller {
         client.close(force: true);
       }
       // Cleanup can fail after activation. Never remove the live release.
+      await _paths.verify();
       await _guard(game, pending.path);
       try {
         await pending.delete(recursive: true);
@@ -562,6 +563,7 @@ class GameInstaller {
         throw const HttpException('Incorrect response size');
       }
       var received = start;
+      await _paths.verify();
       await _guard(cache.parent, cache.path);
       final sink = cache.openWrite(
         mode: start == 0 ? FileMode.write : FileMode.append,
@@ -615,56 +617,22 @@ extension _InstallPaths on GameInstaller {
     }
   }
 
-  /// Walk from the trusted boundary, including any existing parent of a
-  /// not-yet-created root. Comparing the resolved and requested path strings
-  /// would reject genuine Windows short names like PROGRA~1.
   Future<bool> _guard(
     Directory base,
     String target, {
     bool reuse = false,
+    bool createParents = false,
   }) async {
-    if (!path.isWithin(root.path, target) ||
-        !path.isWithin(base.path, target) ||
-        path.split(target).contains('..') ||
-        target.contains('\x00')) {
+    if (!_paths.contains(root.path) ||
+        !path.isWithin(root.path, target) ||
+        !path.isWithin(base.path, target)) {
       throw const FormatException('Unsafe install path');
     }
-    final mount = _mount;
-    var cursor = path.rootPrefix(root.path);
-    if (mount != null) {
-      if (!path.isWithin(mount.path, root.path) ||
-          !await mount.exists() ||
-          !path.equals(await mount.resolveSymbolicLinks(), _mountTarget!)) {
-        throw const FormatException('Invalid install mount');
-      }
-      cursor = mount.path;
-    }
-    for (final segment in path.split(path.relative(target, from: cursor))) {
-      cursor = path.join(cursor, segment);
-      final kind = await FileSystemEntity.type(cursor, followLinks: false);
-      if (kind == FileSystemEntityType.notFound) break;
-      // Apple exposes system temporary storage through these fixed aliases.
-      if ((Platform.isMacOS || Platform.isIOS) &&
-          (cursor == '/var' || cursor == '/tmp') &&
-          path.isWithin(cursor, root.path) &&
-          await Directory(cursor).resolveSymbolicLinks() == '/private$cursor') {
-        continue;
-      }
-      // A previous build can have a regular file where the new one needs
-      // a directory. This only disqualifies reuse, never relaxes write guards.
-      final leaf = path.equals(cursor, target);
-      if (reuse &&
-          !leaf &&
-          path.isWithin(base.path, cursor) &&
-          kind == FileSystemEntityType.file) {
-        return false;
-      }
-      if (kind == FileSystemEntityType.link ||
-          !leaf && kind != FileSystemEntityType.directory) {
-        throw const FormatException('Unsafe install path');
-      }
-    }
-    return true;
+    return _paths.check(
+      target,
+      reuseBelow: reuse ? base.path : null,
+      createParents: createParents,
+    );
   }
 
   File _receipt(Directory game, _Revision revision) =>
@@ -770,6 +738,7 @@ extension _InstallPaths on GameInstaller {
       verify,
       await _selectedSaves(game, source, extraSaveFiles, manifest),
     );
+    await _paths.verify();
     // Updates already target a fresh release. On rollback, stage the entire
     // snapshot before touching the inactive release's previous save slots.
     final stage = rollback ? await game.createTemp('restore-') : release;
@@ -777,8 +746,7 @@ extension _InstallPaths on GameInstaller {
       for (final save in saves.entries) {
         verify();
         final target = File(path.join(stage.path, save.key));
-        await _guard(game, target.path);
-        await target.parent.create(recursive: true);
+        await _guard(game, target.path, createParents: true);
         await _copy(save.value, target, verify);
       }
       if (!rollback) return;
@@ -792,22 +760,21 @@ extension _InstallPaths on GameInstaller {
         final backup = await game.createTemp('prior-saves-');
         for (final file in stale.entries) {
           final target = File(path.join(backup.path, file.key));
-          await _guard(backup, target.path);
-          await target.parent.create(recursive: true);
+          await _guard(backup, target.path, createParents: true);
           await _guard(release, file.value.path);
           await file.value.rename(target.path);
         }
       }
       for (final name in saves.keys) {
         final target = File(path.join(release.path, name));
-        await _guard(game, target.path);
-        await target.parent.create(recursive: true);
+        await _guard(game, target.path, createParents: true);
         final staged = File(path.join(stage.path, name));
         await _guard(stage, staged.path);
         await staged.rename(target.path);
       }
     } finally {
       if (rollback) {
+        await _paths.verify();
         await _guard(game, stage.path);
         await stage.delete(recursive: true);
       }
