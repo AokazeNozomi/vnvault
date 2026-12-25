@@ -7,9 +7,15 @@ import 'package:selkies_dart/selkies_dart.dart';
 
 /// Capture input only while the video has keyboard focus.
 class RemoteInput extends StatefulWidget {
-  const RemoteInput({required this.session, required this.child, super.key});
+  const RemoteInput({
+    required this.session,
+    required this.child,
+    this.reserveSelect = false,
+    super.key,
+  });
   final SelkiesControls session;
   final Widget child;
+  final bool reserveSelect;
 
   @override
   State<RemoteInput> createState() => _RemoteInputState();
@@ -27,6 +33,7 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   void _pad(NormalizedGamepadEvent event) {
     final session = widget.session;
     if (!_active || !_focus.hasFocus || !session.hasInput) return;
+    if (widget.reserveSelect && event.button == GamepadButton.back) return;
     _checkGeneration();
     if ((_device ??= event.gamepadId) != event.gamepadId) return;
     final value = event.value;

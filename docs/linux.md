@@ -18,7 +18,7 @@ Both checks print the UMU version and decode a 1280×800 test frame through `avd
 
 If package versions, signatures or playback checks fail, keep the existing bundle. Check the installed SteamOS update and retry in a fresh extraction. After a SteamOS update, rerun `--check` before playing. Avoid copying `.deck-runtime` between devices or operating system versions.
 
-Launch the app from `vnvault-deck` so it can find the private tools. Check your library connection first. Add **only that launcher** as a non-Steam shortcut, with the extracted directory as the working directory. Leave Steam's compatibility override off for this native Linux launcher. Map the directional pad, confirm and back to arrows, Enter and Escape in Steam Input. Test in Gaming Mode with the controller.
+Launch the app from `vnvault-deck` so it can find the private tools. Check your library connection first. Add **only that launcher** as a non-Steam shortcut, with the extracted directory as the working directory. Leave Steam's compatibility override off for this native Linux launcher. Map the directional pad, confirm and back to arrows, Enter and Escape in Steam Input. For a standard gamepad profile, use [native navigation](../apps/vnvault/README.md#playing) and remove duplicate keyboard mappings. Test in Gaming Mode with the controller.
 
 ## Choose a streaming decoder
 

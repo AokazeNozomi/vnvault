@@ -6,6 +6,7 @@ import 'package:dbus/dbus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../core/gamepad.dart';
 import 'vault.dart';
 
 /// No lock affordances or private navigation are built in the standard UI.
@@ -160,15 +161,19 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
         return true;
       }
     }
-    // Steam Input can send D-pad arrows and Enter with no desktop shortcut.
+    // Native controllers send A where the Steam Input layout sends Enter.
+    final step = key == LogicalKeyboardKey.gameButtonA
+        ? LogicalKeyboardKey.enter
+        : key;
     if (_lastKey == null ||
+        event.timeStamp < _lastKey! ||
         event.timeStamp - _lastKey! > const Duration(seconds: 2)) {
       _matched = 0;
     }
     _lastKey = event.timeStamp;
-    _matched = key == sequence[_matched]
+    _matched = step == sequence[_matched]
         ? _matched + 1
-        : key == sequence.first
+        : step == sequence.first
         ? 1
         : 0;
     if (_matched != sequence.length) return false;
@@ -221,5 +226,7 @@ class _VaultGuardState extends State<VaultGuard> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => useNativeGamepad
+      ? GamepadNavigation(onPress: _key, child: widget.child)
+      : widget.child;
 }

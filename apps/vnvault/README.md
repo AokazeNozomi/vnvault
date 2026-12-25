@@ -22,7 +22,9 @@ Use Ctrl+F for search. Combine words to narrow matches and prefix a term with a 
 
 See [Linux and Steam Deck setup](../../docs/linux.md) for per-game prefixes, Japanese text and video troubleshooting.
 
-When the runtime supplies logical gamepad buttons, use the shoulders to change sections, X to focus search and Y to switch layouts. Use A to select and B to go back. With Steam Input you can map directions to the arrow keys, confirm to Enter and back to Escape. Submitting a search moves focus to the first match. Open the on-screen keyboard through the device when needed.
+On Windows and Linux, standalone launches listen for native controller buttons. Use the D-pad to move, A to select, B to go back, the shoulders to change sections, X to focus search and Y to switch layouts. Submitting a search moves focus to the first match. Open the device keyboard to type. During playback, Select (View) detaches and the other buttons go to the game when the picture has focus.
+
+When Steam supplies `SteamAppId` or `SteamGameId`, the launcher expects the Steam Input keyboard layout described above. To use a standard controller layout from Steam, set `VNV_GAMEPAD_NAVIGATION=native` and remove duplicate keyboard mappings for those buttons. Set `VNV_GAMEPAD_NAVIGATION=keyboard` for other keyboard remappers. Native navigation uses the standard button layout provided by the gamepads plugin. Check the layout on each controller before using it to confirm changes.
 
 - Install adds a resumable task. Downloads lists pending and paused tasks. Retry after resolving an error. Patches applies a server-provided overlay to a new revision. Roll back selects the previous installed revision.
 - If a save restore was interrupted, keep the game closed and [recover the save files](../../docs/saves.md#interrupted-local-restore) before retrying. Downloads remembers this warning when you reopen the profile.

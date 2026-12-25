@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:vnvault/core/gamepad.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/vault/storage.dart';
@@ -13,6 +14,8 @@ import 'package:vnvault/features/vault/vault.dart';
 import 'package:vnvault/features/vault/windows_job.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
+
+import 'native_pad.dart';
 
 Future<void> _shortcut(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -747,6 +750,53 @@ void main() {
     expect(await runtime.discoverSteam(roots: [temp]), isEmpty);
     await expectLater(runtime.launchSteam(games.first), throwsStateError);
   }, skip: !GameRuntime.supported);
+
+  testWidgets(
+    'native D-pad and A trigger the hidden sequence without confirming a button',
+    (tester) async {
+      final pad = NativePad(tester);
+      var reveals = 0;
+      var confirmations = 0;
+      await tester.pumpWidget(
+        VaultGuard(
+          controller: vault,
+          onUnlock: () => reveals++,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Focus(
+              autofocus: true,
+              onKeyEvent: (_, event) {
+                if (event.logicalKey == LogicalKeyboardKey.gameButtonA) {
+                  confirmations++;
+                }
+                return KeyEventResult.handled;
+              },
+              child: const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      for (final name in [
+        'dpadUp',
+        'dpadUp',
+        'dpadDown',
+        'dpadDown',
+        'dpadLeft',
+        'dpadRight',
+        'dpadLeft',
+        'dpadRight',
+        'a',
+      ]) {
+        await pad.tap(name);
+      }
+      expect(reveals, 1);
+      expect(confirmations, 0);
+      await pad.tap('a');
+      expect(confirmations, 1);
+    },
+    skip: !useNativeGamepad,
+  );
 
   testWidgets(
     'the hidden keyboard sequence dispatches unlock without a visible control',

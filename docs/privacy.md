@@ -21,6 +21,9 @@ host as trusted. A hidden gesture only reduces accidental discovery.
    with less than two seconds between presses. Supply an HTTPS server URL
    at setup and a scoped API token on each online unlock. Plain HTTP is accepted
    only for loopback development addresses. Avoid clipboard history.
+   With [native controller navigation](../apps/vnvault/README.md#playing),
+   use the same D-pad sequence and finish with A. The gesture can move focus
+   or send presses to a running game. Save before testing it.
 4. Save before locking. Press **Ctrl+Shift+F12** in the launcher or repeat
    the D-pad sequence to lock. A local game can lose unsaved progress.
    Use hosted play for a live game that should outlast the client connection.

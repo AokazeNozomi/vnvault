@@ -26,6 +26,7 @@ class SelkiesPlayer extends StatefulWidget {
     this.webRtc = false,
     this.software = false,
     this.audio = true,
+    this.reserveSelect = false,
     this.frameRate = SelkiesFrameRate.fps30,
     this.onStatus,
     this.onSample,
@@ -37,6 +38,10 @@ class SelkiesPlayer extends StatefulWidget {
   final bool webRtc;
   final bool software;
   final bool audio;
+
+  /// The enclosing application uses the controller's Back/Select button.
+  final bool reserveSelect;
+
   final SelkiesFrameRate frameRate;
   final ValueChanged<String> onDisconnected;
   final ValueChanged<String>? onStatus;
@@ -292,6 +297,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
         aspectRatio: controls.width / controls.height,
         child: RemoteInput(
           session: controls,
+          reserveSelect: widget.reserveSelect,
           child: rtc?.video ?? PacketVideo(player: _decoder!),
         ),
       ),

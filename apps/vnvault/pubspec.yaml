@@ -23,6 +23,7 @@ dependencies:
       ref: 142881bd3d378413a8b48088c3a47db263eaf5ca
   vnvault_client: ^0.1.0
   gstreamer_flutter: ^0.1.0
+  gamepads: ^0.1.16
   selkies_dart: ^0.1.0
   path: ^1.9.1
   ffi: ^2.1.4

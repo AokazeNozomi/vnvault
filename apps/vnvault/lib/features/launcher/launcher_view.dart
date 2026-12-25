@@ -4,6 +4,7 @@ import 'package:gstreamer_flutter/selkies_player.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/saves.dart';
 
+import '../../core/gamepad.dart';
 import '../../i18n/strings.g.dart';
 import '../connections/connection_controller.dart';
 import '../library/library_controller.dart';
@@ -514,14 +515,16 @@ Future<String?> _playRemote(
     }
     final lost = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (context) => _Player(
-          endpoint: endpoint,
-          token: label(result['token']),
-          webRtc: l.prefs.webRtc,
-          software: l.prefs.software,
-          frameRate: l.prefs.highFrameRate
-              ? SelkiesFrameRate.fps60
-              : SelkiesFrameRate.fps30,
+        builder: (context) => GamepadPlayback(
+          child: _Player(
+            endpoint: endpoint,
+            token: label(result['token']),
+            webRtc: l.prefs.webRtc,
+            software: l.prefs.software,
+            frameRate: l.prefs.highFrameRate
+                ? SelkiesFrameRate.fps60
+                : SelkiesFrameRate.fps30,
+          ),
         ),
       ),
     );
@@ -566,6 +569,7 @@ class _Player extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               SelkiesPlayer(
+                reserveSelect: useNativeGamepad,
                 endpoint: endpoint,
                 token: token,
                 webRtc: webRtc,
