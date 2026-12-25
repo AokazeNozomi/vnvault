@@ -148,4 +148,11 @@ cd apps/vnvault_server
 dart test test/extensions_test.dart test/extension_transfer_test.dart
 ```
 
-The native tests use a fake transport and synthetic purchases. They skip when the worker is unavailable. Index integrity checks also require the bundled directory. Set `VNVAULT_TEST_VNDB=1` to separately exercise public metadata and dictionary queries without credentials.
+The native tests use a fake transport and synthetic purchases. They skip when the worker is unavailable. Index integrity checks also require the bundled directory.
+
+For optional public checks, keep the worker settings above and run these commands in `apps/vnvault_server`. The first checks VNDB metadata and dictionaries. The second checks Bangumi search and details and DLsite exact product lookups. Both use public records without credentials. A product can become unavailable, so review the reported match counts as well as the test result.
+
+```sh
+VNVAULT_TEST_VNDB=1 dart test test/extensions_test.dart -r expanded
+VNVAULT_TEST_PUBLIC_METADATA=1 dart test test/public_metadata_live_test.dart -r expanded
+```
