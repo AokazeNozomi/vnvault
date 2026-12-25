@@ -19,6 +19,18 @@ void _require(bool condition, String reason) {
   if (!condition) throw StateError(reason);
 }
 
+// A Docker clock correction between issuance and discovery can move the
+// clock backwards. Only the disposable certificate needs this margin.
+Future<List<String>> _certificateStart() async {
+  final help = await Process.run('openssl', ['req', '-help']);
+  // Older OpenSSL versions support -addext but lack -not_before.
+  if (!'${help.stdout}\n${help.stderr}'.contains('-not_before')) return [];
+  final start = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+  final seconds = start.toIso8601String().split('.').first;
+  final stamp = seconds.replaceAll(RegExp('[-:T]'), '');
+  return ['-not_before', '${stamp}Z'];
+}
+
 Future<void> main() async {
   const config = {
     'PUBLIC_BASE_URL': _origin,
@@ -52,6 +64,7 @@ Future<void> main() async {
       privateKey,
       '-out',
       certificate,
+      ...await _certificateStart(),
       '-days',
       '1',
       '-subj',
