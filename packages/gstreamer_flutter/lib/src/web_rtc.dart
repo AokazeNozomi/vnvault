@@ -8,9 +8,63 @@ import 'package:selkies_dart/selkies_dart.dart';
 
 import 'linux_audio.dart';
 
+/// The desktop plugin registers a native stream in onAddStream, which can
+/// follow onTrack. Looking up the stream before registration silently fails.
+final class DesktopVideoBinding {
+  DesktopVideoBinding(this._renderer, this._onFailure);
+
+  final RTCVideoRenderer _renderer;
+  final VoidCallback _onFailure;
+  MediaStream? _video;
+  bool _registered = false;
+  bool _closed = false;
+  Future<void> _pending = Future.value();
+
+  void track(MediaStream stream) {
+    if (_closed) return;
+    _video = stream;
+    _registered = false;
+    _attach(stream);
+  }
+
+  void registered(MediaStream stream) {
+    final video = _video;
+    if (video == null ||
+        _registered ||
+        video.id != stream.id ||
+        video.ownerTag != stream.ownerTag) {
+      return;
+    }
+    _registered = true;
+    _attach(video, retry: true);
+  }
+
+  void _attach(MediaStream stream, {bool retry = false}) {
+    _pending = _pending.then((_) async {
+      if (!identical(_video, stream)) return;
+      if (retry && _renderer.videoWidth > 0 && _renderer.videoHeight > 0) {
+        return;
+      }
+      try {
+        // The desktop plugin selects the stream's first video track for ''.
+        await _renderer.setSrcObject(stream: stream, trackId: '');
+      } on Object {
+        if (identical(_video, stream)) _onFailure();
+      }
+    });
+  }
+
+  Future<void> close() {
+    _closed = true;
+    _video = null;
+    return _pending;
+  }
+}
+
 /// A receive-only peer. It never requests camera or microphone access.
 final class RtcStream {
   final _renderer = RTCVideoRenderer();
+  DesktopVideoBinding? _desktop;
   final _audioProbe = LinuxAudioProbe();
   final _ended = Completer<String>();
   RTCPeerConnection? _peer;
@@ -115,11 +169,25 @@ final class RtcStream {
         _signal?.send({'ice': candidate.toMap()});
       }
     };
+    if (Platform.isWindows || Platform.isLinux) {
+      final binding = DesktopVideoBinding(
+        _renderer,
+        () => _finish('WebRTC video attachment failed.'),
+      );
+      _desktop = binding;
+      peer.onAddStream = binding.registered;
+    }
     peer.onTrack = (event) {
-      if (_closed) return;
+      if (_closed || _ended.isCompleted) return;
       if (event.track.kind == 'audio') event.track.enabled = audio;
       if (event.track.kind == 'video' && event.streams.isNotEmpty) {
-        _renderer.srcObject = event.streams.first;
+        final stream = event.streams.first;
+        final desktop = _desktop;
+        if (desktop == null) {
+          _renderer.srcObject = stream;
+        } else {
+          desktop.track(stream);
+        }
       }
     };
     peer.onDataChannel = _onChannel;
@@ -261,6 +329,7 @@ final class RtcStream {
     if (_ended.isCompleted) return;
     _deadline?.cancel();
     _heartbeat?.cancel();
+    unawaited(_desktop?.close());
     controls.grant(false);
     _ended.complete(reason);
   }
@@ -272,6 +341,9 @@ final class RtcStream {
     _finish('Disconnected');
     _signal?.close();
     try {
+      // Cancel queued attachments and drain a native bind already in flight
+      // before either the peer or the renderer releases its resources.
+      await _desktop?.close();
       // flutter_webrtc drains every data channel (including the optional
       // pointer channel) before it releases its native peer.
       await _peer?.dispose();

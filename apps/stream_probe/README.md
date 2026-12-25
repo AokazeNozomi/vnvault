@@ -20,7 +20,7 @@ The Windows playback check also builds a [native color test](../../packages/gstr
 
 The script resolves locked dependencies in the probe and uses the [verified WebRTC SDK](../../tool/package-webrtc.ps1) if `FLUTTER_WEBRTC_LIBWEBRTC_DIR` is unset. For concurrent builds, resolve the probe first, set that variable to an existing verified SDK and add `-NoPub`.
 
-Use only disposable controller sessions. The live WebSocket check sends input and reconnects. Set credentials in the current process environment. Select the transport on the host before each live test.
+Use only disposable controller sessions. Both live checks click the center of the stream and hold Space through disconnect. They reconnect in the same process when using Basic credentials. The WebRTC check uses a broker token only once. Set credentials in the current process environment. Select the transport on the host before each live test.
 
 | Windows command from the repository root | Requirements |
 | --- | --- |

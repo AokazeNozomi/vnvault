@@ -34,6 +34,12 @@ final video = PacketVideo(player: player); // Place in a bounded widget.
 
 The player keeps a mapped reference to the latest tightly packed GStreamer frame until Flutter releases the snapshot. Padded rows are repacked. Hardware download, color conversion, texture uploads and the iOS pixel buffer can still require CPU copies. Decoded pixels never cross into Dart. The [desktop probe](../../apps/stream_probe/lib/main.dart) shows the lifecycle.
 
+### H.264 color range
+
+[Native tests](test/native/color_range_test.cc) open a fresh player for each limited, full or unspecified range fixture. Windows D3D11, SteamOS VA-API and software decoding passed these checks, including streams without a declared color matrix.
+
+Keep the range fixed within a session, as in the [Selkies 2.3.1 8-bit 4:2:0 capture path](https://github.com/selkies-project/selkies/blob/2.3.1/crates/pixelflux/src/encoders/session.rs#L222-L231). In a synthetic test, changing only the range flag in an already playing stream left the previous black and white levels in effect. [GStreamer's H.264 parser](https://github.com/GStreamer/gstreamer/blob/1.28.5/subprojects/gst-plugins-bad/gst/videoparsers/gsth264parse.c#L2371-L2433) can skip renegotiation when only codec data changes. If a custom source changes range, reopen the player at a keyframe with fresh SPS and PPS.
+
 ## Selkies widget
 
 Import `package:gstreamer_flutter/selkies_player.dart`. Place `SelkiesPlayer` in a bounded area, supplying a `wss://host/api/websockets` endpoint, credentials and an `onDisconnected` callback. Remove the widget on lock or logout. Give each connection a fresh key. Keep the credentials in memory.
