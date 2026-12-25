@@ -10,6 +10,37 @@ List<Fields> objects(Object? raw) =>
 
 String label(Object? value) => value is String ? value.trim() : '';
 
+final _spoilerTag = RegExp(
+  r'\[/spoiler\s*\]|\[spoiler(?:[^\[\]]*\])?',
+  caseSensitive: false,
+);
+
+/// Descriptions have ungraded spoiler blocks. Only the highest setting
+/// reveals their contents. An unclosed block hides the remaining text.
+String visibleDescription(
+  Object? value,
+  Preferences prefs,
+  String hiddenLabel,
+) {
+  final text = label(value);
+  if (prefs.spoiler == 2) return text.replaceAll(_spoilerTag, '');
+  final visible = StringBuffer();
+  var depth = 0;
+  var start = 0;
+  for (final tag in _spoilerTag.allMatches(text)) {
+    if (depth == 0) visible.write(text.substring(start, tag.start));
+    if (text[tag.start + 1] == '/') {
+      if (depth > 0) depth--;
+    } else {
+      if (depth == 0) visible.write(hiddenLabel);
+      depth++;
+    }
+    start = tag.end;
+  }
+  if (depth == 0) visible.write(text.substring(start));
+  return visible.toString();
+}
+
 String names(Object? values) =>
     objects(values)
         .map((item) => label(item['name']))

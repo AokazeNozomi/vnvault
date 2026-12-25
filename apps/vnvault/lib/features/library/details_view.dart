@@ -74,14 +74,8 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
         : poster == null
         ? null
         : connection.artwork.image(poster);
-    String description(Object? value) {
-      final text = label(value);
-      if (prefs.spoiler == 2) return text;
-      final spoiler = text.toLowerCase().indexOf('[spoiler');
-      return spoiler < 0
-          ? text
-          : '${text.substring(0, spoiler)} ${t.spoilerHidden}';
-    }
+    String description(Object? value) =>
+        visibleDescription(value, prefs, t.spoilerHidden);
 
     Widget section(String title) => Padding(
       padding: const EdgeInsets.only(top: 26, bottom: 10),

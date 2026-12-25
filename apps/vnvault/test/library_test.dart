@@ -11,6 +11,33 @@ import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 
 void main() {
+  test('nested spoilers preserve public text and hide the whole block', () {
+    const text =
+        '港 [Spoiler=ending]A[spoiler]B[/spoiler]C[/SPOILER] '
+        '橋 [spoiler]D[/spoiler] 灯台';
+    for (final level in [0, 1]) {
+      expect(
+        visibleDescription(text, Preferences(spoiler: level), '…'),
+        '港 … 橋 … 灯台',
+      );
+    }
+    expect(
+      visibleDescription(text, const Preferences(spoiler: 2), '…'),
+      '港 ABC 橋 D 灯台',
+    );
+  });
+
+  test('a truncated spoiler cannot reveal the remaining description', () {
+    for (final text in [
+      'Intro [spoiler]secret',
+      'Intro [spoiler=secret',
+      'Intro [spoiler]a [spoiler]b[/spoiler] secret',
+      'Intro [spoiler]a[/spoiler?] secret',
+    ]) {
+      expect(visibleDescription(text, const Preferences(), '…'), 'Intro …');
+    }
+  });
+
   test(
     'reviewed covers respect both ratings on each read, including offline',
     () {
