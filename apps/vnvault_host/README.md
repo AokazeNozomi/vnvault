@@ -22,6 +22,16 @@ Run the agent under a supervisor that tears down the entire process tree and dis
 
 The agent advertises availability by authenticated polling. While a command is busy restoring saves, changing transport or stopping a process tree, it repeats the last stable state every two seconds and checks that the broker still owns the same command. It acknowledges only after completion. The server forwards only a registered ID and an operation. The agent suspends the game, revokes the previous viewer, selects the requested transport and returns a fresh controller credential. A late disconnect carries the old lease and cannot interrupt a newer connection.
 
+### Managed display watchdog
+
+Run the agent as a child of an init process or a service manager. Inside a container, use an init process such as Docker's `--init`. The watchdog needs the same PID and network namespaces as the agent, readable `/proc/uptime`, Linux process descriptors and abstract Unix sockets. A display reservation is scoped to its local Selkies port. A second agent using that port must wait for the first agent and its watchdog to exit.
+
+The watchdog runs as a separate process. It receives its configuration through a private pipe. Boot and a rejected request for an unconfigured game leave Selkies untouched. An authorized launch arms the watchdog and clears any residual controller before starting the game. Each accepted broker poll has an eight-second deadline measured from the start of the request, including time spent waiting for the response. A healthy suspended session continues polling. Its idle limit still comes from `HOST_IDLE_MINUTES`.
+
+If the pipe closes unexpectedly or the armed deadline expires, the watchdog stops its own agent through a pinned process descriptor and revokes the display controller. The game supervisor handles the closed agent pipe and terminates the game and detached helpers. Normal shutdown clears the watchdog only after confirmed display and game cleanup. Retain external supervision of the whole service. A frozen machine or process group can also stop the watchdog, and an unavailable Selkies control API prevents confirmation of revocation.
+
+The agent also waits for acknowledgements from the watchdog. If the watchdog stops responding, the agent revokes the controller and stops the game. A confirmed game exit still triggers save sync. An unconfirmed worker shutdown leaves the watchdog armed and skips the upload. Inspect the service after either failure before resuming play.
+
 Sessions are in memory. Losing the broker, host or display can lose unsaved progress. A fresh server rejects orphaned sessions. The agent terminates the orphan without uploading through an expired grant. Keep local game data available for reconciliation on the next authorized launch. A paused game still requires the host filesystem.
 
 ### Recover a hosted save conflict

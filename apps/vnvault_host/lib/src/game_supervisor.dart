@@ -206,6 +206,68 @@ Set<int> _children(int parent) {
 
 bool _dead(_Stat stat) => const {'Z', 'X'}.contains(stat.state);
 
+/// Capture the child's birth and parent now. Recheck both on a PID descriptor
+/// immediately before signaling, even if the original process has exited.
+void Function(ProcessSignal) childSignal(int child, int parent) {
+  final task = _stat('/proc/$child');
+  if (task == null || task.parent != parent || _dead(task)) {
+    throw StateError('Expected a live child process');
+  }
+  return (signal) => _signal(child, task, signal);
+}
+
+/// Only the agent that started this watchdog can be signaled. Open the
+/// descriptor before rechecking parentage so PID reuse cannot retarget it.
+final class PinnedAgent {
+  PinnedAgent(this._owner) : _fd = _open(_owner) {
+    if (_owner <= 1 ||
+        _fd < 0 ||
+        _stat('/proc/self')?.parent != _owner ||
+        File('/proc/self/exe').resolveSymbolicLinksSync() !=
+            File('/proc/$_owner/exe').resolveSymbolicLinksSync() ||
+        _send(_fd, 0) != 0) {
+      close();
+      throw StateError('Expected a supervised agent parent');
+    }
+  }
+
+  final int _owner, _fd;
+  ({int pid, String started})? _worker;
+
+  void observeWorker(int id) {
+    final task = _stat('/proc/$id');
+    if (task == null || _dead(task)) return;
+    if (task.parent != _owner) throw StateError('Unexpected game supervisor');
+    _worker = (pid: id, started: task.started);
+  }
+
+  Future<void> terminate() async {
+    // Closing the agent's pipes makes the game subreaper stop the whole tree.
+    // Never signal the worker itself, which must remain alive to reap it.
+    if (_send(_fd, ProcessSignal.sigkill.signalNumber) != 0 &&
+        _stat('/proc/self')?.parent == _owner) {
+      throw StateError('Could not stop the managed agent');
+    }
+    final worker = _worker;
+    if (worker == null) return;
+    final timer = Stopwatch()..start();
+    while (timer.elapsed < const Duration(seconds: 9)) {
+      final process = _stat('/proc/${worker.pid}');
+      if (process == null ||
+          _dead(process) ||
+          process.started != worker.started) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    throw StateError('Game shutdown could not be confirmed');
+  }
+
+  void close() {
+    if (_fd >= 0) _close(_fd);
+  }
+}
+
 /// Use a descriptor to avoid signaling a recycled PID between verification
 /// and delivery. An exiting or reparented task will be checked on the next pass.
 void _signal(int id, _Stat expected, ProcessSignal signal) {

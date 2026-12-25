@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:vnvault_host/linux_game.dart';
+import 'package:vnvault_host/src/game_supervisor.dart' show childSignal;
 
 Future<void> _waitFor(bool Function() condition) async {
   for (var i = 0; i < 300; i++) {
@@ -26,6 +27,29 @@ String? _state(int id) {
 }
 
 void main() {
+  test('a stalled bootstrap retains its failed shutdown for close', () async {
+    late LinuxGame worker;
+    await expectLater(
+      LinuxGame.start(
+        ['/bin/true'],
+        onSpawned: (game) async {
+          worker = game;
+          final signal = childSignal(game.supervisorPid, pid);
+          addTearDown(() async {
+            signal(ProcessSignal.sigcont);
+            await game.exitCode.timeout(const Duration(seconds: 8));
+          });
+          signal(ProcessSignal.sigstop);
+          await _waitFor(() => _state(game.supervisorPid) == 'T');
+          throw StateError('Interrupted registration');
+        },
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    // A second stop from the retained handle must not silently succeed.
+    await expectLater(worker.stop(), throwsA(isA<TimeoutException>()));
+  });
+
   test('an immediate foreground exit also has a clean shutdown', () async {
     final quick = await LinuxGame.start(['/bin/true']);
     addTearDown(quick.stop);

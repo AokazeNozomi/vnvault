@@ -28,10 +28,17 @@ final class LinuxGame implements Game {
   /// The worker exits after the foreground command and its descendants.
   Future<int> get exitCode => _worker.exitCode;
 
+  /// The managed-display watchdog waits for this subreaper during cleanup.
+  int get supervisorPid => _worker.pid;
+
+  /// [onSpawned] lets the managed agent retain cleanup ownership before the
+  /// worker's first reply. Only [supervisorPid], [exitCode] and [stop] are
+  /// available until startup finishes.
   static Future<LinuxGame> start(
     List<String> command, {
     Map<String, String> environment = const {},
     String? workingDirectory,
+    Future<void> Function(LinuxGame game)? onSpawned,
   }) async {
     if (!Platform.isLinux ||
         command.isEmpty ||
@@ -69,6 +76,7 @@ final class LinuxGame implements Game {
     );
     final game = LinuxGame._(worker);
     try {
+      await onSpawned?.call(game);
       game.id = int.parse(await game._read());
       return game;
     } catch (_) {

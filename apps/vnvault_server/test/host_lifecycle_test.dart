@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
+import '../../vnvault_host/test/support/managed_child.dart';
 import '../../vnvault_host/test/support/save_ledger.dart';
 
 /// Exercise the real agent, broker, save client and process supervisor.
@@ -15,7 +16,11 @@ import '../../vnvault_host/test/support/save_ledger.dart';
 final class _Fixture {
   final secret = 'x' * 32;
   final ledger = SaveLedger();
-  final firstPoll = Completer<void>();
+  var firstPoll = Completer<void>();
+  final revoked = Completer<void>();
+  Completer<void>? holdCleanup;
+  int displayCalls = 0;
+  bool waitForRevoke = false;
   int elapsed = 0;
   bool orphaned = false;
   int transfers = 0;
@@ -46,6 +51,7 @@ final class _Fixture {
     final response = request.response;
     response.headers.contentType = ContentType.json;
     final rpc = request.uri.path.startsWith('/hostAgent/');
+    if (!rpc) displayCalls++;
     final key = rpc ? 'agent-fixture' : 'display-fixture';
     if (request.headers.value(HttpHeaders.authorizationHeader) !=
         'Bearer $key') {
@@ -78,6 +84,10 @@ final class _Fixture {
         case '/api/tokens':
           connected = false;
           token = args.keys.firstOrNull;
+          if (token == null && waitForRevoke && !revoked.isCompleted) {
+            revoked.complete();
+            await holdCleanup?.future;
+          }
           response.write('{}');
         case '/api/sessions':
           response.write(
@@ -115,10 +125,135 @@ final class _Fixture {
     }
     fail('Expected $status, got ${host['status']}');
   }
+
+  Future<Process> launch(
+    Directory root,
+    int port, {
+    Object expected = 0,
+  }) async {
+    firstPoll = Completer<void>();
+    final agent = await Process.start(
+      Platform.resolvedExecutable,
+      ['../vnvault_host/bin/agent.dart'],
+      includeParentEnvironment: false,
+      environment: {
+        'PATH': '/usr/bin:/bin',
+        'HOME': root.path,
+        'RPC_BASE': 'http://127.0.0.1:$port/',
+        'HOST_AGENT_KEY': 'agent-fixture',
+        'HOST_ID': 'desk',
+        'HOST_SECRET': secret,
+        'HOST_TITLES': '${root.path}/titles.json',
+        'HOST_SAVE_PATHS': jsonEncode({'1': root.path}),
+        'SELKIES_PORT': '$port',
+        'SELKIES_MASTER_TOKEN': 'display-fixture',
+      },
+    );
+    unawaited(agent.stdout.drain<void>());
+    unawaited(agent.stderr.drain<void>());
+    addTearDown(() async {
+      agent.kill();
+      final code = await agent.exitCode.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () async {
+          agent.kill(ProcessSignal.sigkill);
+          return agent.exitCode;
+        },
+      );
+      expect(code, expected);
+    });
+    // Cold JIT startup is separate from the bounded lease transitions.
+    final registered = await Future.any([
+      firstPoll.future.then((_) => true),
+      agent.exitCode.then((_) => false),
+    ]);
+    expect(registered, isTrue);
+    expect(host['status'], 'idle');
+    return agent;
+  }
 }
 
 void main() {
-  for (final failure in ['broker restart', 'lease expiry']) {
+  test('unconfigured games never touch the display on boot or exit', () async {
+    final fixture = _Fixture();
+    final root = await Directory.systemTemp.createTemp('host-unconfigured-');
+    addTearDown(() => root.delete(recursive: true));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen(fixture.handle);
+    await File('${root.path}/titles.json').writeAsString('{}');
+    final agent = await fixture.launch(root, server.port);
+    await expectLater(fixture.control('start'), throwsStateError);
+    agent.kill();
+    expect(await agent.exitCode, 0);
+    expect(fixture.displayCalls, 0);
+  });
+
+  for (final child in ['agent_watchdog', 'game_supervisor']) {
+    test('failed $child cannot turn close into a false success', () async {
+      final fixture = _Fixture();
+      final root = await Directory.systemTemp.createTemp('host-failure-');
+      addTearDown(() => root.delete(recursive: true));
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen(fixture.handle);
+      final save = await File('${root.path}/Saves/slot')
+          .create(recursive: true);
+      await save.writeAsString('durable');
+      // The test game exits on its own if its worker disappears. Never
+      // leave an orphaned game outside the supervisor being tested.
+      await File('${root.path}/titles.json').writeAsString(
+        jsonEncode({
+          '1': [
+            '/bin/sh',
+            '-c',
+            r'parent=$PPID; while test -d "/proc/$parent"; do sleep 0.1; done',
+          ],
+        }),
+      );
+      final failedWorker = child == 'game_supervisor';
+      final agent = await fixture.launch(
+        root,
+        server.port,
+        expected: failedWorker ? -ProcessSignal.sigkill.signalNumber : isNot(0),
+      );
+      await fixture.attach('start');
+      final initial = fixture.ledger.records.single['id'];
+      final transfers = fixture.transfers;
+      await save.writeAsString('local progress', flush: true);
+      signalManagedChild(
+        agent,
+        child,
+        failedWorker ? ProcessSignal.sigkill : ProcessSignal.sigstop,
+      );
+      final code = await agent.exitCode.timeout(const Duration(seconds: 11));
+      expect(fixture.token == null, isTrue);
+      expect(fixture.connected, isFalse);
+      expect(await save.readAsString(), 'local progress');
+      if (failedWorker) {
+        // The failed stop and the subsequent close must both leave the
+        // watchdog armed. It kills the agent on EOF instead of clearing.
+        expect(code, -ProcessSignal.sigkill.signalNumber);
+        expect(fixture.transfers, transfers);
+        expect(fixture.ledger.records.single['id'], initial);
+        expect(fixture.host['state'], isNot('idle'));
+      } else {
+        // Release failed after a clean game stop. Publish the confirmed
+        // exit save, then surface the unresponsive watchdog.
+        expect(code, isNot(0));
+        expect(fixture.ledger.records, hasLength(2));
+        expect(fixture.ledger.records.last['parent'], initial);
+        expect(fixture.ledger.records.last['current'], isTrue);
+      }
+    });
+  }
+
+  for (final failure in [
+    'broker restart',
+    'lease expiry',
+    'SIGSTOP',
+    'SIGKILL',
+  ]) {
     test('viewer loss and $failure preserve hosted progress', () async {
       final fixture = _Fixture();
       final root = await Directory.systemTemp.createTemp('host-lifecycle-');
@@ -145,45 +280,12 @@ wait
           ],
         }),
       );
-      final agent = await Process.start(
-        Platform.resolvedExecutable,
-        ['../vnvault_host/bin/agent.dart'],
-        includeParentEnvironment: false,
-        environment: {
-          'PATH': '/usr/bin:/bin',
-          'HOME': root.path,
-          'RPC_BASE': 'http://127.0.0.1:${server.port}/',
-          'HOST_AGENT_KEY': 'agent-fixture',
-          'HOST_ID': 'desk',
-          'HOST_SECRET': fixture.secret,
-          'HOST_TITLES': titles.path,
-          'HOST_SAVE_PATHS': jsonEncode({'1': root.path}),
-          'SELKIES_PORT': '${server.port}',
-          'SELKIES_MASTER_TOKEN': 'display-fixture',
-        },
+      final lostAgent = failure.startsWith('SIG');
+      final agent = await fixture.launch(
+        root,
+        server.port,
+        expected: lostAgent ? -ProcessSignal.sigkill.signalNumber : 0,
       );
-      unawaited(agent.stdout.drain<void>());
-      unawaited(agent.stderr.drain<void>());
-      addTearDown(() async {
-        agent.kill();
-        final code = await agent.exitCode.timeout(
-          const Duration(seconds: 10),
-          onTimeout: () async {
-            agent.kill(ProcessSignal.sigkill);
-            return agent.exitCode;
-          },
-        );
-        expect(code, 0);
-      });
-
-      // Compiling the CLI on a cold checkout is separate from the bounded
-      // transitions of an already registered agent.
-      final registered = await Future.any([
-        fixture.firstPoll.future.then((_) => true),
-        agent.exitCode.then((_) => false),
-      ]);
-      expect(registered, isTrue);
-      expect(fixture.host['status'], 'idle');
       await fixture.attach('start');
       final durable = fixture.ledger.records.single['id'];
       final first = fixture.token;
@@ -218,6 +320,53 @@ wait
       expect(statuses.any(paused), isFalse);
       final stale = fixture.generation;
       final transfers = fixture.transfers;
+      if (lostAgent) {
+        fixture.waitForRevoke = true;
+        final drain = fixture.holdCleanup = Completer<void>();
+        try {
+          expect(
+            agent.kill(
+              failure == 'SIGSTOP'
+                  ? ProcessSignal.sigstop
+                  : ProcessSignal.sigkill,
+            ),
+            isTrue,
+          );
+          await fixture.revoked.future.timeout(const Duration(seconds: 11));
+          expect(fixture.connected, isFalse);
+          expect(fixture.token == null, isTrue);
+          expect(await agent.exitCode, -ProcessSignal.sigkill.signalNumber);
+          // A new owner must not overlap the old watchdog's in-flight
+          // revocation, even though the parent PID has already exited.
+          await expectLater(
+            ServerSocket.bind(
+              InternetAddress(
+                '@vnvault-selkies-${server.port}-watchdog',
+                type: InternetAddressType.unix,
+              ),
+              0,
+            ),
+            throwsA(isA<SocketException>()),
+          );
+        } finally {
+          drain.complete();
+        }
+        for (var i = 0; i < 100 && statuses.any((s) => s.existsSync()); ++i) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(statuses.any((s) => s.existsSync()), isFalse);
+        expect(fixture.transfers, transfers);
+        expect(fixture.ledger.records.single['id'], durable);
+        fixture.broker = fixture.newBroker();
+        final replacement = await fixture.launch(root, server.port);
+        await fixture.attach('start');
+        expect(fixture.token != null, isTrue);
+        replacement.kill();
+        expect(await replacement.exitCode, 0);
+        expect(fixture.token == null, isTrue);
+        expect(fixture.connected, isFalse);
+        return;
+      }
       final restart = failure == 'broker restart';
       if (restart) {
         await save.writeAsString('new progress', flush: true);
