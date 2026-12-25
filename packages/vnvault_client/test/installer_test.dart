@@ -117,6 +117,181 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  GameInstaller at(
+    Directory folder, {
+    Directory? trustedMount,
+    Future<String?> Function()? authorization,
+  }) => GameInstaller(
+    root: folder,
+    trustedMount: trustedMount,
+    webBase: installer.webBase,
+    authorization: authorization ?? installer.authorization,
+  );
+
+  test(
+    'a redirected install root cannot expose or modify another profile',
+    () async {
+      final outside = await root.createTemp('other-');
+      final original = at(outside);
+      final base = manifest({'game.exe': 'abcdef'});
+      await original.install(base);
+      files[0] = 'new';
+      final update = manifest({'game.exe': 'new'});
+      final active = await original.install(update);
+      await active.writeAsString('damaged');
+      hits.clear();
+      final profile = await root.createTemp('profile-');
+      final link = await Link('${profile.path}/games').create(outside.path);
+      final redirected = at(Directory('${link.path}/'));
+      await expectLater(redirected.executable(5), throwsFormatException);
+      await expectLater(redirected.packagedFiles(5), throwsFormatException);
+      await expectLater(redirected.currentBuild(5), throwsFormatException);
+      await expectLater(redirected.rollback(5), throwsFormatException);
+      await expectLater(redirected.install(update), throwsFormatException);
+      await expectLater(redirected.install(base), throwsFormatException);
+      expect(await original.currentBuild(5), GameInstaller.buildId(update));
+      expect(await active.readAsString(), 'damaged');
+      expect(hits, isEmpty);
+    },
+  );
+
+  test(
+    'missing games directory cannot be created beneath a linked ancestor',
+    () async {
+      final outside = await root.createTemp('unrelated-');
+      final linked = await Link('${root.path}/profile').create(outside.path);
+      final redirected = at(Directory('${linked.path}/missing/games'));
+      await expectLater(redirected.currentBuild(5), throwsFormatException);
+      await expectLater(
+        redirected.install(manifest({'game.exe': 'abcdef'})),
+        throwsFormatException,
+      );
+      expect(await outside.list().isEmpty, isTrue);
+      expect(hits, isEmpty);
+    },
+  );
+
+  test(
+    'only the verified mount may redirect, never a profile below it',
+    () async {
+      final volume = await root.createTemp('volume-');
+      final outside = await root.createTemp('outside-');
+      final mounted = await Link('${root.path}/mount').create(volume.path);
+      final mount = Directory(mounted.path);
+      final profile = await Directory('${volume.path}/account').create();
+      final folder = Directory('${mount.path}/account/games');
+      final private = at(folder, trustedMount: mount);
+      final base = manifest({'game.exe': 'abcdef'});
+      expect(await (await private.install(base)).readAsString(), 'abcdef');
+      expect(await private.currentBuild(5), GameInstaller.buildId(base));
+      hits.clear();
+
+      await expectLater(
+        at(
+          Directory('${outside.path}/games'),
+          trustedMount: mount,
+        ).install(base),
+        throwsFormatException,
+      );
+      await profile.rename('${volume.path}/saved');
+      await Link(profile.path).create(outside.path);
+      await expectLater(private.currentBuild(5), throwsFormatException);
+      await expectLater(private.install(base), throwsFormatException);
+      await mounted.delete();
+      await expectLater(private.install(base), throwsFormatException);
+      expect(await mount.exists(), isFalse);
+      await mounted.create(outside.path);
+      await expectLater(private.currentBuild(5), throwsFormatException);
+      await expectLater(private.install(base), throwsFormatException);
+      expect(await outside.list().isEmpty, isTrue);
+      expect(hits, isEmpty);
+    },
+  );
+
+  test(
+    'pending cache is rechecked after an asynchronous credential refresh',
+    () async {
+      final base = manifest({'game.exe': 'abcdef'});
+      final pending = Directory(
+        '${root.path}/5/pending-${GameInstaller.buildId(base)}',
+      );
+      final outside = await root.createTemp('unrelated-');
+      final existing = await File('${outside.path}/0').writeAsString('keep');
+      final redirected = at(
+        root,
+        authorization: () async {
+          await pending.rename('${root.path}/unused');
+          await Link(pending.path).create(outside.path);
+          return 'Bearer credential';
+        },
+      );
+      await expectLater(redirected.install(base), throwsFormatException);
+      expect(await existing.readAsString(), 'keep');
+      expect(await installer.currentBuild(5), isNull);
+      expect(hits, isEmpty);
+    },
+  );
+
+  test(
+    'a cache redirect during save migration preserves the active build',
+    () async {
+      final first = await installer.install(manifest({'game.exe': 'abcdef'}));
+      final outside = await root.createTemp('unrelated-');
+      final sentinel = await File('${outside.path}/keep').writeAsString('safe');
+      files[0] = 'new';
+      final update = manifest({'game.exe': 'new'});
+      final pending = Directory(
+        '${root.path}/5/pending-${GameInstaller.buildId(update)}',
+      );
+      await expectLater(
+        installer.install(
+          update,
+          extraSaveFiles: (_, _) async {
+            await pending.rename('${root.path}/unused');
+            await Link(pending.path).create(outside.path);
+            return [];
+          },
+        ),
+        throwsFormatException,
+      );
+      expect(await sentinel.readAsString(), 'safe');
+      expect((await installer.executable(5))?.path, first.path);
+      expect(await first.readAsString(), 'abcdef');
+    },
+  );
+
+  test(
+    'Windows short names accept direct installs but cannot hide a junction',
+    () async {
+      final real = await root.createTemp('long directory name ');
+      // Convert only the working directory. No path enters the command string.
+      final result = await Process.run('cmd.exe', [
+        '/d',
+        '/c',
+        'for %I in (.) do @echo %~fsI',
+      ], workingDirectory: real.path);
+      expect(result.exitCode, 0);
+      final alias = (result.stdout as String).trim();
+      expect(await FileSystemEntity.identical(alias, real.path), isTrue);
+      if (alias == await real.resolveSymbolicLinks()) {
+        markTestSkipped('Short names disabled on the test volume');
+        return;
+      }
+      final games = at(Directory('$alias/games'));
+      final base = manifest({'game.exe': 'abcdef'});
+      expect(await (await games.install(base)).readAsString(), 'abcdef');
+      expect(await games.currentBuild(5), GameInstaller.buildId(base));
+      final outside = await root.createTemp('outside-');
+      await Link('${real.path}/redirect').create(outside.path);
+      await expectLater(
+        at(Directory('$alias/redirect/games')).install(base),
+        throwsFormatException,
+      );
+      expect(await outside.list().isEmpty, isTrue);
+    },
+    skip: !Platform.isWindows,
+  );
+
   test('retries throttled downloads with a bounded budget', () async {
     throttles = 1;
     final first = await installer.install(manifest({'game.exe': 'abcdef'}));
