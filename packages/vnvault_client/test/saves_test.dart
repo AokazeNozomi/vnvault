@@ -103,6 +103,42 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test('offline recovery checks are scoped to the standard profile', () async {
+    await a.create(recursive: true);
+    await a.writeAsString('incoming');
+    await first.beforeLaunch();
+    final state = await temp.createTemp('profiles-');
+    SaveSync offline([String profile = 'default']) => SaveSync.withRequest(
+      (_, _) async => fail('Unexpected RPC'),
+      1,
+      p.join(temp.path, 'absent-game'),
+      stateDirectory: state.path,
+      profile: profile,
+    );
+    await offline().checkRecovery();
+    final managed = SaveSync.withRequest(
+      remote.request,
+      1,
+      gameB.path,
+      stateDirectory: state.path,
+      verifyStorage: () async {
+        if (state.listSync().any((e) => e.path.endsWith('.json.restore'))) {
+          throw StateError('Storage unavailable');
+        }
+      },
+    );
+    await expectLater(managed.beforeLaunch(), throwsStateError);
+    final marker = state.listSync().whereType<File>().single;
+    expect(p.basename(marker.path), endsWith('.json.restore'));
+    expect(await marker.readAsString(), hasLength(16));
+    await expectLater(
+      offline().checkRecovery(),
+      throwsA(isA<SaveRecoveryRequired>()),
+    );
+    await offline('other').checkRecovery();
+    expect(await b.exists(), isFalse);
+  });
+
   group('private mount', () {
     late Link point;
     late Directory mount, game;
@@ -123,6 +159,7 @@ void main() {
     SaveSync sync({
       SaveRequest? request,
       Future<void> Function()? verify,
+      Future<void> Function()? cleanup,
       String? state,
       Map<String, String> locations = const {},
     }) => SaveSync.withRequest(
@@ -131,10 +168,204 @@ void main() {
       game.path,
       trustedMount: mount,
       verifyStorage: verify,
+      verifyCleanup: cleanup,
       stateDirectory: state ?? marker,
       locations: locations,
       extraDirectories: const ['custom'],
     );
+
+    Future<void> prepareRestore() async {
+      await slot.create(recursive: true);
+      await slot.writeAsString('original');
+      final local = sync();
+      await local.beforeLaunch();
+      await local.afterExit();
+      await second.beforeLaunch();
+      final peer = File(p.join(gameB.path, 'Saves', 'slot.sav'));
+      await peer.writeAsString('incoming');
+      await second.afterExit();
+    }
+
+    List<String> contents(Directory folder) =>
+        folder.listSync().map((entry) => p.basename(entry.path)).toList();
+
+    for (final phase in ['staged', 'backed up', 'installed']) {
+      test('locking after saves are $phase restores original files', () async {
+        await prepareRestore();
+        final state = (await Directory(marker).list().single) as File;
+        final original = await state.readAsString();
+        var locked = false;
+        var draining = false;
+        final managed = sync(
+          verify: () async {
+            final names = contents(slot.parent);
+            final backup = names.any((s) => s.endsWith('.previous'));
+            locked |= switch (phase) {
+              'staged' => names.any((s) => s.endsWith('.part')),
+              'backed up' => backup && !slot.existsSync(),
+              _ => backup && slot.existsSync(),
+            };
+            if (locked) throw StateError('Locked');
+          },
+          cleanup: () async {
+            draining = true;
+          },
+        );
+        await expectLater(managed.beforeLaunch(), throwsStateError);
+        expect(locked && draining, isTrue);
+        expect(await slot.readAsString(), 'original');
+        expect(contents(slot.parent), ['slot.sav']);
+        expect(contents(Directory(marker)), [p.basename(state.path)]);
+        expect(await state.readAsString(), original);
+        await expectLater(managed.beforeLaunch(), throwsStateError);
+        expect(remote.records, hasLength(2));
+        await sync().beforeLaunch();
+        expect(await slot.readAsString(), 'incoming');
+      });
+    }
+
+    test('a local edit during staging survives a remote restore', () async {
+      await prepareRestore();
+      var interrupted = false;
+      final managed = sync(
+        verify: () async {
+          if (!interrupted &&
+              contents(slot.parent).any((s) => s.endsWith('.part'))) {
+            interrupted = true;
+            await slot.writeAsString('new local progress');
+          }
+        },
+      );
+      await expectLater(managed.beforeLaunch(), throwsA(isA<SaveConflict>()));
+      expect(interrupted, isTrue);
+      expect(await slot.readAsString(), 'new local progress');
+      expect(contents(slot.parent), ['slot.sav']);
+      await sync().checkRecovery();
+      expect(remote.records, hasLength(2));
+    });
+
+    test('a concurrent edit during cleanup preserves both versions', () async {
+      await prepareRestore();
+      final managed = sync(
+        verify: () async {
+          if (slot.existsSync() &&
+              contents(slot.parent).any((s) => s.endsWith('.previous'))) {
+            await slot.writeAsString('new local progress');
+            throw StateError('Locked');
+          }
+        },
+        cleanup: () async {},
+      );
+      final blocked = throwsA(isA<SaveRecoveryRequired>());
+      await expectLater(managed.beforeLaunch(), blocked);
+      final backup = slot.parent.listSync().whereType<File>().singleWhere(
+        (f) => f.path.endsWith('.previous'),
+      );
+      expect(await backup.readAsString(), 'original');
+      expect(await slot.readAsString(), 'new local progress');
+      await expectLater(sync().checkRecovery(), blocked);
+      await expectLater(sync().beforeLaunch(), blocked);
+      expect(remote.records, hasLength(2));
+    });
+
+    test('locked marker publication removes the temporary marker', () async {
+      await slot.create(recursive: true);
+      await slot.writeAsString('original');
+      var locked = false;
+      final managed = sync(
+        verify: () async {
+          final dir = Directory(marker);
+          if (dir.existsSync() &&
+              contents(dir).any((s) => s.endsWith('.part'))) {
+            locked = true;
+          }
+          if (locked) throw StateError('Locked');
+        },
+        cleanup: () async {},
+      );
+      await expectLater(managed.beforeLaunch(), throwsStateError);
+      expect(locked, isTrue);
+      expect(contents(Directory(marker)), isEmpty);
+      expect(await slot.readAsString(), 'original');
+    });
+
+    test(
+      'substitution prevents cleanup and journal blocks a partial re-sync',
+      () async {
+        await prepareRestore();
+        final replacement = await temp.createTemp('other-volume-');
+        final other = Directory(
+          p.join(replacement.path, 'account', 'games', '1', 'release', 'Saves'),
+        );
+        await other.create(recursive: true);
+        var lost = false;
+        final managed = sync(
+          verify: () async {
+            final names = contents(slot.parent);
+            if (!names.any((s) => s.endsWith('.previous'))) return;
+            for (final name in names) {
+              await File(p.join(other.path, name)).writeAsString('unrelated');
+            }
+            await point.delete();
+            await point.create(replacement.path);
+            lost = true;
+            throw StateError('Detached');
+          },
+          cleanup: () async {
+            if (lost) throw StateError('Not the same session');
+          },
+        );
+        await expectLater(managed.beforeLaunch(), throwsStateError);
+        expect(lost, isTrue);
+        expect(contents(other), hasLength(2));
+        for (final file in other.listSync().whereType<File>()) {
+          expect(await file.readAsString(), 'unrelated');
+        }
+        await point.delete();
+        await point.create(gameA.path);
+        final backup = slot.parent.listSync().whereType<File>().singleWhere(
+          (f) => f.path.endsWith('.previous'),
+        );
+        expect(await backup.readAsString(), 'original');
+        expect(
+          contents(Directory(marker)).any((s) => s.endsWith('.restore')),
+          isTrue,
+        );
+        final blocked = throwsA(isA<SaveRecoveryRequired>());
+        final offline = sync(request: (_, _) async => fail('Unexpected RPC'));
+        await expectLater(offline.checkRecovery(), blocked);
+        await expectLater(sync().beforeLaunch(), blocked);
+        await expectLater(sync().keepLocal(), blocked);
+        await expectLater(
+          sync().restore(remote.records.first['id'] as String),
+          blocked,
+        );
+        expect(remote.records, hasLength(2));
+        expect(await backup.readAsString(), 'original');
+      },
+    );
+
+    test('reserved scratch files never hide ordinary player files', () async {
+      await slot.parent.create();
+      const prefix = '.vnvault-restore-0123456789abcdef.slot.sav';
+      for (final name in [
+        'slot.part',
+        'slot.previous',
+        'slot.0123456789abcdef.previous',
+        '$prefix.part',
+      ]) {
+        await File(p.join(slot.parent.path, name)).writeAsString(name);
+      }
+      expect((await sync().beforeLaunch())?.files, 3);
+      final backup = await File(p.join(slot.parent.path, '$prefix.previous'))
+          .writeAsString('retained');
+      await expectLater(
+        sync().beforeLaunch(),
+        throwsA(isA<SaveRecoveryRequired>()),
+      );
+      expect(await backup.readAsString(), 'retained');
+      expect(remote.records, hasLength(1));
+    });
 
     test('sync and restore use the same verified junction', () async {
       await slot.create(recursive: true);

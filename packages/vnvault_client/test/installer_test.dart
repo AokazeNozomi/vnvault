@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vnvault_client/installer.dart';
 
@@ -121,11 +122,13 @@ void main() {
     Directory folder, {
     Directory? trustedMount,
     Future<void> Function()? verifyStorage,
+    Future<void> Function()? verifyCleanup,
     Future<String?> Function()? authorization,
   }) => GameInstaller(
     root: folder,
     trustedMount: trustedMount,
     verifyStorage: verifyStorage,
+    verifyCleanup: verifyCleanup,
     webBase: installer.webBase,
     authorization: authorization ?? installer.authorization,
   );
@@ -207,6 +210,173 @@ void main() {
       await expectLater(private.install(base), throwsFormatException);
       expect(await outside.list().isEmpty, isTrue);
       expect(hits, isEmpty);
+    },
+  );
+
+  for (final phase in ['download', 'pointer']) {
+    test(
+      'locking during $phase drops the release but preserves resumable data',
+      () async {
+        final profile = await root.createTemp('account-');
+        final games = Directory('${profile.path}/games');
+        final game = Directory('${games.path}/5');
+        final pointer = File('${game.path}/next.json');
+        var locked = false;
+        var cleaned = false;
+        var interrupt = false;
+        final managed = at(
+          games,
+          trustedMount: root,
+          verifyStorage: () async {
+            if (interrupt && phase == 'pointer' && pointer.existsSync()) {
+              locked = true;
+            }
+            if (locked) throw StateError('Locked');
+          },
+          verifyCleanup: () async {
+            cleaned |= locked;
+          },
+        );
+        final original = await managed.install(
+          manifest({'game.exe': 'abcdef'}),
+        );
+        files[0] = 'new';
+        final update = manifest({'game.exe': 'new'});
+        interrupt = true;
+        await expectLater(
+          managed.install(
+            update,
+            onProgress: (n, total) {
+              if (phase == 'download' && n == total) locked = true;
+            },
+          ),
+          throwsStateError,
+        );
+        expect(locked && cleaned, isTrue);
+        expect(await pointer.exists(), isFalse);
+        final releases = game.listSync().whereType<Directory>().where(
+          (item) => p.basename(item.path).startsWith('release-'),
+        );
+        expect(p.equals(releases.single.path, original.parent.path), isTrue);
+        final cache = File(
+          '${game.path}/pending-${GameInstaller.buildId(update)}/0',
+        );
+        expect(await cache.readAsString(), 'new');
+        await expectLater(managed.install(update), throwsStateError);
+        interrupt = locked = false;
+        expect((await managed.executable(5))?.path, original.path);
+        expect(await (await managed.install(update)).readAsString(), 'new');
+        expect(hits, ['0/', '0/']);
+        expect(await cache.exists(), isFalse);
+      },
+    );
+  }
+
+  test(
+    'a lock while activating rollback restores both previous save trees',
+    () async {
+      final first = await installer.install(manifest({'game.exe': 'abcdef'}));
+      final priorSave = await File('${first.parent.path}/Saves/slot.sav')
+          .create(recursive: true);
+      await priorSave.writeAsString('old');
+      files[0] = 'new';
+      final current = await installer.install(manifest({'game.exe': 'new'}));
+      final currentSave = File('${current.parent.path}/Saves/slot.sav');
+      await currentSave.writeAsString('latest');
+      final game = current.parent.parent;
+      final pending = File('${game.path}/next.json');
+      var cleaned = false;
+      final interrupted = at(
+        root,
+        verifyStorage: () async {
+          if (pending.existsSync()) throw StateError('Locked');
+        },
+        verifyCleanup: () async {
+          cleaned = true;
+        },
+      );
+      await expectLater(interrupted.rollback(5), throwsStateError);
+      expect(cleaned, isTrue);
+      expect(await pending.exists(), isFalse);
+      expect((await installer.executable(5))?.path, current.path);
+      expect(await priorSave.readAsString(), 'old');
+      expect(await currentSave.readAsString(), 'latest');
+      expect(
+        game
+            .listSync()
+            .map((item) => p.basename(item.path))
+            .where(
+              (name) =>
+                  name.startsWith('restore-') ||
+                  name.startsWith('prior-saves-'),
+            ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'a concurrent edit during rollback preserves both inactive versions',
+    () async {
+      final first = await installer.install(manifest({'game.exe': 'abcdef'}));
+      final priorSave = await File('${first.parent.path}/Saves/slot.sav')
+          .create(recursive: true);
+      await priorSave.writeAsString('old');
+      files[0] = 'new';
+      final current = await installer.install(manifest({'game.exe': 'new'}));
+      final currentSave = File('${current.parent.path}/Saves/slot.sav');
+      await currentSave.writeAsString('latest');
+      final game = current.parent.parent;
+      final pending = File('${game.path}/next.json');
+      final interrupted = at(
+        root,
+        verifyStorage: () async {
+          if (pending.existsSync()) {
+            await priorSave.writeAsString('new local progress');
+            throw StateError('Locked');
+          }
+        },
+        verifyCleanup: () async {},
+      );
+      await expectLater(
+        interrupted.rollback(5),
+        throwsA(isA<SaveRecoveryRequired>()),
+      );
+      expect(await pending.exists(), isFalse);
+      expect((await installer.executable(5))?.path, current.path);
+      expect(await priorSave.readAsString(), 'new local progress');
+      expect(await currentSave.readAsString(), 'latest');
+      final backup = game.listSync().whereType<Directory>().singleWhere(
+        (dir) => p.basename(dir.path).startsWith('prior-saves-'),
+      );
+      expect(await File('${backup.path}/Saves/slot.sav').readAsString(), 'old');
+    },
+  );
+
+  test(
+    'updates refuse orphaned restore backups without migrating staging data',
+    () async {
+      final first = await installer.install(manifest({'game.exe': 'abcdef'}));
+      final folder = await Directory('${first.parent.path}/Saves').create();
+      final base = '${folder.path}/.vnvault-restore-0123456789abcdef.slot.sav';
+      final backup = await File('$base.previous').writeAsString('old');
+      await File('$base.part').writeAsString('partial');
+      await File('${folder.path}/ordinary.previous')
+          .writeAsString('legitimate');
+      files[0] = 'new';
+      final update = manifest({'game.exe': 'new'});
+      await expectLater(
+        installer.install(update),
+        throwsA(isA<SaveRecoveryRequired>()),
+      );
+      expect((await installer.executable(5))?.path, first.path);
+      expect(await backup.readAsString(), 'old');
+      await backup.rename('${folder.path}/slot.sav');
+      final installed = await installer.install(update);
+      final names = Directory('${installed.parent.path}/Saves')
+          .listSync()
+          .map((item) => p.basename(item.path));
+      expect(names, unorderedEquals(['ordinary.previous', 'slot.sav']));
     },
   );
 

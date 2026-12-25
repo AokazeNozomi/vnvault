@@ -164,9 +164,14 @@ void main() {
   test(
     'a failed unmount prevents reopening until cleanup is verified',
     () async {
-      await vault.initialize(password, server: server, token: token);
+      final session = await vault.initialize(
+        password,
+        server: server,
+        token: token,
+      );
       disk.refuse = true;
       await expectLater(vault.lock(), throwsStateError);
+      await expectLater(vault.requireCleanupStorage(session), throwsStateError);
       expect(vault.cleanupRequired, isTrue);
       expect(vault.session, isNull);
       await expectLater(vault.unlock(password, token: token), throwsStateError);
@@ -220,36 +225,93 @@ void main() {
   });
 
   test('lock immediately rejects work and drains an active transfer', () async {
-    final connection = await LibraryConnection.open(
+    late final LibraryConnection connection;
+    final active = VaultController(
+      runtime: runtime,
+      storage: disk,
+      onBeforeUnmount: () => connection.close(),
+    );
+    addTearDown(active.dispose);
+    final session = await active.initialize(
+      password,
+      server: server,
+      token: token,
+    );
+    connection = await LibraryConnection.open(
       origin: server,
       key: '',
       root: temp,
       runtime: runtime,
       private: true,
       inMemory: true,
+      verifyStorage: () => active.requireStorage(session),
+      verifyCleanup: () => active.requireCleanupStorage(session),
     );
-    final active = VaultController(
-      runtime: runtime,
-      storage: disk,
-      onBeforeUnmount: connection.close,
-    );
-    addTearDown(active.dispose);
-    await active.initialize(password, server: server, token: token);
     final writing = Completer<void>();
     final operation = connection.exclusive(7, () async {
       await writing.future;
+      await expectLater(connection.verifyStorage!(), throwsStateError);
+      await connection.verifyCleanup!();
       disk.events.add('flushed');
     });
     final locking = active.lock();
+    expect(session.token, isEmpty);
     expect(connection.closed, isTrue);
     expect(runtime.locked, isTrue);
     await expectLater(connection.track(() async {}), throwsStateError);
     expect(active.closing, isTrue);
     expect(disk.events, ['mount']);
+    disk.probe = Future.value(false);
+    await expectLater(connection.verifyCleanup!(), throwsStateError);
+    disk.probe = null;
     writing.complete();
     await operation;
     await locking;
+    await expectLater(connection.verifyCleanup!(), throwsStateError);
     expect(disk.events, ['mount', 'flushed', 'unmount']);
+  });
+
+  test(
+    'cleanup cannot outlive its session or cross into a new unlock',
+    () async {
+      final first = await vault.initialize(
+        password,
+        server: server,
+        token: token,
+      );
+      await vault.saveServer(first);
+      final pending = Completer<bool>();
+      disk.probe = pending.future;
+      final verification = vault.requireCleanupStorage(first);
+      await vault.lock();
+      disk.probe = null;
+      final second = await vault.unlock(password, token: 'next');
+      pending.complete(true);
+      await expectLater(verification, throwsStateError);
+      await expectLater(vault.requireCleanupStorage(first), throwsStateError);
+      await vault.requireStorage(second);
+      await vault.requireCleanupStorage(second);
+    },
+  );
+
+  test('dispose drains outstanding cleanup on the same mount', () async {
+    late VaultSession session;
+    late VaultController active;
+    active = VaultController(
+      runtime: runtime,
+      storage: disk,
+      onBeforeUnmount: () async {
+        await expectLater(active.requireStorage(session), throwsStateError);
+        await active.requireCleanupStorage(session);
+        disk.events.add('recovered');
+      },
+    );
+    session = await active.initialize(password, server: server, token: token);
+    active.dispose();
+    await active.lock();
+    expect(session.token, isEmpty);
+    expect(disk.events, ['mount', 'recovered', 'unmount']);
+    await expectLater(active.requireCleanupStorage(session), throwsStateError);
   });
 
   testWidgets('pausing closes the session and resume cannot reopen it', (

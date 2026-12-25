@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:vnvault/core/profile.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
@@ -144,6 +145,37 @@ void main() {
       isNull,
     );
   });
+  test(
+    'migrating the work queue preserves the old pause reason and patch',
+    () async {
+      final root = await Directory.systemTemp.createTemp('vnvault-upgrade-');
+      addTearDown(() => root.delete(recursive: true));
+      final file = File(p.join(root.path, 'work.sqlite'));
+      final previous = WorkDatabase(file);
+      await previous.customStatement('DROP TABLE downloads');
+      await previous.customStatement('''
+      CREATE TABLE downloads (
+        entry INTEGER PRIMARY KEY, title TEXT NOT NULL, patch TEXT NOT NULL,
+        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1))
+      )
+    ''');
+      await previous.customStatement(
+        "INSERT INTO downloads VALUES (5, 'Juniper', 'EN', 1), (6, 'Birch', '', 0)",
+      );
+      await previous.customStatement('PRAGMA user_version = 1');
+      await previous.close();
+      final current = WorkDatabase(file);
+      addTearDown(current.close);
+      final entries = {
+        for (final task in await current.all()) task.entry: task,
+      };
+      expect(entries, hasLength(2));
+      expect(entries[5]!.paused, isTrue);
+      expect(entries[5]!.patch, 'EN');
+      expect(entries[6]!.paused, isFalse);
+      expect(entries.values.any((task) => task.saveRecovery), isFalse);
+    },
+  );
   test('Preferences, metadata and paused work survive offline restarts and stay isolated by account', () async {
     final root = await Directory.systemTemp.createTemp('vnvault-catalog');
     addTearDown(() => root.delete(recursive: true));
@@ -162,7 +194,13 @@ void main() {
     await first.database.setMapping(5, 'juniper', 'manifest.yaml', 'Juniper');
     await first.database.save(const Preferences(solid: true, grid: false));
     await first.jobs.enqueue(
-      Download(entry: 5, title: 'Juniper', patch: 'EN', paused: true),
+      Download(
+        entry: 5,
+        title: 'Juniper',
+        patch: 'EN',
+        paused: true,
+        saveRecovery: true,
+      ),
     );
     await first.close();
     final other = await open('Guest');
@@ -179,6 +217,7 @@ void main() {
     expect(await second.database.mapping(5, 'another-game'), isNull);
     expect((await second.database.all()).single.metadata, '{"rating":90}');
     expect((await second.jobs.all()).single.paused, isTrue);
+    expect((await second.jobs.all()).single.saveRecovery, isTrue);
     expect(second.online, isFalse);
     final release = Completer<void>();
     final task = second.exclusive(5, () => release.future);

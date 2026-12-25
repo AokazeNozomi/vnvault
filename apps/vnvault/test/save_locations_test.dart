@@ -13,6 +13,7 @@ import 'package:vnvault/features/launcher/save_locations_view.dart';
 import 'package:vnvault/features/library/library_model.dart';
 import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
+import 'package:vnvault_client/saves.dart' show SaveRecoveryRequired;
 
 const _key = 'HKEY_CURRENT_USER/Software/Studio/Example';
 const _manifest =
@@ -116,6 +117,34 @@ void main() {
       },
     );
   }
+
+  test(
+    'a restore journal blocks offline play and automatic migration',
+    () async {
+      final launcher = await _open(root, private: true);
+      final server = launcher.server;
+      addTearDown(server.close);
+      expect(server.online, isFalse);
+      await server.database.replaceTitles([
+        Title(entry: 1, name: 'Example', folder: 'One'),
+      ]);
+      final game = (await launcher.executable()).parent;
+      final profile = '${server.client.host}|default';
+      final key = sha256.convert(utf8.encode(jsonEncode([profile, 1])));
+      final journal = File(
+        p.join(server.home.path, 'sync', '1', '$key.json.restore'),
+      );
+      await journal.create(recursive: true);
+      Future<List<String>> migrate() =>
+          Launcher.extraSaveFiles(server, 1, game, 'game.exe');
+      await expectLater(launcher.play(), throwsA(isA<SaveRecoveryRequired>()));
+      await expectLater(migrate(), throwsA(isA<SaveRecoveryRequired>()));
+      expect(server.runtime.running, isFalse);
+      expect(await journal.exists(), isTrue);
+      await journal.delete();
+      expect(await migrate(), isEmpty);
+    },
+  );
 
   test('approved folders survive reopen and reset only this game', () async {
     final launcher = await _open(root);

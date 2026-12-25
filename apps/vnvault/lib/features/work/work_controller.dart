@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:vnvault_client/installer.dart' show SaveRecoveryRequired;
 
 import '../connections/connection_controller.dart';
 import '../launcher/launcher_controller.dart';
@@ -36,7 +37,9 @@ class TransfersController extends _$TransfersController {
     if (connection.busy(task.entry)) throw StateError('Game is running');
     _cancelled.remove(task.entry);
     await connection.track(
-      () => connection.jobs.enqueue(task.copyWith(paused: false)),
+      () => connection.jobs.enqueue(
+        task.copyWith(paused: false, saveRecovery: false),
+      ),
     );
     if (ref.mounted) unawaited(reconcile());
   }
@@ -115,9 +118,14 @@ class TransfersController extends _$TransfersController {
               await server.jobs.remove(id);
               await ref.read(libraryProvider.notifier).refresh(local: true);
             }
-          } on Object {
+          } on Object catch (error) {
             if (!cancelled()) {
-              await server.jobs.enqueue(task.copyWith(paused: true));
+              await server.jobs.enqueue(
+                task.copyWith(
+                  paused: true,
+                  saveRecovery: error is SaveRecoveryRequired,
+                ),
+              );
             }
           }
         }

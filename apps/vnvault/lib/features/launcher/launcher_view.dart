@@ -159,6 +159,8 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       await action(launcher);
     } on SaveConflict {
       if (mounted) _status = context.t.conflict;
+    } on SaveRecoveryRequired {
+      if (mounted) _status = context.t.saveRecoveryRequired;
     } on SaveLocationError catch (error) {
       if (mounted) _status = error.message(context.t);
     } on Object {
@@ -219,6 +221,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
             title: l.novel.title,
             patch: patch,
             paused: false,
+            saveRecovery: false,
           ),
         );
     if (mounted) _status = context.t.addedToDownloads;

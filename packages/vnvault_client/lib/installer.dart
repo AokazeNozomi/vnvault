@@ -8,6 +8,8 @@ import 'package:path/path.dart' as path;
 import 'src/save_paths.dart';
 import 'src/storage_paths.dart';
 
+export 'src/save_paths.dart' show SaveRecoveryRequired;
+
 typedef DownloadProgress = void Function(int received, int total);
 
 /// Existing game-relative files selected by a trusted local save profile.
@@ -157,6 +159,11 @@ class InstallCancelled implements Exception {
   const InstallCancelled();
 }
 
+class _Rollback {
+  final files = SaveFileChanges();
+  Directory? backup;
+}
+
 /// Use a separate [root] per library server. No network access is required to
 /// resolve installed releases or roll back. Do not update a running game.
 class GameInstaller {
@@ -166,10 +173,15 @@ class GameInstaller {
     required Directory root,
     Directory? trustedMount,
     Future<void> Function()? verifyStorage,
+    Future<void> Function()? verifyCleanup,
     required this.webBase,
     required this.authorization,
   }) : root = root.absolute,
-       _paths = StoragePaths(trustedMount, verifyStorage: verifyStorage);
+       _paths = StoragePaths(
+         trustedMount,
+         verifyStorage: verifyStorage,
+         verifyCleanup: verifyCleanup,
+       );
 
   final Directory root;
   final StoragePaths _paths;
@@ -258,13 +270,20 @@ class GameInstaller {
     final pointer = File(path.join(game.path, 'next.json'));
     await _guard(game, pointer.path);
     if (await pointer.exists()) await pointer.delete();
-    await pointer.writeAsString(
-      jsonEncode({'current': next, 'previous': prior}),
-      flush: true,
-    );
-    await _paths.verify();
-    await _guard(game, path.join(game.path, 'state.json'));
-    await pointer.rename(path.join(game.path, 'state.json'));
+    try {
+      await pointer.writeAsString(
+        jsonEncode({'current': next, 'previous': prior}),
+        flush: true,
+      );
+      await _paths.verify();
+      await _guard(game, path.join(game.path, 'state.json'));
+      await pointer.rename(path.join(game.path, 'state.json'));
+    } catch (_) {
+      await _paths.verifyForCleanup();
+      await _guard(game, pointer.path);
+      if (await pointer.exists()) await pointer.delete();
+      rethrow;
+    }
     return exe;
   }
 
@@ -279,15 +298,32 @@ class GameInstaller {
         if (!await _intact(game, old, manifest, () {})) {
           throw const FormatException('Previous build failed verification');
         }
-        await _carrySaves(
-          game,
-          current,
-          old,
-          manifest,
-          extraSaveFiles,
-          rollback: true,
-        );
-        return _activate(game, old, current);
+        final rollback = _Rollback();
+        try {
+          await _carrySaves(
+            game,
+            current,
+            old,
+            manifest,
+            extraSaveFiles,
+            rollback: rollback,
+          );
+          return await _activate(game, old, current);
+        } catch (_) {
+          if (!await rollback.files.undo(_paths)) {
+            throw const SaveRecoveryRequired();
+          }
+          if (rollback.backup case final Directory backup) {
+            await _guard(game, backup.path);
+            if (await backup
+                .list(recursive: true, followLinks: false)
+                .any((entry) => entry is! Directory)) {
+              throw const SaveRecoveryRequired();
+            }
+            await backup.delete(recursive: true);
+          }
+          rethrow;
+        }
       });
 
   Future<bool> _intact(
@@ -437,7 +473,7 @@ class GameInstaller {
           isRepair ? await _read(game, previous: true) : prior,
         );
       } catch (_) {
-        await _paths.verify();
+        await _paths.verifyForCleanup();
         await _guard(game, stage.path);
         await stage.delete(recursive: true);
         check();
@@ -447,7 +483,7 @@ class GameInstaller {
         client.close(force: true);
       }
       // Cleanup can fail after activation. Never remove the live release.
-      await _paths.verify();
+      await _paths.verifyForCleanup();
       await _guard(game, pending.path);
       try {
         await pending.delete(recursive: true);
@@ -673,6 +709,7 @@ extension _InstallPaths on GameInstaller {
     )) {
       check();
       if (item is Directory) continue;
+      if (item is File && isSaveStagingFile(path.basename(item.path))) continue;
       final name = path.relative(item.path, from: release.path);
       final relative = path.split(name).join('/');
       if (!extra.remove(_saveKey(relative)) && !_savePath(relative)) continue;
@@ -725,7 +762,7 @@ extension _InstallPaths on GameInstaller {
     _Revision destination,
     _Manifest manifest,
     ExtraSaveFiles? extraSaveFiles, {
-    bool rollback = false,
+    _Rollback? rollback,
     void Function()? check,
   }) async {
     final previous = Directory(path.join(game.path, source.folder));
@@ -741,40 +778,58 @@ extension _InstallPaths on GameInstaller {
     await _paths.verify();
     // Updates already target a fresh release. On rollback, stage the entire
     // snapshot before touching the inactive release's previous save slots.
-    final stage = rollback ? await game.createTemp('restore-') : release;
+    final stage = rollback != null
+        ? await game.createTemp('restore-')
+        : release;
+    final digests = <String, Digest>{};
     try {
       for (final save in saves.entries) {
         verify();
         final target = File(path.join(stage.path, save.key));
         await _guard(game, target.path, createParents: true);
         await _copy(save.value, target, verify);
+        if (rollback != null) {
+          await _guard(game, target.path);
+          digests[save.key] = await sha256.bind(target.openRead()).single;
+        }
       }
-      if (!rollback) return;
+      if (rollback == null) return;
+      await _paths.verify();
       final stale = await _embeddedSaves(
         release,
         verify,
         await _selectedSaves(game, destination, extraSaveFiles, manifest),
       );
+      await _paths.verify();
       if (stale.isNotEmpty) {
         // Preserve any overwritten or deleted slot outside the playable tree.
         final backup = await game.createTemp('prior-saves-');
+        rollback.backup = backup;
         for (final file in stale.entries) {
           final target = File(path.join(backup.path, file.key));
           await _guard(backup, target.path, createParents: true);
           await _guard(release, file.value.path);
-          await file.value.rename(target.path);
+          rollback.files.previous[file.value.path] = await file.value.rename(
+            target.path,
+          );
         }
       }
+      await _paths.verify();
       for (final name in saves.keys) {
         final target = File(path.join(release.path, name));
         await _guard(game, target.path, createParents: true);
         final staged = File(path.join(stage.path, name));
         await _guard(stage, staged.path);
-        await staged.rename(target.path);
+        if (await FileSystemEntity.type(target.path, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          throw const SaveRecoveryRequired();
+        }
+        rollback.files.installed[await staged.rename(target.path)] =
+            digests[name]!;
       }
     } finally {
-      if (rollback) {
-        await _paths.verify();
+      if (rollback != null) {
+        await _paths.verifyForCleanup();
         await _guard(game, stage.path);
         await stage.delete(recursive: true);
       }

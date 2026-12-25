@@ -27,6 +27,21 @@ await saves.afterExit();
 - Pass the history shown to the player as `reviewedHistory` to `restore` or `keepLocal`. The launcher does this when confirming a choice. If another device publishes a new current version during review, reopen **Saves** and compare the versions again.
 - If the network fails, leave local files alone and retry before playing. An interrupted upload is invisible to readers. A subsequent sync begins a new upload. A snapshot already committed before a network interruption is recognized by its content hash.
 
+## Interrupted local restore
+
+If you see `SaveRecoveryRequired`, keep the game closed. Pause updates and sync on this device until you have checked the saved files. A restore may have replaced only some slots. Uploading that set could make incomplete progress the current version.
+
+1. Reconnect and unlock the **same volume and account** used for the restore. An unmounted drive can leave an empty directory at the same path. A replacement drive can also have the same path. Writing to either could expose a private save or overwrite unrelated files. If you cannot verify the original volume, stop here.
+2. Make a separate protected copy of the save folders and sync state, including hidden files. Keep private backups encrypted. Check the install directory, game-specific Windows profile or Wine prefix, and any extra folders listed in **Save locations**.
+3. Look for a `<hash>.json.restore` marker beside the game's `<hash>.json` state file. The launcher keeps these in `sync/<entry ID>/` under the account profile. The default client location is `.vnvault-sync/` in the game directory. A complete marker contains a 16-character identifier that connects files from one attempted restore, including files in different folders.
+4. Inspect **all** affected folders, even if the marker is missing or empty. A file such as `.vnvault-restore-<identifier>.slot01.dat.previous` can block an update without a matching marker. Cleanup can use a separate identifier to protect a concurrent edit. After an interrupted build rollback, check both release directories and the game's `prior-saves-*` and `restore-*` directories for other copies. A `.part` file can be incomplete.
+5. Keep each distinct version of a slot, including the current file and any unidentified scratch files. Compare their contents, sizes and modification times with your protected copy and the last known good version. A filename or timestamp alone cannot establish which copy has the latest progress. Verify a consistent set in an isolated copy before restoring files to their original names. If you cannot identify a complete set, keep the marker and backups intact and seek help from the operator.
+6. Move the verified restore artifacts into your protected backup and move any `.json.restore` marker there **last**. Leave the normal `.json` state file in place. Do not remove other files merely because their names end in `.previous` or `.part`. Reopen **Saves** and review any conflicts before choosing a revision.
+
+Close the game and pause other file sync tools before changing builds or restoring saves. The client checks for concurrent edits, but a separate process can still replace a file between a path check and a rename.
+
+Clients can call `checkRecovery()` before offline launch or migration to check the marker without reading game files or contacting the server. Supply the same profile, game ID and state directory as for synchronization. For private storage, use `verifyStorage` to authorize operations and `verifyCleanup` to allow an interrupted operation to restore its own files while the same session locks. Both checks must verify that the original volume remains attached. Cleanup defaults to `verifyStorage` when no separate callback is provided.
+
 ## Save discovery
 
 The default locations are game-relative `Saves`, `Save` and `savedata`, ignoring case. `extraDirectories` accepts additional relative directory names. `locations` maps stable labels to trusted absolute directories on the client. Review those locations before enabling them. They must contain only files that the player intends to synchronize. A restore replaces the files inside the selected save directories, including removal of files absent in the selected version.

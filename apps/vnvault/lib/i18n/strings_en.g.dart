@@ -354,6 +354,9 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Paused after an error'
 	String get pausedAfterError => 'Paused after an error';
 
+	/// en: 'A save restore was interrupted. Recover the previous saves before syncing or updating this game.'
+	String get saveRecoveryRequired => 'A save restore was interrupted. Recover the previous saves before syncing or updating this game.';
+
 	/// en: 'Queued'
 	String get queued => 'Queued';
 
@@ -575,6 +578,7 @@ extension on Translations {
 			'noDownloads' => 'No pending downloads',
 			'baseGame' => 'Base game',
 			'pausedAfterError' => 'Paused after an error',
+			'saveRecoveryRequired' => 'A save restore was interrupted. Recover the previous saves before syncing or updating this game.',
 			'queued' => 'Queued',
 			'none' => 'None',
 			'mild' => 'Mild',

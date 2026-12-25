@@ -139,6 +139,7 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get noDownloads => 'ダウンロード待ちの項目はありません';
 	@override String get baseGame => 'ゲーム本体';
 	@override String get pausedAfterError => 'エラーのため一時停止中';
+	@override String get saveRecoveryRequired => 'セーブデータの復元が中断されました。同期やゲームの更新を行う前に、以前のセーブデータを復旧してください。';
 	@override String get queued => '待機中';
 	@override String get none => 'なし';
 	@override String get mild => '軽度';
@@ -291,6 +292,7 @@ extension on TranslationsJa {
 			'noDownloads' => 'ダウンロード待ちの項目はありません',
 			'baseGame' => 'ゲーム本体',
 			'pausedAfterError' => 'エラーのため一時停止中',
+			'saveRecoveryRequired' => 'セーブデータの復元が中断されました。同期やゲームの更新を行う前に、以前のセーブデータを復旧してください。',
 			'queued' => '待機中',
 			'none' => 'なし',
 			'mild' => '軽度',

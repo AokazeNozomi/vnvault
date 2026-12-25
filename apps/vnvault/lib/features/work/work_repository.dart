@@ -10,6 +10,7 @@ class Downloads extends Table {
   TextColumn get title => text()();
   TextColumn get patch => text()();
   BoolColumn get paused => boolean().withDefault(const Constant(false))();
+  BoolColumn get saveRecovery => boolean().withDefault(const Constant(false))();
   @override
   Set<Column> get primaryKey => {entry};
 }
@@ -19,7 +20,13 @@ class WorkDatabase extends _$WorkDatabase {
   WorkDatabase(File file) : super(NativeDatabase(file));
   WorkDatabase.memory() : super(NativeDatabase.memory());
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (m, from, to) async {
+      if (from < 2) await m.addColumn(downloads, downloads.saveRecovery);
+    },
+  );
   Future<List<Download>> all() => select(downloads).get();
   Future<void> enqueue(Download task) =>
       into(downloads).insertOnConflictUpdate(task);

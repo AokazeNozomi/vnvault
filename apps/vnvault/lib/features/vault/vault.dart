@@ -47,7 +47,7 @@ class VaultController extends ChangeNotifier {
   Future<VaultSession>? _opening;
   Future<void>? _closing;
   int _generation = 0;
-  bool _closeResources = false;
+  VaultSession? _draining;
 
   Future<bool> configured() => _storage.configured();
 
@@ -133,43 +133,57 @@ class VaultController extends ChangeNotifier {
 
   /// Authentication may have taken long enough for a removable volume to
   /// disappear. Recheck this exact session before opening any local files.
-  Future<void> requireStorage(VaultSession active) async {
-    if (_disposed || _session != active) {
+  Future<void> requireStorage(VaultSession active) =>
+      _verifySession(active, cleanup: false);
+
+  /// Roll back writes already in flight while lock waits for their owners.
+  /// This permission expires before unmount, even if unmount needs a retry.
+  Future<void> requireCleanupStorage(VaultSession active) =>
+      _verifySession(active, cleanup: true);
+
+  Future<void> _verifySession(
+    VaultSession active, {
+    required bool cleanup,
+  }) async {
+    void check() {
+      if (!_disposed && _session == active) return;
+      if (cleanup && _draining == active) return;
       throw StateError('Session unavailable');
     }
+
+    check();
     final storage = _storage;
     if (storage is VaultStorageMonitor &&
         !await storage.attached().timeout(const Duration(seconds: 5))) {
       throw StateError('Storage unavailable');
     }
-    if (_disposed || _session != active) {
-      throw StateError('Session unavailable');
-    }
+    check();
   }
 
   /// Persist only a verified address, after authentication. Keep the old
   /// address intact if the connection fails, the user locks or a write fails.
   Future<void> saveServer(VaultSession active) async {
-    void checkSession() {
+    Future<void> checkSession() async {
+      await requireStorage(active);
       if (_disposed || _session != active || active.token.isEmpty) {
         throw StateError('Session unavailable');
       }
     }
 
-    await requireStorage(active);
-    checkSession();
+    await checkSession();
     final config = File(p.join(active.root.path, 'connection.json'));
     final temp = await active.root.createTemp('.address-');
     final file = File(p.join(temp.path, 'connection.json'));
     try {
-      checkSession();
+      await checkSession();
       await file.writeAsString(
         jsonEncode({'server': active.server.toString()}),
         flush: true,
       );
-      checkSession();
+      await checkSession();
       await file.rename(config.path);
     } finally {
+      await requireCleanupStorage(active);
       if (await file.exists()) await file.delete();
       await temp.delete();
     }
@@ -209,7 +223,6 @@ class VaultController extends ChangeNotifier {
       runtime.enablePrivate(root);
       final created = VaultSession._(root, origin, token);
       _session = created;
-      _closeResources = true;
       return created;
     } catch (_) {
       _failure = 'Could not open session';
@@ -235,6 +248,7 @@ class VaultController extends ChangeNotifier {
     _closing = completion.future;
     ++_generation;
     _session?._token = '';
+    _draining ??= _session;
     _session = null;
     _cleanupRequired = true;
     if (!_disposed) notifyListeners();
@@ -256,9 +270,9 @@ class VaultController extends ChangeNotifier {
       // Both paths must complete before the filesystem can be released.
       await Future.wait([
         runtime.stopAll(),
-        if (_closeResources && onBeforeUnmount != null) onBeforeUnmount!(),
+        if (_draining != null && onBeforeUnmount != null) onBeforeUnmount!(),
       ]);
-      _closeResources = false;
+      _draining = null;
       imageCache.clear();
       imageCache.clearLiveImages();
       await _storage.unmount();

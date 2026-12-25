@@ -12,6 +12,8 @@ import 'src/save_paths.dart';
 import 'src/storage_paths.dart';
 import 'vnvault_client.dart';
 
+export 'src/save_paths.dart' show SaveRecoveryRequired;
+
 const _maxBytes = 32 * 1024 * 1024;
 const _chunk = 8192;
 const _maxFiles = 4096;
@@ -73,6 +75,7 @@ final class SaveSync {
     String? stateDirectory,
     Directory? trustedMount,
     Future<void> Function()? verifyStorage,
+    Future<void> Function()? verifyCleanup,
     String? profile,
     List<String> extraDirectories = const [],
     Set<String> packagedFiles = const {},
@@ -85,6 +88,7 @@ final class SaveSync {
          stateDirectory: stateDirectory,
          trustedMount: trustedMount,
          verifyStorage: verifyStorage,
+         verifyCleanup: verifyCleanup,
          profile: '${client.host}|${profile ?? "default"}',
          extraDirectories: extraDirectories,
          packagedFiles: packagedFiles,
@@ -107,12 +111,17 @@ final class SaveSync {
     String? stateDirectory,
     Directory? trustedMount,
     Future<void> Function()? verifyStorage,
+    Future<void> Function()? verifyCleanup,
     String profile = 'default',
     List<String> extraDirectories = const [],
     Set<String> packagedFiles = const {},
     Map<String, String> locations = const {},
     LudusaviRules? rules,
-  }) : _paths = StoragePaths(trustedMount, verifyStorage: verifyStorage),
+  }) : _paths = StoragePaths(
+         trustedMount,
+         verifyStorage: verifyStorage,
+         verifyCleanup: verifyCleanup,
+       ),
        _windowsProfile = windowsProfile ?? rules?._windowsProfile,
        _game = p.normalize(p.absolute(gameDirectory)),
        _packaged = _PackagedFiles(gameDirectory, packagedFiles),
@@ -230,6 +239,13 @@ final class SaveSync {
   Future<void> _verifyState({bool create = false}) async {
     await _paths.verify();
     await _paths.check(_state.path, createParents: create);
+    if (await FileSystemEntity.type(
+          '${_state.path}.restore',
+          followLinks: false,
+        ) !=
+        FileSystemEntityType.notFound) {
+      throw const SaveRecoveryRequired();
+    }
   }
 
   Future<SaveSnapshot> _mark(SaveSnapshot snapshot) async {
@@ -237,7 +253,7 @@ final class SaveSync {
       throw SaveConflict(preserved: snapshot);
     }
     await _verifyState(create: true);
-    final temp = File('${_state.path}.${_nonce()}.part');
+    final temp = File('${_state.path}.${saveNonce()}.part');
     await _paths.check(temp.path);
     await temp.create(exclusive: true);
     try {
@@ -248,10 +264,11 @@ final class SaveSync {
       await _paths.check(temp.path);
       await _verifyState();
       await temp.rename(_state.path);
-    } finally {
-      await _paths.verify();
+    } catch (_) {
+      await _paths.verifyForCleanup();
       await _paths.check(temp.path);
       if (await temp.exists()) await temp.delete();
+      rethrow;
     }
     return snapshot;
   }
@@ -393,6 +410,10 @@ final class SaveSync {
     return _mark(selected);
   }
 
+  /// Check only the state location for a pending restore. Safe for offline
+  /// launch and updates even when automatic synchronization is disabled.
+  Future<void> checkRecovery() => _verifyState();
+
   /// Check approved filesystem roots without opening any saves or registry
   /// values and without contacting the server.
   Future<void> validateLocations() async {
@@ -483,11 +504,6 @@ final class SaveSync {
       _paths,
     );
   }
-}
-
-String _nonce() {
-  final random = Random.secure();
-  return base64Url.encode(List.generate(12, (_) => random.nextInt(256)));
 }
 
 String _key(String path) =>
@@ -670,6 +686,7 @@ class _FileRule {
           }
           continue;
         }
+        if (item is File && isSaveStagingFile(p.basename(item.path))) continue;
         final relative = p.split(p.relative(item.path, from: path)).join('/');
         if (matches(relative)) yield item;
       }
@@ -1212,33 +1229,69 @@ Future<void> _replace(
   if ((await _Archive.read(roots))?.digest != old?.digest) {
     throw const SaveConflict();
   }
-  final token = _nonce();
+  final token = saveNonce();
   final staged = <String, File>{};
-  final previous = <String, File>{};
-  final installed = <File>[];
+  final digests = <String, Digest>{};
+  final files = SaveFileChanges();
   final changed = <String>[];
+  final journal = File('${roots.marker}.restore');
+  var ownsJournal = false;
+
+  Future<void> finishCleanup() async {
+    await roots.paths.verifyForCleanup();
+    for (final file in staged.values) {
+      await roots.paths.check(file.path);
+      if (await file.exists()) await file.delete();
+    }
+    // Delete last. A missing volume or a failed rollback leaves the next
+    // session blocked even if exact-file rules cannot see hidden backups.
+    if (ownsJournal) {
+      await roots.paths.check(journal.path);
+      await journal.delete();
+    }
+  }
+
   try {
     for (final entry in incoming.items.entries) {
       if (roots.registry.containsKey(entry.key)) continue;
       final target = _target(roots, entry.key);
       await roots.paths.check(target, createParents: true);
-      final temp = File('$target.$token.part');
+      final temp = File(saveScratch(target, token, 'part'));
       await roots.paths.check(temp.path);
       await temp.create(exclusive: true);
       staged[target] = temp;
+      digests[target] = sha256.convert(entry.value);
       await temp.writeAsBytes(entry.value, flush: true);
     }
+    await roots.paths.verify();
+    await roots.paths.check(journal.path, createParents: true);
+    try {
+      await journal.create(exclusive: true);
+    } on PathExistsException {
+      throw const SaveRecoveryRequired();
+    }
+    ownsJournal = true;
+    await journal.writeAsString(token, flush: true);
     await roots.paths.verify();
     if (old != null) {
       for (final name in old.items.keys) {
         if (roots.registry.containsKey(name)) continue;
         final target = _target(roots, name);
         await roots.paths.check(target);
-        final backup = '$target.$token.previous';
+        final backup = saveScratch(target, token, 'previous');
         await roots.paths.check(backup);
-        previous[target] = await File(target).rename(backup);
+        if (await File(backup).exists()) throw const SaveRecoveryRequired();
+        final moved = await File(target).rename(backup);
+        files.previous[target] = moved;
+        // A save can change after the initial scan while downloads are
+        // staged. Restore those exact bytes instead of discarding progress.
+        if (await sha256.bind(moved.openRead()).single !=
+            sha256.convert(old.items[name]!)) {
+          throw const SaveConflict();
+        }
       }
     }
+    if (files.previous.isNotEmpty) await roots.paths.verify();
     for (final move in staged.entries) {
       await roots.paths.check(move.value.path);
       await roots.paths.check(move.key);
@@ -1246,7 +1299,7 @@ Future<void> _replace(
           FileSystemEntityType.notFound) {
         throw const SaveConflict();
       }
-      installed.add(await move.value.rename(move.key));
+      files.installed[await move.value.rename(move.key)] = digests[move.key]!;
     }
     for (final entry in roots.registry.entries) {
       final slot = entry.value;
@@ -1261,28 +1314,11 @@ Future<void> _replace(
       changed.add(entry.key);
       await roots.store!.write(slot.key, slot.name, next);
     }
+    await roots.paths.verify();
   } catch (_) {
     // A failed registry process may have committed its last write. Try every
     // rollback even if access to a different file or value has been revoked.
-    await roots.paths.verify();
-    var incomplete = false;
-    for (final file in installed.reversed) {
-      try {
-        await roots.paths.check(file.path);
-        await file.delete();
-      } on Object {
-        incomplete = true;
-      }
-    }
-    for (final backup in previous.entries) {
-      try {
-        await roots.paths.check(backup.value.path);
-        await roots.paths.check(backup.key);
-        await backup.value.rename(backup.key);
-      } on Object {
-        incomplete = true;
-      }
-    }
+    var incomplete = !await files.undo(roots.paths);
     for (final name in changed.reversed) {
       final slot = roots.registry[name]!;
       try {
@@ -1298,19 +1334,16 @@ Future<void> _replace(
         incomplete = true;
       }
     }
-    if (incomplete) throw StateError('Save rollback requires recovery');
+    if (incomplete) throw const SaveRecoveryRequired();
+    await finishCleanup();
     rethrow;
-  } finally {
-    if (staged.isNotEmpty) await roots.paths.verify();
-    for (final file in staged.values) {
-      await roots.paths.check(file.path);
-      if (await file.exists()) await file.delete();
-    }
   }
-  for (final backup in previous.values) {
+  await roots.paths.verifyForCleanup();
+  for (final backup in files.previous.values) {
     await roots.paths.check(backup.path);
     await backup.delete();
   }
+  await finishCleanup();
 }
 
 bool _sameValue(Uint8List? a, Uint8List? b) {

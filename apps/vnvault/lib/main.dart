@@ -272,6 +272,7 @@ class _VNVaultState extends State<VNVault> {
             private: true,
             attempt: attempt,
             verifyStorage: () => _vault.requireStorage(session),
+            verifyCleanup: () => _vault.requireCleanupStorage(session),
           ).then((connection) async {
             _unlocked = connection;
             if (action == UnlockAction.initialize ||

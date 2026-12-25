@@ -6,17 +6,26 @@ import 'package:path/path.dart' as p;
 /// across asynchronous work and inspect each child without following links.
 /// Directories addressed by Windows short names are legitimate.
 final class StoragePaths {
-  StoragePaths(Directory? trustedMount, {this.verifyStorage})
-    : _mount = trustedMount?.absolute,
-      _destination = trustedMount?.resolveSymbolicLinksSync();
+  StoragePaths(
+    Directory? trustedMount, {
+    this.verifyStorage,
+    this.verifyCleanup,
+  }) : _mount = trustedMount?.absolute,
+       _destination = trustedMount?.resolveSymbolicLinksSync();
 
   final Directory? _mount;
   final String? _destination;
   final Future<void> Function()? verifyStorage;
+  final Future<void> Function()? verifyCleanup;
 
   /// Check the owner's live mount identity at operation and commit boundaries.
   /// A FUSE mount and its empty backing directory have the same real path.
   Future<void> verify() async => verifyStorage?.call();
+
+  /// May also accept the same session while it drains after a lock. Only
+  /// use for reversing or discarding already-started filesystem work.
+  Future<void> verifyForCleanup() async =>
+      (verifyCleanup ?? verifyStorage)?.call();
 
   bool get mounted => _mount != null;
 

@@ -94,6 +94,31 @@ void _verifyProgram(Directory root, File file, String hash) {
   expect(sha256.convert(file.readAsBytesSync()).toString(), hash);
 }
 
+// Simulate a crash after a restore saved the old copy. The returned action
+// checks both slots and the active release before removing only our marker.
+void Function() _interruptRestore(File executable) {
+  final release = executable.parent;
+  final pointer = File(p.join(release.parent.path, 'state.json'));
+  final selected = pointer.readAsStringSync();
+  final slot = File(p.join(release.path, 'Saves', 'slot01.dat'));
+  expect(slot.readAsStringSync(), 'A');
+  final previous =
+      File(
+          p.join(
+            slot.parent.path,
+            '.vnvault-restore-0123456789abcdef.slot01.dat.previous',
+          ),
+        )
+        ..createSync(exclusive: true)
+        ..writeAsStringSync('original save', flush: true);
+  return () {
+    expect(pointer.readAsStringSync(), selected);
+    expect(slot.readAsStringSync(), 'A');
+    expect(previous.readAsStringSync(), 'original save');
+    previous.deleteSync();
+  };
+}
+
 class _FixtureRuntime extends GameRuntime {
   _FixtureRuntime(this.profile, this.hash) : super(private: true) {
     enablePrivate(profile);
@@ -360,29 +385,32 @@ void main() {
         }
       }
 
+      Download task(Launcher game, String patch) => Download(
+        entry: id,
+        title: game.novel.title,
+        patch: patch,
+        paused: false,
+        saveRecovery: false,
+      );
+
       Future<void> install(
         Launcher game,
         ProviderContainer scope,
-        String patch,
-      ) async {
+        String patch, {
+        Download? retry,
+      }) async {
         final version = GameInstaller.buildId(
           await game.server.client.build.manifest(id, patch),
         );
         final queue = scope.read(transfersControllerProvider.notifier);
-        await queue.enqueue(
-          Download(
-            entry: id,
-            title: game.novel.title,
-            patch: patch,
-            paused: false,
-          ),
-        );
+        await queue.enqueue(retry ?? task(game, patch));
         await _ready(() async {
           final jobs = await game.server.jobs.all();
           if (jobs.any((job) => job.paused)) fail('Install paused for $patch');
           final state = scope.read(transfersControllerProvider);
           return jobs.isEmpty && state.active == null && state.queue.isEmpty;
         }, 'Install did not finish');
+        expect(scope.read(transfersControllerProvider).failed, isFalse);
         expect(await game.server.installer.currentBuild(id), version);
         expect(await _digest(await game.executable()), hash);
       }
@@ -398,11 +426,46 @@ void main() {
       }
 
       late String base;
+      late void Function() recover;
       await session('one', true, (game, scope) async {
         expect(await game.server.client.build.patches(id), ['second']);
         await install(game, scope, '');
         base = (await game.server.installer.currentBuild(id))!;
         await game.play();
+        await verify(game, 'A');
+        final exe = await game.executable();
+        recover = _interruptRestore(exe);
+        // Force a real repair without touching the verified executable.
+        await File(p.join(exe.parent.path, 'edition.dat'))
+            .writeAsString('damaged');
+        final transfers = scope.read(transfersControllerProvider.notifier);
+        await transfers.enqueue(task(game, ''));
+        await _ready(() async {
+          final state = scope.read(transfersControllerProvider);
+          return state.active == null &&
+              state.failed &&
+              state.queue.single.paused;
+        }, 'Repair must pause for unresolved saves');
+        expect(
+          scope.read(transfersControllerProvider).queue.single.saveRecovery,
+          isTrue,
+        );
+      });
+      // The reason must survive closing and reopening the profile.
+      await session('one', true, (game, scope) async {
+        final paused = (await game.server.jobs.all()).single;
+        expect(paused.paused && paused.saveRecovery, isTrue);
+        expect(paused.patch, isEmpty);
+        expect(await game.server.installer.currentBuild(id), base);
+        await verify(game, 'A');
+        recover();
+        await install(game, scope, '', retry: paused);
+        final repaired = await game.executable();
+        expect(
+          await File(p.join(repaired.parent.path, 'edition.dat'))
+              .readAsString(),
+          'A',
+        );
         await verify(game, 'A');
         await install(game, scope, 'second');
         expect(await game.server.installer.currentBuild(id), isNot(base));
@@ -588,11 +651,38 @@ void main() {
         await see('Play');
         await play('A', null, 'A');
 
+        final recover = _interruptRestore(await verify('A', 'A'));
         await press('Patches');
         await see('second');
         await pump(7);
         await press('second');
         await pump(8);
+        await see('Added to downloads.');
+        await press('Back');
+        await pump(11);
+        await tap(find.byTooltip('Downloads'));
+        final warning = AppLocale.en.translations.saveRecoveryRequired;
+        await see(warning);
+        expect(find.text(warning).hitTestable(), findsOneWidget);
+        expect(
+          find.text(AppLocale.en.translations.pausedAfterError),
+          findsNothing,
+        );
+        addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
+        await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.ja));
+        await pump(4);
+        final japanese = AppLocale.ja.translations.saveRecoveryRequired;
+        expect(japanese, isNot(warning));
+        expect(find.text(japanese).hitTestable(), findsOneWidget);
+        await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.en));
+        await pump(4);
+        recover();
+        await tap(find.byTooltip('Retry'));
+        await see('No pending downloads');
+        expect(find.text(warning), findsNothing);
+        expect(find.byTooltip('Retry'), findsNothing);
+        await tap(find.byTooltip('Installed'));
+        await openTile();
         await play('B', 'A', 'AB');
 
         await press('Saves');

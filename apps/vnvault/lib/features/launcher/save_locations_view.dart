@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/saves.dart' show SaveRecoveryRequired;
 
 import '../../i18n/strings.g.dart';
 import 'launcher_controller.dart';
@@ -57,6 +58,8 @@ class _SaveLocationsDialogState extends State<SaveLocationsDialog> {
       );
     } on SaveLocationError catch (error) {
       if (mounted) _error = error.message(context.t);
+    } on SaveRecoveryRequired {
+      if (mounted) _error = context.t.saveRecoveryRequired;
     } on Object {
       if (mounted) _error = context.t.error;
     } finally {

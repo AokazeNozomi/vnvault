@@ -100,6 +100,7 @@
   "noDownloads": "ダウンロード待ちの項目はありません",
   "baseGame": "ゲーム本体",
   "pausedAfterError": "エラーのため一時停止中",
+  "saveRecoveryRequired": "セーブデータの復元が中断されました。同期やゲームの更新を行う前に、以前のセーブデータを復旧してください。",
   "queued": "待機中",
   "none": "なし",
   "mild": "軽度",

@@ -37,6 +37,8 @@ class WorkView extends ConsumerWidget {
                               ),
                               if (task.entry == state.active)
                                 LinearProgressIndicator(value: state.progress)
+                              else if (task.paused && task.saveRecovery)
+                                Text(context.t.saveRecoveryRequired)
                               else
                                 Text(
                                   task.paused

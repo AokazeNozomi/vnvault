@@ -86,6 +86,7 @@ class LibraryConnection {
     this.client,
     this.trustedMount,
     this.verifyStorage,
+    this.verifyCleanup,
   ) {
     if (_token.key.isEmpty) artwork.close();
     final direct = origin.scheme == 'http' && origin.port == 8080;
@@ -93,6 +94,7 @@ class LibraryConnection {
       root: Directory(p.join(home.path, 'games')),
       trustedMount: trustedMount,
       verifyStorage: verifyStorage,
+      verifyCleanup: verifyCleanup,
       webBase: direct ? origin.replace(port: 8082) : origin,
       authorization: () async =>
           await _token.authHeaderValue ?? (throw StateError('Disconnected')),
@@ -105,6 +107,7 @@ class LibraryConnection {
   final Directory home;
   final Directory? trustedMount;
   final Future<void> Function()? verifyStorage;
+  final Future<void> Function()? verifyCleanup;
   final GameRuntime runtime;
   final LibraryDatabase database;
   final WorkDatabase jobs;
@@ -138,6 +141,7 @@ class LibraryConnection {
     String account = 'Player',
     ConnectionAttempt? attempt,
     Future<void> Function()? verifyStorage,
+    Future<void> Function()? verifyCleanup,
   }) async {
     attempt?._check();
     final safe = serverOrigin(origin.toString());
@@ -180,6 +184,7 @@ class LibraryConnection {
         client,
         private && !inMemory ? root : null,
         verifyStorage,
+        verifyCleanup,
       );
       attempt?._abort = connection._closeClients;
       attempt?._check();

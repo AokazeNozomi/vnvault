@@ -91,6 +91,24 @@ class Launcher {
 
   bool get supportsRegistry => Platform.isWindows && !server.runtime.private;
 
+  static String _syncDirectory(LibraryConnection server, int id) =>
+      p.join(server.home.path, 'sync', id.toString());
+
+  // An interrupted restore can leave only a journal in the profile. Check it
+  // even when offline play or automatic save discovery skips normal sync.
+  static Future<void> _checkRecovery(
+    LibraryConnection server,
+    int id,
+    String installation,
+  ) => SaveSync(
+    server.client,
+    id,
+    installation,
+    stateDirectory: _syncDirectory(server, id),
+    trustedMount: server.trustedMount,
+    verifyStorage: server.verifyStorage,
+  ).checkRecovery();
+
   /// Re-evaluate the approved paths relative to each build's executable.
   /// Installation and rollback already hold the game's exclusive lock.
   static Future<List<String>> extraSaveFiles(
@@ -99,6 +117,7 @@ class Launcher {
     Directory release,
     String executable,
   ) async {
+    await _checkRecovery(server, id, release.path);
     final title = await server.database.title(id);
     if (title == null) return const [];
     final launcher = Launcher(
@@ -224,7 +243,8 @@ class Launcher {
       directory,
       trustedMount: server.trustedMount,
       verifyStorage: server.verifyStorage,
-      stateDirectory: p.join(server.home.path, 'sync', id.toString()),
+      verifyCleanup: server.verifyCleanup,
+      stateDirectory: _syncDirectory(server, id),
       prefix: winePrefix,
       windowsProfile: windowsProfile,
       title: (winePrefix != null || windowsProfile != null) && rules == null
@@ -247,7 +267,11 @@ class Launcher {
   Future<void> play() => server.exclusive(id, () async {
     final file = await executable();
     final sync = server.online && prefs.sync ? await saves() : null;
-    await sync?.beforeLaunch();
+    if (sync == null) {
+      await _checkRecovery(server, id, file.parent.path);
+    } else {
+      await sync.beforeLaunch();
+    }
     if (server.closed || server.runtime.locked) return;
     final process = await server.runtime.launch(
       directory: file.parent,

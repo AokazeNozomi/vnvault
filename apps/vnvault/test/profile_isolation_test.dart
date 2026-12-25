@@ -67,7 +67,13 @@ void main() {
         ]);
         await first.database.save(const Preferences(sync: false));
         await first.jobs.enqueue(
-          Download(entry: 1, title: 'First', patch: '', paused: true),
+          Download(
+            entry: 1,
+            title: 'First',
+            patch: '',
+            paused: true,
+            saveRecovery: false,
+          ),
         );
         await first.close();
 
