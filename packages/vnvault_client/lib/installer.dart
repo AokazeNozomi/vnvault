@@ -5,10 +5,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
+import 'save_recovery.dart';
 import 'src/save_paths.dart';
 import 'src/storage_paths.dart';
 
-export 'src/save_paths.dart' show SaveRecoveryRequired;
+export 'save_recovery.dart' show SaveRecoveryRequired;
 
 typedef DownloadProgress = void Function(int received, int total);
 

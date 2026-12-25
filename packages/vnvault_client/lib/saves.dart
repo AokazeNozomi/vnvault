@@ -1,3 +1,11 @@
+/// Versioned save transfer, conflict handling and local recovery.
+///
+/// Use [SaveSync] for one game at a time. On [SaveConflict], check the
+/// current history and any [SaveConflict.preserved] branch before choosing
+/// a revision. On [SaveRecoveryRequired], keep local files and backups intact
+/// and complete recovery before retrying.
+library;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -8,11 +16,12 @@ import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'save_recovery.dart';
 import 'src/save_paths.dart';
 import 'src/storage_paths.dart';
 import 'vnvault_client.dart';
 
-export 'src/save_paths.dart' show SaveRecoveryRequired;
+export 'save_recovery.dart' show SaveRecoveryRequired;
 
 const _maxBytes = 32 * 1024 * 1024;
 const _chunk = 8192;

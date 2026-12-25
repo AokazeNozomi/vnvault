@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../save_recovery.dart';
 import 'storage_paths.dart';
 
 /// Shared policy for imported snapshots and player files carried into a build.
@@ -14,15 +15,6 @@ final _unsafeSaveExtension = RegExp(
 );
 
 bool isUnsafeSaveExtension(String name) => _unsafeSaveExtension.hasMatch(name);
-
-/// Do not upload a partially restored snapshot or silently discard a backup.
-final class SaveRecoveryRequired implements Exception {
-  const SaveRecoveryRequired();
-
-  @override
-  String toString() =>
-      'Save restore interrupted. Recover the previous saves before syncing or updating.';
-}
 
 // These reserved names start with a dot, which player save names cannot do.
 // Ordinary .part and .previous files can be player data.
