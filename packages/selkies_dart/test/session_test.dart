@@ -510,6 +510,42 @@ void main() {
     },
   );
 
+  test('only a fresh press can use the shorter buffered-frame delay', () async {
+    final first = Completer<void>();
+    host.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((dynamic _) {});
+      peer
+        ..add('MODE websockets')
+        ..add(video);
+    });
+    final session = await SelkiesSession.connect(
+      endpoint,
+      accept: (_) {
+        first.complete();
+        return true;
+      },
+    );
+    addTearDown(session.close);
+    await first.future;
+    expect(session.requestKeyframe(), isNull);
+    final idle = session.requestKeyframe(afterPress: true)!;
+    session.key(32, down: true);
+    final pressed = session.requestKeyframe(afterPress: true)!;
+    expect(
+      idle - pressed,
+      greaterThanOrEqualTo(const Duration(milliseconds: 700)),
+    );
+    expect(pressed, lessThanOrEqualTo(const Duration(milliseconds: 300)));
+    expect(session.keyframeRequests, 1);
+    await Future<void>.delayed(pressed + const Duration(milliseconds: 30));
+    expect(session.requestKeyframe(afterPress: true), isNull);
+    session.key(32, down: true);
+    final repeat = session.requestKeyframe(afterPress: true)!;
+    expect(repeat, greaterThan(pressed));
+    expect(session.keyframeRequests, 2);
+  });
+
   test('malformed media closes and discards private host text', () async {
     host.listen((request) async {
       final peer = await WebSocketTransformer.upgrade(request);

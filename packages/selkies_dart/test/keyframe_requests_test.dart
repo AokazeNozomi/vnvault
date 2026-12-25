@@ -6,7 +6,7 @@ void main() {
     final requests = KeyframeRequests();
     final times = [
       for (var ms = 0; ms < 3000; ms++)
-        if (requests.take(ms, droppedDuringPlayback: true)) ms,
+        if (requests.takeOrDelay(ms, recovery: true) == 0) ms,
     ];
     expect(times, [0, 300, 600, 1600, 2600]);
     expect(requests.count, times.length);
@@ -16,23 +16,23 @@ void main() {
     final requests = KeyframeRequests();
     final times = [
       for (var ms = 0; ms < 3000; ms++)
-        if (requests.take(ms, droppedDuringPlayback: false)) ms,
+        if (requests.takeOrDelay(ms, recovery: false) == 0) ms,
     ];
     expect(times, [0, 1000, 2000]);
   });
 
   test('heartbeats and recovery share the floor across accepted pictures', () {
     final requests = KeyframeRequests();
-    expect(requests.take(0, droppedDuringPlayback: true), isTrue);
-    expect(requests.take(300, droppedDuringPlayback: false), isFalse);
-    expect(requests.take(320, droppedDuringPlayback: true), isTrue);
-    expect(requests.take(620, droppedDuringPlayback: true), isTrue);
-    expect(requests.take(920, droppedDuringPlayback: true), isFalse);
+    expect(requests.takeOrDelay(0, recovery: true), 0);
+    expect(requests.takeOrDelay(300, recovery: false), 700);
+    expect(requests.takeOrDelay(320, recovery: true), 0);
+    expect(requests.takeOrDelay(620, recovery: true), 0);
+    expect(requests.takeOrDelay(920, recovery: true), 700);
     requests.accepted();
-    expect(requests.take(921, droppedDuringPlayback: true), isTrue);
+    expect(requests.takeOrDelay(921, recovery: true), 0);
     requests.accepted();
-    expect(requests.take(922, droppedDuringPlayback: true), isFalse);
-    expect(requests.take(1921, droppedDuringPlayback: false), isTrue);
+    expect(requests.takeOrDelay(922, recovery: true), 299);
+    expect(requests.takeOrDelay(1921, recovery: false), 0);
     expect(requests.count, 5);
   });
 }

@@ -6,6 +6,7 @@ import 'package:selkies_dart/selkies_dart.dart';
 import 'gstreamer_flutter.dart';
 import 'src/playback_sample.dart';
 import 'src/remote_input.dart';
+import 'src/still_frame_refresh.dart';
 import 'src/web_rtc.dart';
 
 export 'package:selkies_dart/selkies_dart.dart' show SelkiesFrameRate;
@@ -67,6 +68,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
   final _interval = Stopwatch()..start();
   final _elapsed = Stopwatch()..start();
   final _decoderWait = Stopwatch();
+  late final _still = StillFrameRefresh(_probeStill);
   int _acceptedFrames = 0, _decodedFrames = 0;
 
   String _rate(int bytes) {
@@ -124,12 +126,20 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
         password: widget.password,
         audio: widget.audio,
         frameRate: widget.frameRate,
-        accept: (packet) =>
-            !_stopped &&
-            switch (packet) {
-              H264Frame() => decoder.pushVideo(packet.bytes),
-              OpusPacket() => decoder.pushAudio(packet.bytes),
-            },
+        accept: (packet) {
+          if (_stopped) return false;
+          if (packet is OpusPacket) return decoder.pushAudio(packet.bytes);
+          if (!decoder.pushVideo(packet.bytes)) return false;
+          final session = _session;
+          if (session != null && !widget.software) {
+            _still.accepted(
+              _elapsed.elapsedMilliseconds,
+              presses: session.controls.presses,
+              recovering: session.waitingForKeyframe,
+            );
+          }
+          return true;
+        },
       );
       if (_stopped) {
         stream.close();
@@ -145,6 +155,42 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
       await _stop(
         'Could not start playback. Check the endpoint, credentials and decoder.',
       );
+    }
+  }
+
+  void _requestFrame(SelkiesSession stream, {bool buffered = false}) {
+    final before = stream.keyframeRequests;
+    final delay = stream.requestKeyframe(
+      afterPress: buffered && _still.afterPress,
+    );
+    if (buffered && delay != null) _still.retryAfter(delay);
+    if (stream.keyframeRequests != before) {
+      _still.requested(stream.controls.presses);
+    }
+  }
+
+  Future<void> _probeStill() async {
+    if (_stopped) return;
+    final stream = _session!;
+    if (stream.waitingForKeyframe) return;
+    final accepted = stream.acceptedFrames;
+    try {
+      final count = await _decoder!.decodedFrames;
+      if (_stopped ||
+          stream.waitingForKeyframe ||
+          stream.acceptedFrames != accepted) {
+        return;
+      }
+      if (_still.needed(
+        accepted: accepted,
+        decoded: count,
+        idleMs: stream.videoIdleMs,
+        early: true,
+      )) {
+        _requestFrame(stream, buffered: true);
+      }
+    } on Object {
+      await _stop('The decoder stopped.');
     }
   }
 
@@ -206,7 +252,18 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
           await _stop('The decoder did not produce video.');
           return;
         }
-        if (_decoderWait.elapsedMilliseconds >= 500) stream.requestKeyframe();
+        final held =
+            !widget.software &&
+            !stream.waitingForKeyframe &&
+            _still.needed(
+              accepted: _acceptedFrames,
+              decoded: count,
+              idleMs: stream.videoIdleMs,
+            );
+        if (_decoderWait.elapsedMilliseconds >= 500 || held) {
+          // A rate-limited early probe remains eligible at a later poll.
+          _requestFrame(stream, buffered: held);
+        }
         final depth = widget.onStatus == null && widget.onSample == null
             ? null
             : await _decoder!.queueDepth;
@@ -255,6 +312,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
     if (_stopped) return;
     _stopped = true;
     _stats?.cancel();
+    _still.cancel();
     _attempt.cancel();
     _session?.close();
     if (mounted && reason != null) setState(() {});

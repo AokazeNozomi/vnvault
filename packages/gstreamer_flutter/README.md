@@ -48,6 +48,10 @@ The default transport uses the packet player above. A deliberate `webRtc: true` 
 
 `SelkiesPlayer` requests 30 fps on either transport. Pass `frameRate: SelkiesFrameRate.fps60` when attaching to request 60 fps. The host can cap the rate, and a static image may need very few frames.
 
+D3D11 and VA-API can show the previous page while holding the final H.264 frame. For WebSocket hardware playback, the first frame after a pause or a button press starts a 70 ms check. A following frame cancels it. If the decoder has produced a picture but trails the accepted frame count, the player requests one keyframe. After a new press, the player can recheck once at the shared 300 ms recovery limit. Another frame or a disconnect cancels the pending check. The regular poll also checks after 500 ms of inactivity.
+
+The reply burst cannot trigger its own refresh. A new page after a press, a separate burst, sustained playback or pipeline recovery can rearm the check. If the host ignores the request, the old page may remain visible until more video arrives.
+
 The widget forwards focused keyboard, pointer, touch and standard gamepad events. The host must support a virtual controller for gamepad input. Focus loss, controller revocation and changing sessions release held inputs. A hidden or paused app closes the local attachment. Host-side session suspension and vault locking remain responsibilities of the launcher.
 
 Pass an optional `onSample` callback for structured playback counters. Each `PlaybackSample` describes one attachment and excludes media, input, credentials and endpoints. Missing native counters are null. The widget does not store samples or write files. See the [probe comparison guide](../../apps/stream_probe/README.md#capturing-comparison-data) for export and external measurements.

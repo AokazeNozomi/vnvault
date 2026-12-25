@@ -6,6 +6,7 @@ final class SelkiesControls {
   final void Function(String) _send;
   final _keys = <int>{};
   int _x = 0, _y = 0, _mask = 0;
+  int _presses = 0, _padButtons = 0;
   bool _pad = false;
   bool _allowed = false;
   bool get hasInput => _allowed;
@@ -14,6 +15,10 @@ final class SelkiesControls {
   /// Changes when held input is cleared. A gesture from a previous owner
   /// must not be interpreted as a fresh press after a new grant.
   int get inputGeneration => _inputGeneration;
+
+  /// Counts new key and button presses for distinguishing dialogue advances
+  /// from replies to a still-frame refresh. Excludes repeats and axis motion.
+  int get presses => _presses;
   int width = 1280;
   int height = 800;
 
@@ -33,6 +38,7 @@ final class SelkiesControls {
   void key(int keysym, {required bool down}) {
     if (!_allowed || keysym <= 0 || keysym > 0x1fffffff) return;
     if (down ? _keys.add(keysym) : _keys.remove(keysym)) {
+      if (down) _presses++;
       _send('${down ? "kd" : "ku"},$keysym');
     }
   }
@@ -42,6 +48,7 @@ final class SelkiesControls {
     if (!_allowed || width < 1 || height < 1) return;
     _x = x.clamp(0, width - 1);
     _y = y.clamp(0, height - 1);
+    if ((buttons & 7 & ~_mask) != 0) _presses++;
     _mask = buttons & 7;
     _send('m,$_x,$_y,$_mask,0');
   }
@@ -56,6 +63,11 @@ final class SelkiesControls {
       _send('js,c,0,$name,4,17');
       _pad = true;
     }
+    if (!axis) {
+      final bit = 1 << index;
+      if (value >= 0.5 && (_padButtons & bit) == 0) _presses++;
+      _padButtons = value >= 0.5 ? _padButtons | bit : _padButtons & ~bit;
+    }
     _send(
       'js,${axis ? "a" : "b"},0,$index,${value.clamp(axis ? -1.0 : 0.0, 1.0)}',
     );
@@ -64,6 +76,7 @@ final class SelkiesControls {
   void unplug() {
     if (_pad && _allowed) _send('js,d,0');
     _pad = false;
+    _padButtons = 0;
   }
 
   void releaseInput() {

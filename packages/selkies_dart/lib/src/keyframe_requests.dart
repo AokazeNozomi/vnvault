@@ -11,15 +11,16 @@ final class KeyframeRequests {
 
   int get count => _count;
 
-  /// Only use the faster interval while receiving unusable frames after
-  /// playback began. A cold host or an idle screen keeps its normal cadence.
-  bool take(int nowMs, {required bool droppedDuringPlayback}) {
-    final fast = droppedDuringPlayback && _attempts < 3;
-    if (nowMs - _lastMs < (fast ? _recoveryMs : _normalMs)) return false;
+  /// Return zero when granted or the remaining cooldown in milliseconds.
+  /// Only lost video and a buffered picture after a press use recovery speed.
+  int takeOrDelay(int nowMs, {required bool recovery}) {
+    final fast = recovery && _attempts < 3;
+    final remaining = _lastMs + (fast ? _recoveryMs : _normalMs) - nowMs;
+    if (remaining > 0) return remaining;
     _lastMs = nowMs;
     _attempts++;
     _count++;
-    return true;
+    return 0;
   }
 
   // A real frame ends recovery. Retain the last request time across bursts.

@@ -159,6 +159,7 @@ final class SelkiesSession {
   Timer? _keyframeDeadline;
   bool _explicitAccess = false;
   final _keyframes = KeyframeRequests();
+  int _pressesAtRequest = 0;
   int? _frame;
   int _receivedAt = 0;
   int? _maxVideoGapMs;
@@ -241,7 +242,7 @@ final class SelkiesSession {
             _rejectedVideoFrames++;
           }
           _waitForKeyframe();
-          _requestKeyframe(droppedDuringPlayback: _frames > 0);
+          _requestKeyframe(recovery: _frames > 0);
           return;
         }
         _keyframes.accepted();
@@ -272,20 +273,29 @@ final class SelkiesSession {
     );
   }
 
-  /// Ask for a fresh frame when the decoder received data but produced
-  /// no picture. Share the same rate limit as packet-loss recovery.
-  void requestKeyframe() => _requestKeyframe(droppedDuringPlayback: false);
+  /// Ask for a fresh frame. Returns the remaining cooldown if rate limited.
+  /// Set [afterPress] only for a buffered picture after a new input press.
+  Duration? requestKeyframe({bool afterPress = false}) {
+    final recovery =
+        afterPress &&
+        _frames > 0 &&
+        !waitingForKeyframe &&
+        controls.presses != _pressesAtRequest;
+    final delay = _requestKeyframe(recovery: recovery);
+    return delay > 0 ? Duration(milliseconds: delay) : null;
+  }
 
-  void _requestKeyframe({required bool droppedDuringPlayback}) {
-    if (_ended.isCompleted ||
-        _socket.readyState != WebSocket.open ||
-        !_keyframes.take(
-          _clock.elapsedMilliseconds,
-          droppedDuringPlayback: droppedDuringPlayback,
-        )) {
-      return;
+  int _requestKeyframe({required bool recovery}) {
+    if (_ended.isCompleted || _socket.readyState != WebSocket.open) return 0;
+    final delay = _keyframes.takeOrDelay(
+      _clock.elapsedMilliseconds,
+      recovery: recovery,
+    );
+    if (delay == 0) {
+      _pressesAtRequest = controls.presses;
+      _socket.add('REQUEST_KEYFRAME');
     }
-    _socket.add('REQUEST_KEYFRAME');
+    return delay;
   }
 
   void _heartbeat() {
