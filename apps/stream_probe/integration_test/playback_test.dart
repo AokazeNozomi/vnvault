@@ -53,6 +53,7 @@ void main() {
   // The payload decodes to silence at each supported duration.
   for (final (ms, toc) in const [(5, 0xec), (10, 0xf4), (20, 0xfc)]) {
     testWidgets('accepts $ms ms Opus silence alongside H.264', (tester) async {
+      final bars = await rootBundle.load('assets/bars.h264');
       final player = await PacketPlayer.open(software: true);
       try {
         await expectLater(
@@ -67,6 +68,7 @@ void main() {
           }
         }
 
+        expect(player.pushVideo(Uint8List.sublistView(bars)), isTrue);
         final (frames, _) = await (probe(player), sendSilence()).wait;
         expect(frames, greaterThanOrEqualTo(3));
         final wait = Stopwatch()..start();
@@ -75,6 +77,8 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
         expect((await player.queueDepth).audio, 0, reason: '$ms ms Opus');
+        // Unlike queueDepth, the frames call also checks the pipeline error bus.
+        expect(await player.decodedFrames, greaterThanOrEqualTo(frames));
       } finally {
         await player.close();
       }
