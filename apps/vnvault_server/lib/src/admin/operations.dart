@@ -91,12 +91,62 @@ Future<Map<String, Object>> _storeOperation(
   }
 }
 
+final _reviewDigest = RegExp(r'^[a-f0-9]{64}$');
+
+bool _validReview(Object? value) =>
+    value is String && _reviewDigest.hasMatch(value);
+
+// Reject malformed approvals before acquiring a job slot, touching the
+// extension directory or passing any credential to the registry.
+Map<String, dynamic> _extensionRequest(String action, String payload) {
+  Never invalid() =>
+      throw InvalidParametersException('Invalid extension operation');
+  final Object? request;
+  try {
+    request = jsonDecode(payload);
+  } on FormatException {
+    // A JSON parser error can include the original credential.
+    invalid();
+  }
+  if (request is! Map<String, dynamic>) invalid();
+  final install = action == 'installApproved';
+  final revision = request['expectedRevision'];
+  // Explicit null reviews the absence of a previous installation. Omitting
+  // the revision would let an older client skip this check entirely.
+  final validRevision =
+      request.containsKey('expectedRevision') &&
+      ((install && revision == null) || _validReview(revision));
+  if (!_validReview(request['expectedApproval']) ||
+      !validRevision ||
+      (install && !_validReview(request['expectedDigest']))) {
+    throw ExtensionReviewChanged();
+  }
+  final id = request['id'];
+  if (id is! String || id.trim().isEmpty) invalid();
+  if (install) {
+    final url = request['url'];
+    if (url is! String || url.trim().isEmpty) invalid();
+  } else if (action == 'configureApproved') {
+    if (!const {'enable', 'disable', 'remove'}.contains(request['action'])) {
+      invalid();
+    }
+  } else if (request['credential'] is! String) {
+    invalid();
+  }
+  return request;
+}
+
 Future<String> executeAdmin(
   Session session,
   String action,
   String payload,
 ) async {
-  final values = jsonDecode(payload) as Map<String, dynamic>;
+  final values = switch (action) {
+    'credentialApproved' ||
+    'configureApproved' ||
+    'installApproved' => _extensionRequest(action, payload),
+    _ => jsonDecode(payload) as Map<String, dynamic>,
+  };
   final root = Directory(Platform.environment['LIBRARY_ROOT']!);
   final broker = HostBroker.instance;
   if (action == 'overview') {
@@ -152,9 +202,6 @@ Future<String> executeAdmin(
   if (action == 'credentialApproved' || action == 'configureApproved') {
     final approval = values['expectedApproval'] as String;
     final revision = values['expectedRevision'] as String;
-    if (approval.isEmpty || revision.isEmpty) {
-      throw const FormatException('Review the extension first');
-    }
     final id = values['id'] as String;
     if (action == 'credentialApproved') {
       await Extensions.instance.setCredential(
@@ -227,11 +274,6 @@ Future<Map<String, dynamic>> _perform(
     case 'installApproved':
       final digest = values['expectedDigest'] as String;
       final approval = values['expectedApproval'] as String;
-      if (digest.isEmpty ||
-          approval.isEmpty ||
-          !values.containsKey('expectedRevision')) {
-        throw const FormatException('Review the extension first');
-      }
       await Extensions.instance.install(
         values['url'] as String,
         id as String,
