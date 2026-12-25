@@ -305,6 +305,19 @@ Future<void> main(List<String> args) async {
       oldSave = saved['revision'] as String;
     }
     if (phase == 'install' || phase == 'catalog') {
+      for (final (action, payload) in [
+        ('jobs', '{}'),
+        ('overview', '{"credential":"private-marker"'),
+        ('rescan', '[]'),
+        ('compose', '{"id":1,"patch":7}'),
+      ]) {
+        final rejection = await call(
+          '/api/rpc/admin/execute',
+          data: {'action': action, 'payload': payload},
+          expected: 400,
+        );
+        check(rejection == 'Invalid admin operation', 'Unexpected admin error');
+      }
       const profile = '/api/rpc/library/profile';
       final browser = jsonDecode(await call(profile, data: {}));
       final client = jsonDecode(await call(profile, data: {}, key: key));

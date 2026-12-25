@@ -6,11 +6,15 @@ import '../generated/protocol.dart';
 import '../extensions/extensions.dart';
 import 'cover.dart';
 
+final _vndbId = RegExp(r'^v[1-9][0-9]{0,9}$');
+
+bool validVndbId(Object? value) => value is String && _vndbId.hasMatch(value);
+
 String checkedVndbId(Object? value) {
-  if (value is! String || !RegExp(r'^v[1-9][0-9]{0,9}$').hasMatch(value)) {
+  if (!validVndbId(value)) {
     throw const FormatException('Invalid VNDB identifier');
   }
-  return value;
+  return value as String;
 }
 
 String _cacheKey(String id) =>

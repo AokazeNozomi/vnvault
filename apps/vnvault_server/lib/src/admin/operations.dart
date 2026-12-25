@@ -96,11 +96,19 @@ final _reviewDigest = RegExp(r'^[a-f0-9]{64}$');
 bool _validReview(Object? value) =>
     value is String && _reviewDigest.hasMatch(value);
 
-// Reject malformed approvals before acquiring a job slot, touching the
-// extension directory or passing any credential to the registry.
-Map<String, dynamic> _extensionRequest(String action, String payload) {
-  Never invalid() =>
-      throw InvalidParametersException('Invalid extension operation');
+// Validate the RPC envelope before opening storage or assigning a job slot.
+// Never include the action or payload in an error. Both are client supplied.
+Map<String, dynamic> _request(String action, String payload) {
+  const reviewed = {
+    'credentialApproved',
+    'configureApproved',
+    'installApproved',
+  };
+  Never invalid() => throw InvalidParametersException(
+    reviewed.contains(action)
+        ? 'Invalid extension operation'
+        : 'Invalid admin operation',
+  );
   final Object? request;
   try {
     request = jsonDecode(payload);
@@ -109,6 +117,10 @@ Map<String, dynamic> _extensionRequest(String action, String payload) {
     invalid();
   }
   if (request is! Map<String, dynamic>) invalid();
+  if (!reviewed.contains(action)) {
+    if (!_validOperation(action, request)) invalid();
+    return request;
+  }
   final install = action == 'installApproved';
   final revision = request['expectedRevision'];
   // Explicit null reviews the absence of a previous installation. Omitting
@@ -136,17 +148,70 @@ Map<String, dynamic> _extensionRequest(String action, String payload) {
   return request;
 }
 
+// Check the wire types here. Domain services still own state-dependent checks
+// such as the reviewed snapshot, current host generation and inbox contents.
+bool _validOperation(String action, Map<String, dynamic> request) {
+  final id = request['id'];
+  final entry = id is int && id > 0;
+  final reference = id is String && id.trim().isNotEmpty;
+  final page = request['page'] ?? 1;
+  final title = switch (request['title']) {
+    String value => value.trim(),
+    _ => '',
+  };
+  final matches = request['matches'];
+  final products = request['productIds'];
+  final cover = entry && request['game'] is String && request['index'] is int;
+  return switch (action) {
+    'overview' || 'rescan' => true,
+    'inbox' => page is int && page >= 1 && page <= 100000,
+    'download' =>
+      reference &&
+          _validReview(request['snapshot']) &&
+          request['productId'] is String,
+    'queueDownloads' =>
+      reference &&
+          _validReview(request['snapshot']) &&
+          products is List<dynamic> &&
+          products.isNotEmpty &&
+          products.every((product) => product is String),
+    'cancelDownload' || 'retryDownload' => reference,
+    'verifyStaged' || 'removeStaged' =>
+      reference &&
+          _validReview(request['sha256']) &&
+          _validReview(request['stamp']),
+    'previewCover' => cover,
+    'saveCover' =>
+      cover &&
+          _validReview(request['digest']) &&
+          request['sexual'] is int &&
+          request['violence'] is int &&
+          request['version'] is String?,
+    'removeCover' => entry && request['version'] is String?,
+    'patches' => entry,
+    'compose' => entry && request['patch'] is String,
+    'match' => entry && validVndbId(request['vndbId']),
+    'override' => entry && title.isNotEmpty && title.length <= 512,
+    'import' =>
+      matches is List<dynamic> &&
+          matches.length <= 2000 &&
+          matches.every(
+            (row) =>
+                row is Map<String, dynamic> &&
+                row['folder'] is String &&
+                validVndbId(row['vndbId']),
+          ),
+    'detach' || 'stop' => reference && request['generation'] is String,
+    _ => false,
+  };
+}
+
 Future<String> executeAdmin(
   Session session,
   String action,
   String payload,
 ) async {
-  final values = switch (action) {
-    'credentialApproved' ||
-    'configureApproved' ||
-    'installApproved' => _extensionRequest(action, payload),
-    _ => jsonDecode(payload) as Map<String, dynamic>,
-  };
+  final values = _request(action, payload);
   final root = Directory(Platform.environment['LIBRARY_ROOT']!);
   final broker = HostBroker.instance;
   if (action == 'overview') {
@@ -220,23 +285,9 @@ Future<String> executeAdmin(
     }
     return jsonEncode(<String, dynamic>{});
   }
-  if (!{
-    'previewCover',
-    'saveCover',
-    'removeCover',
-    'installApproved',
-    'rescan',
-    'match',
-    'override',
-    'import',
-    'compose',
-    'patches',
-    'detach',
-    'stop',
-  }.contains(action)) {
-    throw ArgumentError('Unknown operation');
-  }
-  final key = '$action:${values['id']}';
+  final key = action == 'rescan' || action == 'import'
+      ? action
+      : '$action:${values['id']}';
   if (!_active.add(key)) throw StateError('Already running');
   final job = <String, Object>{
     'id': '${++_number}',
@@ -288,9 +339,6 @@ Future<Map<String, dynamic>> _perform(
       return matchTitle(session, id as int, checkedVndbId(values['vndbId']));
     case 'override':
       final title = (values['title'] as String).trim();
-      if (title.isEmpty || title.length > 512) {
-        throw const FormatException('Invalid title');
-      }
       final changed = await LibraryEntry.db.updateById(
         session,
         id as int,

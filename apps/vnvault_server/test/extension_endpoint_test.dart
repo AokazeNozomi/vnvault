@@ -11,6 +11,54 @@ class _Session implements Session {
 }
 
 void main() {
+  test('unknown admin calls and malformed payloads fail before I/O', () async {
+    for (final (action, payload) in [
+      ('jobs', '{}'),
+      ('unknown-private-marker', '{"credential":"private-marker"}'),
+      ('overview', '{"credential":"private-marker"'),
+      ('rescan', 'null'),
+      ('overview', '[]'),
+      ('patches', '{"id":"1"}'),
+      ('compose', '{"id":1,"patch":false}'),
+      ('inbox', '{"page":0}'),
+      ('match', '{"vndbId":"v42"}'),
+      ('match', '{"id":1,"vndbId":"v0"}'),
+      ('override', '{"title":"  ","id":1}'),
+      ('previewCover', '{"id":1,"game":"3"}'),
+      ('removeCover', '{"id":1,"version":{}}'),
+      ('saveCover', '{"id":1,"index":0,"game":"3","digest":null}'),
+      ('import', '{"matches":[{"folder":"A","vndbId":"v1"},false]}'),
+      ('import', '{"matches":[{"folder":"A","vndbId":"v01"}]}'),
+      ('detach', '{"id":"host","generation":123}'),
+      ('stop', '{"id":"host"}'),
+      ('cancelDownload', '{"id":null}'),
+      ('retryDownload', '{"id":3}'),
+      ('download', '{"id":"store-itch","productId":"1"}'),
+      (
+        'queueDownloads',
+        jsonEncode({
+          'id': 'store-itch',
+          'snapshot': 'a' * 64,
+          'productIds': ['1', 2],
+        }),
+      ),
+      ('verifyStaged', '{"id":"file","sha256":false}'),
+      ('removeStaged', '{"id":"file","stamp":3}'),
+    ]) {
+      await expectLater(
+        AdminEndpoint().execute(_Session(), action, payload),
+        throwsA(
+          isA<InvalidParametersException>().having(
+            (e) => e.message,
+            'safe response',
+            'Invalid admin operation',
+          ),
+        ),
+        reason: action,
+      );
+    }
+  });
+
   for (final action in [
     'installApproved',
     'configureApproved',

@@ -21,6 +21,8 @@ Future<Map<String, dynamic>> execute(
 
 The payload and response are each a JSON object encoded as a string. Send `{}` for an empty payload. Keep the payload out of logs, especially when it contains an account credential, a purchase export or a private library path.
 
+Unknown actions, invalid JSON and incorrect field types return HTTP 400 before a job starts. Read the `jobs` array from `overview` to inspect activity. There is no separate `jobs` action.
+
 ## Review an extension
 
 Call `client.extension.repository(url)` with `bundled` or an approved index URL. Decode its `extensions` array. For installed packages, decode the same array from `client.extension.catalog()`. Review the repository, ID, source digest, version, hosts and credential host before making a change.
