@@ -11,6 +11,7 @@ extension:
   - credential:
   - invoke:
 library:
+  - profile:
   - details:
   - list:
 play:

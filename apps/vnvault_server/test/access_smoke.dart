@@ -67,6 +67,13 @@ Future<void> main() async {
       }
       cookie = raw.split(';').first;
     }
+    if (path == '/library/profile' && expected == 200) {
+      final value = jsonDecode(text);
+      if (value is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+        throw StateError('Invalid library profile');
+      }
+      return {'profile': value};
+    }
     if (text.startsWith('{')) return jsonDecode(text) as Map<String, dynamic>;
     return {};
   }
@@ -131,6 +138,14 @@ Future<void> main() async {
         expected: 403,
       );
       const other = {'Remote-User': 'operator-2', 'Remote-Groups': 'operators'};
+      await call('/library/profile', data: {}, expected: 401);
+      final first = await call('/library/profile', data: {}, headers: proxy);
+      final named = await call('/library/profile', data: {}, key: token);
+      final second = await call('/library/profile', data: {}, headers: other);
+      if (first['profile'] != named['profile'] ||
+          first['profile'] == second['profile']) {
+        throw StateError('Profile does not follow the authenticated owner');
+      }
       final keys = await call('/auth/api-keys', headers: other);
       final listed = (keys['keys'] as List<dynamic>)
           .cast<Map<String, dynamic>>();
@@ -143,6 +158,7 @@ Future<void> main() async {
         headers: other,
         data: {'id': issued['id']},
       );
+      await call('/library/profile', data: {}, key: token, expected: 401);
       await call(
         '/library/list',
         data: {'offset': 0},

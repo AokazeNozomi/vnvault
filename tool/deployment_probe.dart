@@ -18,7 +18,7 @@ Future<void> store(
   Action admin,
   String site, {
   required bool install,
-  required Future<void> Function(Json) rejectStale,
+  required Future<void> Function(String, Json) rejectReview,
 }) async {
   const id = 'store-itch';
   List<Json> rows(Json data) =>
@@ -67,12 +67,34 @@ Future<void> store(
           },
       ]),
     });
-    await rejectStale({
+    await rejectReview('configureApproved', {
       'id': id,
       'action': 'remove',
       'expectedApproval': reviewed['approval'],
       'expectedRevision': reviewed['revision'],
     });
+    final configured = await current();
+    for (final operation in ['configureApproved', 'credentialApproved']) {
+      final review = {
+        'id': id,
+        'expectedApproval': configured['approval'],
+        if (operation == 'configureApproved')
+          'action': 'remove'
+        else
+          'credential': '',
+      };
+      await rejectReview(operation, review);
+      for (final malformed in [null, 7, '']) {
+        await rejectReview(operation, {
+          ...review,
+          'expectedRevision': malformed,
+        });
+      }
+    }
+    check(
+      (await current())['revision'] == configured['revision'],
+      'Rejected operation changed the reviewed installation',
+    );
   }
   final item = await current();
   check(
@@ -283,18 +305,24 @@ Future<void> main(List<String> args) async {
       oldSave = saved['revision'] as String;
     }
     if (phase == 'install' || phase == 'catalog') {
+      const profile = '/api/rpc/library/profile';
+      final browser = jsonDecode(await call(profile, data: {}));
+      final client = jsonDecode(await call(profile, data: {}, key: key));
+      check(
+        browser is String &&
+            RegExp(r'^[0-9a-f]{64}$').hasMatch(browser) &&
+            browser == client,
+        'Unexpected profile identity',
+      );
       await store(
         rpc,
         admin,
         title,
         install: phase == 'install',
-        rejectStale: (review) async {
+        rejectReview: (operation, review) async {
           final body = await call(
             '/api/rpc/admin/execute',
-            data: {
-              'action': 'configureApproved',
-              'payload': jsonEncode(review),
-            },
+            data: {'action': operation, 'payload': jsonEncode(review)},
             expected: 400,
           );
           check(

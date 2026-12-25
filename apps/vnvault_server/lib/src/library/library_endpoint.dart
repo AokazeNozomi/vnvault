@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 
 import '../generated/protocol.dart';
@@ -10,6 +13,13 @@ class LibraryEndpoint extends Endpoint {
 
   @override
   Set<Scope> get requiredScopes => {const Scope('library.read')};
+
+  /// An opaque local cache key for the same owner used by save sync.
+  /// Credentials can rotate without changing a player's local installation.
+  Future<String> profile(Session session) async {
+    final owner = session.authenticated!.userIdentifier;
+    return sha256.convert(utf8.encode('vnvault-profile-v1\n$owner')).toString();
+  }
 
   Future<String> details(Session session, int id) =>
       libraryDetails(session, id);

@@ -39,6 +39,10 @@ Future<void> main(List<String> args) async {
   }
   final client = Client(base)..authKeyProvider = reader;
   try {
+    final owner = await client.library.profile();
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(owner)) {
+      throw StateError('Expected a stable library profile');
+    }
     final entries = await client.library.list(offset: 0);
     if (entries.isEmpty || entries.length > 100) {
       throw StateError('Expected a populated page');

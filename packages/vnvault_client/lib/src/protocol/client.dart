@@ -65,6 +65,8 @@ class EndpointExtension extends _isc.EndpointRef {
   _ida.Future<String> repository(String url) => caller
       .callServerEndpoint<String>('extension', 'repository', {'url': url});
 
+  /// This older contract cannot carry the reviewed manifest and source hashes.
+  /// Keep the route for older clients, but never act on an unpinned request.
   _ida.Future<String> install(String url, String id) =>
       caller.callServerEndpoint<String>('extension', 'install', {
         'url': url,
@@ -98,6 +100,11 @@ class EndpointLibrary extends _isc.EndpointRef {
 
   @override
   String get name => 'library';
+
+  /// An opaque local cache key for the same owner used by save sync.
+  /// Credentials can rotate without changing a player's local installation.
+  _ida.Future<String> profile() =>
+      caller.callServerEndpoint<String>('library', 'profile', {});
 
   _ida.Future<String> details(int id) =>
       caller.callServerEndpoint<String>('library', 'details', {'id': id});
