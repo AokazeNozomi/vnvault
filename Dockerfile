@@ -42,6 +42,8 @@ COPY extensions/runtime/ /runtime/
 RUN sh /runtime/build.sh /vnvault-qjs
 
 FROM debian:bookworm-slim AS runtime
+LABEL org.opencontainers.image.source="https://github.com/AokazeNozomi/vnvault" \
+      org.opencontainers.image.description="Self-hosted visual novel library server and launcher"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl xdelta3 7zip innoextract && rm -rf /var/lib/apt/lists/* && \
     install -d -o 1000 -g 10000 -m 0700 /data /data/extensions /data/inbox /scratch

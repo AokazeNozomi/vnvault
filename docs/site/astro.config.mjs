@@ -6,6 +6,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'VNVault',
+      favicon: '/favicon.png',
       sidebar: [
         { label: 'Start here', slug: '' },
         { label: 'Play', items: ['generated/launcher', 'generated/linux', 'generated/privacy', 'generated/saves'] },

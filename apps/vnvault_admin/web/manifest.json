@@ -1,0 +1,33 @@
+{
+  "name": "VNVault Admin",
+  "short_name": "VNVault",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0c1121",
+  "theme_color": "#0c1121",
+  "description": "Manage your VNVault library, extensions and streaming sessions.",
+  "icons": [
+    {
+      "src": "icons/Icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/Icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/Icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/Icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

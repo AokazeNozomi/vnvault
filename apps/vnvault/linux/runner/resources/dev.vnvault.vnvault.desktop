@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VNVault
+Comment=Self-hosted visual novel library launcher
+Exec=vnvault
+Icon=dev.vnvault.vnvault
+Categories=Game;
+StartupWMClass=dev.vnvault.vnvault

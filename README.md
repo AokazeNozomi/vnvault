@@ -1,65 +1,57 @@
-# VNVault
+<p align="center">
+  <img src="./docs/images/hero-banner.jpg" alt="VNVault" width="800" />
+</p>
 
-Self-hosted Visual Novel library server and cross-platform gamepad-first launcher for Steam Deck and desktop.
+<p align="center">
+  <a href="https://github.com/AokazeNozomi/vnvault/actions/workflows/checks.yml"><img src="https://github.com/AokazeNozomi/vnvault/actions/workflows/checks.yml/badge.svg" alt="Workspace Checks" /></a>
+  <a href="https://github.com/AokazeNozomi/vnvault/actions/workflows/desktop.yml"><img src="https://github.com/AokazeNozomi/vnvault/actions/workflows/desktop.yml/badge.svg" alt="Desktop Packages" /></a>
+  <a href="https://github.com/AokazeNozomi/vnvault/actions/workflows/ios.yml"><img src="https://github.com/AokazeNozomi/vnvault/actions/workflows/ios.yml/badge.svg" alt="iOS Simulator" /></a>
+  <a href="https://github.com/AokazeNozomi/vnvault/actions/workflows/docs.yml"><img src="https://github.com/AokazeNozomi/vnvault/actions/workflows/docs.yml/badge.svg" alt="Documentation" /></a>
+  <a href="https://github.com/AokazeNozomi/vnvault/pkgs/container/vnvault"><img src="https://img.shields.io/badge/ghcr.io-vnvault-4f46e5?logo=docker&logoColor=white" alt="GHCR Image" /></a>
+</p>
 
-## Getting started
+**VNVault** is an open source self-hosted visual novel library server and gamepad-first launcher. It works alongside **[VNDB](https://vndb.org)**, **[SteamGridDB](https://www.steamgriddb.com)**, and **[Selkies](https://github.com/selkies-project/selkies)** for metadata, artwork, and remote play.
 
-For a packaged Windows build, extract the whole ZIP and run `bin/vnvault.exe`. Keep the runtime, plugin and license directories alongside the executable. Linux packages use the system GStreamer installation.
+## Current Features
 
-Use the [deployment guide](deploy/README.md) for the server and browser console. For local development, run `flutter pub get` at the repository root, open [the launcher](apps/vnvault/) and run `flutter run -d windows` or `flutter run -d linux`. Desktop builds need [GStreamer](packages/gstreamer_flutter/README.md#native-prerequisites). The [packaging guide](tool/package-desktop.md) covers runtime dependencies.
+- Index unpacked visual novel folders and nested episodes with verified game builds and patches.
+- Enrich titles, characters, tags, releases, and cover art through sandboxed metadata extensions.
+- Import owned store catalogs and stage verified downloads directly from the web console.
+- Browse a Liquid Glass library interface built for Steam Deck controllers, desktop, and mobile.
+- Install builds on demand, verify integrity, repair files, and roll back to earlier versions.
+- Synchronize saves across devices with revision history and explicit conflict resolution.
+- Resume running games from another device on a dedicated Linux streaming host.
+- Separate standard and private libraries with encrypted local storage and quick lock controls.
+- Manage users, scoped access keys, extensions, and downloads through a browser admin console.
 
-The launcher supports local installs and remote play. Use a [dedicated host](apps/vnvault_host/README.md) to resume a running process from another client. Review [save conflicts](docs/saves.md), [private storage limits](docs/privacy.md) and [qualification status](docs/PLAN.md) before using personal files. This project is in development.
+With more features on the way! Check out the [issue tracker](../../issues) to see what's been requested.
 
-For API integration, build the [documentation site](docs/site/README.md). It includes the [HTTP contract](docs/site/public/openapi.yaml), generated Serverpod and Dart references, [administration actions](docs/site/src/content/docs/administration.md) and [extension examples](docs/extensions/README.md).
+## Getting Started
 
-| Workspace member | Purpose |
-| --- | --- |
-| [selkies_dart](packages/selkies_dart/) | Dart WebSocket client, media parser and input forwarding |
-| [gstreamer_flutter](packages/gstreamer_flutter/) | Native packet playback and Flutter texture registration |
-| [stream_probe](apps/stream_probe/) | Desktop diagnostics and integration tests |
-| [vnvault_host](apps/vnvault_host/) | Linux process suspension and controller handoff on a dedicated Selkies instance |
-| [vnvault_server](apps/vnvault_server/) | Accounts, catalog, extensions, distribution, hosted sessions and saves |
-| [vnvault_client](packages/vnvault_client/) | Generated Serverpod client, game installer and save synchronization |
-| [vnvault](apps/vnvault/) | Flutter launcher |
-| [vnvault_admin](apps/vnvault_admin/) | Flutter Web administration |
+Review [deploy/compose.yaml](./deploy/compose.yaml) and [deploy/.env.example](./deploy/.env.example), then follow the [deployment guide](./deploy/README.md) to start the server behind your HTTPS reverse proxy.
 
-## Streaming diagnostics
+For the desktop and Steam Deck launcher, see the [launcher guide](./apps/vnvault/README.md) and [Linux setup](./docs/linux.md).
 
-Use Flutter 3.50.4 with Dart 3.14.4 and the [native GStreamer prerequisites](packages/gstreamer_flutter/README.md#native-prerequisites). Run from the repository root.
+## Preview
 
-```sh
-flutter pub get
-dart analyze
-cd apps/stream_probe
-flutter run -d windows
+<p align="center">
+  <img src="./docs/images/preview.jpg" alt="VNVault library preview" />
+</p>
+
+## Documentation
+
+Browse the [documentation site](./docs/site/README.md), [extension guide](./docs/extensions/README.md), [save synchronization](./docs/saves.md), [Linux setup](./docs/linux.md), and [privacy guide](./docs/privacy.md).
+
+## Support
+
+- Bug reports and feature requests can be submitted via [GitHub Issues](../../issues).
+
+## Contributing
+
+Contributions are welcome! To run checks locally:
+
+```bash
+flutter pub get --enforce-lockfile
+dart analyze --fatal-infos
+flutter test --no-pub
 ```
-
-On Linux, substitute `linux` for `windows`. Choose **Test hardware** or **Test software** to check decoding offline. A successful run displays color bars, the decoder name and a decoded frame count.
-
-For remote playback choose **Connect to Selkies**, enter the full `wss://host/api/websockets` endpoint and sign in with Basic credentials or a session token. Use a dedicated test display. The client requests a 1280×800 H.264 stream and can control the remote desktop. Click the video to focus it. Choose **Disconnect** to release input and close playback. Enter fresh credentials to reconnect.
-
-### Tests
-
-Run these commands after resolving dependencies at the root. The Dart and Flutter unit tests run without a native GStreamer installation. With Docker available, run `dart tool/check_server.dart` at the root for an isolated PostgreSQL import and API smoke test.
-
-```sh
-cd packages/selkies_dart
-dart test
-cd ../gstreamer_flutter
-flutter test
-cd ../../apps/vnvault_host
-dart test
-cd ../stream_probe
-flutter test integration_test/playback_test.dart -d windows
-```
-
-The integration suite requires both decoders and exercises silent Opus packet submission. It checks native frame counts and texture lifecycle. Inspect the color bars in the interactive probe to check presentation. These checks do not measure network latency or audio/video synchronization.
-
-The optional `integration_test/host_test.dart` sends clicks and Space keystrokes to a disposable Selkies desktop. Set `VNVAULT_TEST_HOST` to its WebSocket URL and supply `SELKIES_USER` and `SELKIES_PASSWORD` in the process environment. Run `flutter test integration_test/host_test.dart -d windows` inside the probe. This checks two separate connections through the UI. Verify input delivery at the host.
-
-## Library and privacy
-
-- Scan unpacked directories and nested episodes, import existing Playnite matches and prepare [verified game builds](apps/vnvault_server/lib/src/builds/README.md). Keep the source library read-only.
-- Use the VNDB extension for titles, aliases, characters, traits, tags, releases and relations. Filter spoilers and image ratings locally. A reviewed SteamGridDB cover can also be available offline.
-- Install on demand, repair a build, roll back or restore a previous save. Follow [Linux and Steam Deck setup](docs/linux.md) for UMU, GE-Proton and Wine.
-- Keep Standard and Private services separate. Locking closes local games and releases the local mount. A hosted game can remain on its dedicated host. Shared-device privacy still requires the [device checklist](docs/privacy.md). VNVault leaves Steam's manifests and library files alone.
