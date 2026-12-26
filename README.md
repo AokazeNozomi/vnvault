@@ -8,6 +8,7 @@
   <a href="https://github.com/AokazeNozomi/vnvault/actions/workflows/ios.yml"><img src="https://github.com/AokazeNozomi/vnvault/actions/workflows/ios.yml/badge.svg" alt="iOS Simulator" /></a>
   <a href="https://github.com/AokazeNozomi/vnvault/actions/workflows/docs.yml"><img src="https://github.com/AokazeNozomi/vnvault/actions/workflows/docs.yml/badge.svg" alt="Documentation" /></a>
   <a href="https://github.com/AokazeNozomi/vnvault/pkgs/container/vnvault"><img src="https://img.shields.io/badge/ghcr.io-vnvault-4f46e5?logo=docker&logoColor=white" alt="GHCR Image" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
 **VNVault** is an open source self-hosted visual novel library server and gamepad-first launcher. It works alongside **[VNDB](https://vndb.org)**, **[SteamGridDB](https://www.steamgriddb.com)**, and **[Selkies](https://github.com/selkies-project/selkies)** for metadata, artwork, and remote play.
@@ -55,3 +56,7 @@ flutter pub get --enforce-lockfile
 dart analyze --fatal-infos
 flutter test --no-pub
 ```
+
+## License
+
+VNVault is licensed under the [MIT License](./LICENSE).
