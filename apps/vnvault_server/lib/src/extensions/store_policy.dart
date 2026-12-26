@@ -64,6 +64,8 @@ final class BundledStorePolicy {
     'store-steam': BundledStorePolicy(
       id: 'store-steam',
       allowsUnratedCatalog: true,
+      allowsEmptyDuplicatePages: true,
+      allowsEmptyFilteredPages: true,
       requiresSteamDepot: true,
     ),
   };

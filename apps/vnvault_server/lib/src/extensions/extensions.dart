@@ -5,8 +5,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
+import 'account_registry.dart';
 import 'download_failure.dart';
+import 'extension_locks.dart';
 import 'manifest.dart';
 import 'runner.dart';
 import 'secret_store.dart';
@@ -48,7 +51,8 @@ class Extensions {
     _syncRunner = StoreSyncRunner(
       hasSecretKey: () => secretKey != null,
       catalog: catalog,
-      refresh: (id) => invoke(id, 'refresh', {}),
+      refresh: (id, accountId) =>
+          invoke(id, 'refresh', {}, accountId: accountId),
     );
   }
 
@@ -99,6 +103,7 @@ class Extensions {
   final ExtensionWorker worker;
   final ProviderTransport _transport;
   final ExtensionSecretStore _secrets;
+  late final StoreAccountRegistry _accounts = StoreAccountRegistry(_secrets);
   late final StoreCatalogCache _catalogCache;
   late final StoreSyncRunner _syncRunner;
   final Set<String> repositories, allowedHosts;
@@ -106,16 +111,7 @@ class Extensions {
   final SecretKey? secretKey;
   final SteamDepotDownloader? steamDepot;
 
-  final _busy = <String>{};
-
-  Future<T> _locked<T>(String id, Future<T> Function() action) async {
-    if (!_busy.add(id)) throw StateError('Extension is busy');
-    try {
-      return await action();
-    } finally {
-      _busy.remove(id);
-    }
-  }
+  final _locks = ExtensionLocks();
 
   Future<String> _fetch(String url, String relativePath) async {
     if (url == 'bundled') {
@@ -179,6 +175,83 @@ class Extensions {
     };
   }
 
+  Future<List<Json>> _storeAccountRows(
+    Json data,
+    BundledStorePolicy? policy,
+  ) async {
+    final name = data['id'] as String;
+    final hasDefaultSecret = await _secrets.secretFile(name).exists();
+    final registered = await _accounts.list(
+      name,
+      hasDefaultSecret: hasDefaultSecret,
+    );
+    final secretAccountIds = await _secrets.listSecretAccountIds(name);
+    final byId = {for (final item in registered) item.id: item};
+    for (final secretAccountId in secretAccountIds) {
+      byId.putIfAbsent(
+        secretAccountId,
+        () => StoreAccountRecord(id: secretAccountId),
+      );
+    }
+    final orderedIds = byId.keys.toList()
+      ..sort((a, b) {
+        if (a == defaultStoreAccountId) return -1;
+        if (b == defaultStoreAccountId) return 1;
+        return a.compareTo(b);
+      });
+    final accountRows = <Json>[];
+    for (final accountId in orderedIds) {
+      final record = byId[accountId]!;
+      final secretExists = secretAccountIds.contains(accountId);
+      final accountRow = <String, dynamic>{
+        'id': record.id,
+        'label': record.label,
+        'configured': secretExists && secretKey != null,
+        'credentialInvalid': false,
+        'canMirror': false,
+        'canListUploads': false,
+      };
+      if (secretExists && secretKey != null) {
+        try {
+          final credential = (await _secrets.readCredential(
+            data,
+            accountId: accountId,
+          ))!;
+          if (policy != null && policy.requiresSteamDepot) {
+            final steam = SteamCredential.parse(credential);
+            accountRow['canMirror'] = policy.canMirrorFor(
+              standardOnly: standardOnly,
+              hasSteamDepot: steamDepot != null,
+              hasSteamUsername: steam.canDownloadDepot,
+            );
+            accountRow['steamOs'] = steam.operatingSystem;
+            if (steam.username != null) {
+              accountRow['steamUsername'] = steam.username;
+            }
+            accountRow['privateAppIds'] = steam.privateAppIds;
+          } else if (policy != null && policy.supportsStoreAccount) {
+            final account = StoreAccount.parse(data, credential, allowedHosts);
+            accountRow['canMirror'] = policy.canMirrorFor(
+              standardOnly: standardOnly,
+              hasSteamDepot: false,
+              account: account,
+            );
+            accountRow['canListUploads'] = policy.canListUploadsFor(
+              data,
+              account,
+            );
+          }
+        } on Object {
+          // Keep the account visible so its credential can be replaced
+          // after a key or approved-host change.
+          accountRow['credentialInvalid'] = true;
+        }
+      }
+      accountRows.add(accountRow);
+    }
+    return accountRows;
+  }
+
   Future<Json> catalog() async {
     final rows = <Json>[];
     if (await root.exists()) {
@@ -191,49 +264,35 @@ class Extensions {
         }
         try {
           final data = await _load(name);
-          final review = await _secrets.reviewInstallation(data);
+          final accountsDigest = await _accounts.digest(name);
+          final review = await _secrets.reviewInstallation(
+            data,
+            accountsDigest: accountsDigest,
+          );
           data.remove('source');
           data.remove('generation');
           data['revision'] = review.revision;
           data['configured'] = review.configured;
           final policy = BundledStorePolicy.of(data);
-          if (policy != null) {
-            data['canMirror'] = false;
-            data['canListUploads'] = false;
-            if (policy.requiresSteamDepot) {
+          if (data['kind'] == 'store') {
+            if (policy != null && policy.requiresSteamDepot) {
               data['steamDepotAvailable'] = steamDepot != null;
             }
-            if (data['configured'] == true) {
-              try {
-                final credential = (await _secrets.readCredential(data))!;
-                if (policy.requiresSteamDepot) {
-                  final steam = SteamCredential.parse(credential);
-                  data['canMirror'] = policy.canMirrorFor(
-                    standardOnly: standardOnly,
-                    hasSteamDepot: steamDepot != null,
-                    hasSteamUsername: steam.canDownloadDepot,
-                  );
-                } else if (policy.supportsStoreAccount) {
-                  final account = StoreAccount.parse(
-                    data,
-                    credential,
-                    allowedHosts,
-                  );
-                  data['canMirror'] = policy.canMirrorFor(
-                    standardOnly: standardOnly,
-                    hasSteamDepot: false,
-                    account: account,
-                  );
-                  data['canListUploads'] = policy.canListUploadsFor(
-                    data,
-                    account,
-                  );
-                }
-              } on Object {
-                // Keep the installation visible so its credential can be
-                // replaced after a key or approved-host change.
-                data['credentialInvalid'] = true;
-              }
+            final accountRows = await _storeAccountRows(data, policy);
+            data['accounts'] = accountRows;
+            data['configured'] = accountRows.any(
+              (row) => row['configured'] == true,
+            );
+            data['credentialInvalid'] =
+                accountRows.isNotEmpty &&
+                accountRows.every((row) => row['credentialInvalid'] == true);
+            if (policy != null) {
+              data['canMirror'] = accountRows.any(
+                (row) => row['canMirror'] == true,
+              );
+              data['canListUploads'] = accountRows.any(
+                (row) => row['canListUploads'] == true,
+              );
             }
           }
           rows.add(data);
@@ -256,7 +315,7 @@ class Extensions {
     String? expectedDigest,
     String? expectedApproval,
     String? expectedRevision,
-  }) => _locked(id, () async {
+  }) => _locks.exclusive(id, () async {
     final file = _secrets.extensionFile(id, 'json');
     final index = await repository(url);
     final metadata = (index['extensions'] as List<Json>).singleWhere(
@@ -271,9 +330,12 @@ class Extensions {
     var enabled = true;
     if (await file.exists()) {
       final old = await _load(id);
+      final oldReview = await _secrets.reviewInstallation(
+        old,
+        accountsDigest: await _accounts.digest(id),
+      );
       if ((expectedApproval != null || expectedRevision != null) &&
-          expectedRevision !=
-              (await _secrets.reviewInstallation(old)).revision) {
+          expectedRevision != oldReview.revision) {
         throw ExtensionReviewChanged();
       }
       if (old['repository'] != url || old['authHost'] != metadata['authHost']) {
@@ -308,10 +370,13 @@ class Extensions {
       throw ExtensionReviewChanged();
     }
     final data = await _load(id);
+    final review = await _secrets.reviewInstallation(
+      data,
+      accountsDigest: await _accounts.digest(id),
+    );
     if ((expectedApproval != null || expectedRevision != null) &&
         (data['approval'] != expectedApproval ||
-            expectedRevision !=
-                (await _secrets.reviewInstallation(data)).revision)) {
+            expectedRevision != review.revision)) {
       throw ExtensionReviewChanged();
     }
     return data;
@@ -322,7 +387,7 @@ class Extensions {
     String action, {
     String? expectedApproval,
     String? expectedRevision,
-  }) => _locked(id, () async {
+  }) => _locks.exclusive(id, () async {
     final file = _secrets.extensionFile(id, 'json');
     if (action == 'remove') {
       // An operator can still purge corrupt or policy-hidden files locally.
@@ -330,8 +395,12 @@ class Extensions {
       if (expectedApproval != null || expectedRevision != null) {
         await _reviewed(id, expectedApproval, expectedRevision);
       }
-      await _catalogCache.clear(id);
-      await _secrets.deleteCredential(id);
+      await _catalogCache.clearAll(id);
+      await _secrets.deleteAllCredentials(id);
+      await _accounts.delete(id);
+      if (id == 'store-steam') {
+        await steamDepot?.clearAllSecondarySessions();
+      }
       if (await file.exists()) await file.delete();
       return;
     }
@@ -345,21 +414,12 @@ class Extensions {
     });
   });
 
-  Future<void> setCredential(
-    String id,
+  Future<String> _prepareCredentialValue(
+    Json data,
     String credential, {
-    String? expectedApproval,
-    String? expectedRevision,
-  }) => _locked(id, () async {
-    final data = await _reviewed(id, expectedApproval, expectedRevision);
-    if (credential.isEmpty) {
-      // A save followed by a clear must not restore an older empty revision.
-      await _secrets.saveInstallation(_secrets.extensionFile(id, 'json'), data);
-      await _catalogCache.clear(id);
-      await _secrets.deleteCredential(id);
-      return;
-    }
-    if (secretKey == null) throw StateError('No extension secret key');
+    required String accountId,
+  }) async {
+    final id = data['id'] as String;
     if (isMetadataExportExtension(data)) {
       final rows = parseMetadataExportRows(credential);
       final result = await worker.invoke(
@@ -372,46 +432,158 @@ class Extensions {
       if (result['valid'] != true) {
         throw const FormatException('Invalid metadata export');
       }
-    } else if (StoreAccount.supported(data)) {
+      return credential;
+    }
+    if (StoreAccount.supported(data)) {
       final account = StoreAccount.parse(data, credential, allowedHosts);
       if (data['authHost'] != null &&
           data['version'] == '1.0.0' &&
           (!account.hasSession || account.purchases.isNotEmpty)) {
         throw StateError('Update the store extension first');
       }
-    } else if (data['repository'] == 'bundled' && id == 'store-steam') {
-      final steam = SteamCredential.parse(credential);
+      return credential;
+    }
+    if (data['repository'] == 'bundled' && id == 'store-steam') {
+      SteamCredential? existingSteam;
+      try {
+        final rawExisting = await _secrets.readCredential(
+          data,
+          accountId: accountId,
+        );
+        if (rawExisting != null) {
+          existingSteam = SteamCredential.parse(rawExisting);
+        }
+      } on Object {
+        // Allow replacing a corrupt or unparseable credential cleanly.
+      }
+      final steam = SteamCredential.parseForUpdate(
+        credential,
+        existing: existingSteam,
+      );
       if (steam.canDownloadDepot && data['version'] == '1.2.0') {
         throw StateError('Update the store extension first');
       }
-    } else if (data['authHost'] == null ||
+      if (steam.privateAppIds.isNotEmpty &&
+          {'1.2.0', '1.3.0'}.contains(data['version'])) {
+        throw StateError('Update the store extension first');
+      }
+      return steam.toStorageString();
+    }
+    if (data['authHost'] == null ||
         !RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(credential)) {
       throw StateError('Credential unavailable');
     }
-    await _secrets.writeCredential(
+    return credential;
+  }
+
+  Future<void> setCredential(
+    String id,
+    String credential, {
+    String accountId = defaultStoreAccountId,
+    String? label,
+    String? expectedApproval,
+    String? expectedRevision,
+  }) => _locks.exclusive(id, () async {
+    if (!isValidStoreAccountId(accountId) ||
+        (label != null && !isValidStoreAccountLabel(label))) {
+      throw const FormatException('Invalid store account');
+    }
+    final data = await _reviewed(id, expectedApproval, expectedRevision);
+    final isStore = data['kind'] == 'store';
+    if (!isStore && accountId != defaultStoreAccountId) {
+      throw const FormatException(
+        'Multiple accounts are only supported for stores',
+      );
+    }
+    if (credential.isEmpty) {
+      // A save followed by a clear must not restore an older empty revision.
+      await _secrets.saveInstallation(_secrets.extensionFile(id, 'json'), data);
+      await _catalogCache.clear(id, accountId: accountId);
+      await _secrets.deleteCredential(id, accountId: accountId);
+      if (isStore) {
+        await _accounts.remove(
+          id,
+          accountId,
+          hasDefaultSecret: await _secrets.secretFile(id).exists(),
+        );
+        if (accountId != defaultStoreAccountId &&
+            data['repository'] == 'bundled' &&
+            id == 'store-steam') {
+          await steamDepot?.clearAccountSession(accountId);
+        }
+      }
+      return;
+    }
+    if (secretKey == null) throw StateError('No extension secret key');
+    final valueToStore = await _prepareCredentialValue(
       data,
       credential,
-      beforePersist: () => _catalogCache.clear(id),
+      accountId: accountId,
     );
+    if (isStore) {
+      final hasDefaultSecret = await _secrets.secretFile(id).exists();
+      final existingRecords = await _accounts.list(
+        id,
+        hasDefaultSecret: hasDefaultSecret,
+      );
+      final existingRecord = existingRecords
+          .where((item) => item.id == accountId)
+          .firstOrNull;
+      if (existingRecord == null &&
+          existingRecords.length >= StoreAccountRegistry.maxAccounts) {
+        throw StateError('Store account limit reached');
+      }
+      final resolvedLabel = label?.trim() ?? existingRecord?.label ?? '';
+      await _secrets.writeCredential(
+        data,
+        valueToStore,
+        accountId: accountId,
+        beforePersist: () => _catalogCache.clear(id, accountId: accountId),
+      );
+      await _accounts.upsert(
+        id,
+        StoreAccountRecord(id: accountId, label: resolvedLabel),
+        hasDefaultSecret: await _secrets.secretFile(id).exists(),
+      );
+    } else {
+      await _secrets.writeCredential(
+        data,
+        valueToStore,
+        accountId: accountId,
+        beforePersist: () => _catalogCache.clear(id, accountId: accountId),
+      );
+    }
   });
 
-  Future<Json> invoke(String id, String operation, Json input) =>
-      _locked(id, () async {
-        if (operation == 'download') {
-          throw const FormatException('Use the dedicated download method');
-        }
-        final data = await _load(id);
-        if (data['kind'] == 'store' &&
-            {'cached', 'refresh'}.contains(operation)) {
-          return _catalogCache.loadOrRefresh(
-            data,
-            operation == 'refresh',
-            input.containsKey('page') ? input['page'] : 1,
-            run: (op, opInput) => _run(data, op, opInput),
-          );
-        }
-        return _run(data, operation, input);
-      });
+  Future<Json> invoke(
+    String id,
+    String operation,
+    Json input, {
+    String accountId = defaultStoreAccountId,
+  }) => _locks.account(id, accountId, () async {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    if (operation == 'download') {
+      throw const FormatException('Use the dedicated download method');
+    }
+    final data = await _load(id);
+    if (data['kind'] != 'store' && accountId != defaultStoreAccountId) {
+      throw const FormatException(
+        'Multiple accounts are only supported for stores',
+      );
+    }
+    if (data['kind'] == 'store' && {'cached', 'refresh'}.contains(operation)) {
+      return _catalogCache.loadOrRefresh(
+        data,
+        operation == 'refresh',
+        input.containsKey('page') ? input['page'] : 1,
+        accountId: accountId,
+        run: (op, opInput) => _run(data, op, opInput, accountId: accountId),
+      );
+    }
+    return _run(data, operation, input, accountId: accountId);
+  });
 
   /// Sync only after the operator enables polling. A failure in one store
   /// must not prevent another provider from updating its catalog.
@@ -420,10 +592,18 @@ class Extensions {
 
   Future<void> syncConfigured() => _syncRunner.syncConfigured();
 
-  Future<Json> _run(Json data, String operation, Json input) async {
+  Future<Json> _run(
+    Json data,
+    String operation,
+    Json input, {
+    String accountId = defaultStoreAccountId,
+  }) async {
     if (data['enabled'] != true) throw StateError('Extension disabled');
     final hosts = (data['hosts'] as List<dynamic>).cast<String>().toSet();
-    final credential = await _secrets.readCredential(data);
+    final credential = await _secrets.readCredential(
+      data,
+      accountId: accountId,
+    );
     final account = StoreAccount.supported(data) && credential != null
         ? StoreAccount.parse(data, credential, allowedHosts)
         : null;
@@ -449,7 +629,10 @@ class Extensions {
       input: {
         ...input,
         'standardOnly': standardOnly,
-        if (steam) 'steamId': steamCredential?.steamId,
+        if (steam) ...{
+          'steamId': steamCredential?.steamId,
+          'privateAppIds': steamCredential?.privateAppIds ?? const <String>[],
+        },
         if (isMetadataExportExtension(data))
           'records': parseMetadataExportRows(credential ?? '[]'),
         if (account != null) ...{
@@ -548,22 +731,28 @@ class Extensions {
     String id,
     String productId,
     Directory stage, {
+    String accountId = defaultStoreAccountId,
     required String snapshot,
     bool Function()? cancelled,
-  }) => _locked(id, () async {
+  }) => _locks.account(id, accountId, () async {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
     if (cancelled?.call() == true) throw StateError('Download cancelled');
     final data = await _load(id);
     if (data['kind'] != 'store') throw StateError('Store required');
     // Check the exact reviewed catalog under the same lock as credential
     // lookup and staging. A refresh can reuse a product ID for other bytes.
-    if (snapshot.isEmpty || !await _catalogCache.exists(id)) {
+    if (snapshot.isEmpty ||
+        !await _catalogCache.exists(id, accountId: accountId)) {
       throw StateError('Catalog changed. Review purchases again.');
     }
     final catalog = await _catalogCache.loadOrRefresh(
       data,
       false,
       1,
-      run: (op, opInput) => _run(data, op, opInput),
+      accountId: accountId,
+      run: (op, opInput) => _run(data, op, opInput, accountId: accountId),
       requireProduct: productId,
     );
     final product = catalog['selected'] as Json;
@@ -576,14 +765,17 @@ class Extensions {
     final result = await _run(data, 'download', {
       'id': productId,
       if (product.containsKey('catalogPage')) 'page': product['catalogPage'],
-    });
+    }, accountId: accountId);
     if (result['type'] == 'steamDepot' && result['id'] == productId) {
       final depot = steamDepot;
       final policy = BundledStorePolicy.of(data);
       if (depot == null || !(policy?.requiresSteamDepot ?? false)) {
         throw StateError('No supported download');
       }
-      final credential = await _secrets.readCredential(data);
+      final credential = await _secrets.readCredential(
+        data,
+        accountId: accountId,
+      );
       if (credential == null) throw StateError('Store unavailable');
       final steamCredential = SteamCredential.parse(credential);
       if (!steamCredential.canDownloadDepot) {
@@ -593,6 +785,7 @@ class Extensions {
         appId: productId,
         username: steamCredential.username!,
         operatingSystem: steamCredential.operatingSystem,
+        accountId: accountId,
         stage: stage,
         cancelled: cancelled,
       );
@@ -619,7 +812,7 @@ class Extensions {
           : authorizationHeaderFor(
               data,
               uri,
-              await _secrets.readCredential(data),
+              await _secrets.readCredential(data, accountId: accountId),
             ),
       cancelled: cancelled,
     );

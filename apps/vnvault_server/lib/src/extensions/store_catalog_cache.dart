@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:vnvault_client/validation.dart';
 
 import 'runner.dart';
 import 'secret_store.dart';
@@ -13,39 +14,47 @@ class StoreCatalogCache {
   final ExtensionSecretStore secrets;
   final bool standardOnly;
 
-  Future<void> clear(String id) async {
-    final cache = secrets.extensionFile(id, 'purchases');
+  Future<void> clear(
+    String id, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    final cache = secrets.purchasesFile(id, accountId: accountId);
     if (await cache.exists()) {
       await cache.delete();
     }
   }
 
-  Future<bool> exists(String id) =>
-      secrets.extensionFile(id, 'purchases').exists();
+  Future<void> clearAll(String id) =>
+      secrets.deleteAccountFiles(id, 'purchases');
 
-  // Bind each cache to a specific provider, its current package, and policy.
+  Future<bool> exists(String id, {String accountId = defaultStoreAccountId}) =>
+      secrets.purchasesFile(id, accountId: accountId).exists();
+
+  // Bind each cache to a specific provider, account, package, and policy.
   // Never publish a partial sync or serve a snapshot for revoked credentials.
   Future<Json> loadOrRefresh(
     Json data,
     bool refresh,
     Object? page, {
+    String accountId = defaultStoreAccountId,
     required Future<Json> Function(String operation, Json input) run,
     String? requireProduct,
   }) async {
     final id = data['id'] as String;
-    if (page is! int ||
+    if (!isValidStoreAccountId(accountId) ||
+        page is! int ||
         page < 1 ||
         page > 100 ||
         data['enabled'] != true ||
         secrets.secretKey == null ||
-        await secrets.readCredential(data) == null) {
+        await secrets.readCredential(data, accountId: accountId) == null) {
       throw StateError('Store unavailable');
     }
-    final cache = secrets.extensionFile(id, 'purchases');
+    final cache = secrets.purchasesFile(id, accountId: accountId);
     final context = utf8.encode(
       jsonEncode([
         'catalog',
-        secrets.secretContext(data),
+        secrets.secretContext(data, accountId: accountId),
         data['approval'],
         standardOnly,
       ]),

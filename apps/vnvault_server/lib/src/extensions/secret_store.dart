@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
 import '../random_token.dart';
 import 'manifest.dart';
@@ -26,6 +27,63 @@ class ExtensionSecretStore {
     return File(path.join(root.path, '$id.$suffix'));
   }
 
+  File secretFile(String id, {String accountId = defaultStoreAccountId}) {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    return accountId == defaultStoreAccountId
+        ? extensionFile(id, 'secret')
+        : extensionFile(id, 'acct-$accountId.secret');
+  }
+
+  File purchasesFile(String id, {String accountId = defaultStoreAccountId}) {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    return accountId == defaultStoreAccountId
+        ? extensionFile(id, 'purchases')
+        : extensionFile(id, 'acct-$accountId.purchases');
+  }
+
+  RegExp _accountFilePattern(
+    String id,
+    String suffix, {
+    bool includeDefault = true,
+  }) {
+    final escaped = RegExp.escape(id);
+    final escapedSuffix = RegExp.escape(suffix);
+    final pattern = includeDefault
+        ? '^$escaped(?:\\.acct-([a-z0-9][a-z0-9-]{0,31}))?\\.$escapedSuffix\$'
+        : '^$escaped\\.acct-([a-z0-9][a-z0-9-]{0,31})\\.$escapedSuffix\$';
+    return RegExp(pattern);
+  }
+
+  Future<List<String>> listSecretAccountIds(String id) async {
+    if (!extensionIdPattern.hasMatch(id)) {
+      throw const FormatException('Invalid extension ID');
+    }
+    if (!await root.exists()) return const [];
+    final secondaryPattern = _accountFilePattern(
+      id,
+      'secret',
+      includeDefault: false,
+    );
+    final accounts = <String>[];
+    await for (final entry in root.list(followLinks: false)) {
+      final name = path.basename(entry.path);
+      if (name == '$id.secret') {
+        accounts.add(defaultStoreAccountId);
+      } else if (secondaryPattern.firstMatch(name) case final match?) {
+        final accountId = match[1]!;
+        if (accountId != defaultStoreAccountId) {
+          accounts.add(accountId);
+        }
+      }
+    }
+    accounts.sort();
+    return accounts;
+  }
+
   Future<void> persistJson(File file, Json data) async {
     await root.create(recursive: true);
     final temp = await root.createTemp('write-');
@@ -45,20 +103,27 @@ class ExtensionSecretStore {
   });
 
   // A reviewed manifest alone cannot distinguish two installs of the same
-  // release. Include the server-generated generation and encrypted credential
-  // bytes, which change even when the same value is entered twice. Keep this
-  // marker separate from the stable authenticated data for stored secrets.
+  // release. Include the server-generated generation, account registry digest,
+  // and every encrypted credential digest, which change even when the same
+  // value is entered twice. Keep this marker separate from the stable AAD for
+  // stored secrets.
   Future<({String revision, bool configured})> reviewInstallation(
-    Json data,
-  ) async {
-    final file = extensionFile(data['id'] as String, 'secret');
-    final type = await FileSystemEntity.type(file.path, followLinks: false);
-    final digest = switch (type) {
-      FileSystemEntityType.notFound => null,
-      FileSystemEntityType.file =>
-        (await sha256.bind(file.openRead()).first).toString(),
-      _ => throw StateError('Invalid extension credential file'),
-    };
+    Json data, {
+    String? accountsDigest,
+  }) async {
+    final id = data['id'] as String;
+    final accountIds = await listSecretAccountIds(id);
+    final secretDigests = <List<String>>[];
+    for (final accountId in accountIds) {
+      final file = secretFile(id, accountId: accountId);
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) continue;
+      if (type != FileSystemEntityType.file) {
+        throw StateError('Invalid extension credential file');
+      }
+      final digest = (await sha256.bind(file.openRead()).first).toString();
+      secretDigests.add([accountId, digest]);
+    }
     final revision = sha256
         .convert(
           utf8.encode(
@@ -66,24 +131,40 @@ class ExtensionSecretStore {
               data['approval'],
               data['generation'],
               data['enabled'],
-              digest,
+              accountsDigest,
+              secretDigests,
             ]),
           ),
         )
         .toString();
     return (
       revision: revision,
-      configured: digest != null && secretKey != null,
+      configured: secretDigests.isNotEmpty && secretKey != null,
     );
   }
 
-  List<int> secretContext(Json data) => utf8.encode(
-    jsonEncode([data['id'], data['repository'], data['authHost']]),
-  );
+  List<int> secretContext(
+    Json data, {
+    String accountId = defaultStoreAccountId,
+  }) {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    return utf8.encode(
+      jsonEncode(
+        accountId == defaultStoreAccountId
+            ? [data['id'], data['repository'], data['authHost']]
+            : [data['id'], data['repository'], data['authHost'], accountId],
+      ),
+    );
+  }
 
-  Future<String?> readCredential(Json data) async {
+  Future<String?> readCredential(
+    Json data, {
+    String accountId = defaultStoreAccountId,
+  }) async {
     final id = data['id'] as String;
-    final file = extensionFile(id, 'secret');
+    final file = secretFile(id, accountId: accountId);
     if (!await file.exists()) return null;
     if (secretKey == null) throw StateError('No secret key');
     final encrypted = jsonDecode(await file.readAsString()) as Json;
@@ -96,7 +177,7 @@ class ExtensionSecretStore {
       await cipher.decrypt(
         box,
         secretKey: secretKey!,
-        aad: secretContext(data),
+        aad: secretContext(data, accountId: accountId),
       ),
     );
   }
@@ -104,22 +185,42 @@ class ExtensionSecretStore {
   Future<void> writeCredential(
     Json data,
     String credential, {
+    String accountId = defaultStoreAccountId,
     Future<void> Function()? beforePersist,
   }) async {
     if (secretKey == null) throw StateError('No extension secret key');
     final id = data['id'] as String;
-    final file = extensionFile(id, 'secret');
+    final file = secretFile(id, accountId: accountId);
     final box = await cipher.encrypt(
       utf8.encode(credential),
       secretKey: secretKey!,
-      aad: secretContext(data),
+      aad: secretContext(data, accountId: accountId),
     );
     await beforePersist?.call();
     await persistJson(file, {'value': base64Encode(box.concatenation())});
   }
 
-  Future<void> deleteCredential(String id) async {
-    final file = extensionFile(id, 'secret');
+  Future<void> deleteCredential(
+    String id, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    final file = secretFile(id, accountId: accountId);
     if (await file.exists()) await file.delete();
   }
+
+  Future<void> deleteAccountFiles(String id, String suffix) async {
+    if (!extensionIdPattern.hasMatch(id)) {
+      throw const FormatException('Invalid extension ID');
+    }
+    if (!await root.exists()) return;
+    final pattern = _accountFilePattern(id, suffix);
+    await for (final entry in root.list(followLinks: false)) {
+      if (entry is File && pattern.hasMatch(path.basename(entry.path))) {
+        await entry.delete();
+      }
+    }
+  }
+
+  Future<void> deleteAllCredentials(String id) =>
+      deleteAccountFiles(id, 'secret');
 }

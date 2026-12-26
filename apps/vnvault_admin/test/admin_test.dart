@@ -44,6 +44,7 @@ class Harness {
   bool externalStore = false;
   bool bundledSteam = false;
   bool? steamDepotAvailable;
+  List<Map<String, Object?>>? storeAccounts;
   bool catalogOnly = false;
   bool linkedPurchases = false;
   bool available = true;
@@ -336,6 +337,7 @@ class Harness {
                 if (linkedPurchases) 'canListUploads': true,
                 if (steamDepotAvailable != null)
                   'steamDepotAvailable': steamDepotAvailable,
+                if (storeAccounts != null) 'accounts': storeAccounts,
                 if (bundledSteam && !linkedPurchases) 'canMirror': false,
                 'configured': available,
                 'enabled': true,
@@ -1455,4 +1457,153 @@ void main() {
     await tap(tester, find.text('Download selected'));
     expect(find.text(t.common.downloadSteamSessionRequired), findsOneWidget);
   });
+
+  testWidgets(
+    'Stores renders multiple accounts, adds secondary Steam account with privateAppIds, and keeps credentials on edit',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..bundledSteam = true
+        ..steamDepotAvailable = true
+        ..storeAccounts = [
+          {
+            'id': 'default',
+            'label': 'Main',
+            'configured': true,
+            'credentialInvalid': false,
+            'canMirror': true,
+            'canListUploads': false,
+            'steamOs': 'windows',
+            'steamUsername': 'main_user',
+            'privateAppIds': ['1001'],
+          },
+          {
+            'id': 'jp',
+            'label': 'JP Alt',
+            'configured': true,
+            'credentialInvalid': false,
+            'canMirror': false,
+            'canListUploads': false,
+            'steamOs': 'linux',
+            'privateAppIds': <String>[],
+          },
+        ];
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+      expect(find.text('Main (default)'), findsOneWidget);
+      expect(find.text('JP Alt (jp)'), findsOneWidget);
+
+      // Edit default account keeping saved SteamID64 + API key while adding a private App ID.
+      await openDialog(tester, find.text('Replace credential').first);
+      expect(find.textContaining('/data/steam'), findsOneWidget);
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-private-app-ids'))),
+        '1001, 2002',
+      );
+      await tap(tester, inDialog(find.text('Confirm')));
+      final editPayload = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .last
+          .$2;
+      expect(editPayload.containsKey('account'), isFalse);
+      expect(jsonDecode(editPayload['credential'] as String), {
+        'keepCredentials': true,
+        'username': 'main_user',
+        'os': 'windows',
+        'privateAppIds': ['1001', '2002'],
+      });
+
+      // Add a new secondary Steam account.
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-account-label'))),
+        'EU Deck',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-id'))),
+        '76561198000000009',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-api-key'))),
+        'euKey99',
+      );
+      await tap(tester, inDialog(find.text('Confirm')));
+      final addPayload = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .last
+          .$2;
+      expect(addPayload['account'], 'eu-deck');
+      expect(addPayload['label'], 'EU Deck');
+      expect(addPayload['credential'], '76561198000000009:euKey99');
+    },
+  );
+
+  testWidgets(
+    'Add account surfaces RPC errors via ActionButton.prepared and allows re-adding unoccupied default',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..bundledSteam = true
+        ..steamDepotAvailable = true
+        ..storeAccounts = [
+          {
+            'id': 'jp',
+            'label': 'JP Alt',
+            'configured': true,
+            'credentialInvalid': false,
+            'canMirror': false,
+            'canListUploads': false,
+            'steamOs': 'windows',
+            'privateAppIds': <String>[],
+          },
+        ];
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      // Re-adding 'default' must succeed when only 'jp' exists.
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-account-label'))),
+        'Primary',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-account-id'))),
+        'default',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-id'))),
+        '76561198000000001',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-api-key'))),
+        'defKey1',
+      );
+      await tap(tester, inDialog(find.text('Confirm')));
+      final payload = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .last
+          .$2;
+      expect(payload.containsKey('account'), isFalse);
+      expect(payload['label'], 'Primary');
+      expect(payload['credential'], '76561198000000001:defKey1');
+
+      // RPC error on Add account displays staleExtensionReview cleanly.
+      server.revision = 'e' * 64;
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-account-label'))),
+        'Extra',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-id'))),
+        '76561198000000002',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-api-key'))),
+        'extKey2',
+      );
+      await tap(tester, inDialog(find.text('Confirm')));
+      expect(find.text(t.common.staleExtensionReview), findsOneWidget);
+    },
+  );
 }

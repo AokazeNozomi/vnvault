@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:vnvault_client/validation.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
 import '../core/admin_models.dart';
@@ -131,12 +132,22 @@ class Admin {
         await _json(_client.extension.repository(url)),
       );
 
-  Future<StoreUploads> uploads(String id, String product) async =>
-      StoreUploads.fromJson(
-        await _json(
-          _client.extension.invoke(id, 'uploads', jsonEncode({'id': product})),
-        ),
-      );
+  Future<StoreUploads> uploads(
+    String id,
+    String product, {
+    String account = defaultStoreAccountId,
+  }) async => StoreUploads.fromJson(
+    await _json(
+      _client.extension.invoke(
+        id,
+        'uploads',
+        jsonEncode({
+          'id': product,
+          if (account != defaultStoreAccountId) 'account': account,
+        }),
+      ),
+    ),
+  );
 
   Future<MetadataSearchResult> searchMetadata(
     String provider,
@@ -165,12 +176,16 @@ class Admin {
     String id,
     int page, {
     bool sync = false,
+    String account = defaultStoreAccountId,
   }) async => StoreCatalog.fromJson(
     await _json(
       _client.extension.invoke(
         id,
         sync ? 'refresh' : 'cached',
-        jsonEncode({'page': page}),
+        jsonEncode({
+          'page': page,
+          if (account != defaultStoreAccountId) 'account': account,
+        }),
       ),
     ),
   );

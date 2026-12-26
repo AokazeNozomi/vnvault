@@ -7,7 +7,9 @@ import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
+import 'package:vnvault_server/src/extensions/account_registry.dart';
 import 'package:vnvault_server/src/extensions/download_failure.dart';
+import 'package:vnvault_server/src/extensions/extension_locks.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/manifest.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
@@ -17,6 +19,7 @@ import 'package:vnvault_server/src/extensions/steam_depot.dart';
 import 'package:vnvault_server/src/extensions/store_account.dart';
 import 'package:vnvault_server/src/extensions/store_catalog_cache.dart';
 import 'package:vnvault_server/src/extensions/store_policy.dart';
+import 'package:vnvault_server/src/extensions/store_sync.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
 
 class _Fixture extends ProviderTransport {
@@ -2206,10 +2209,30 @@ void main() {
         throwsStateError,
       );
 
-      // Restore 1.3.0 and verify failed refresh preserves old snapshot.
+      // Rejects privateAppIds on stale v1.3.0 manifest.
       saved['version'] = '1.3.0';
       await extFile.writeAsString(jsonEncode(saved));
+      await expectLater(
+        manager.setCredential(
+          store,
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'testkey',
+            'username': 'steam_reader',
+            'privateAppIds': ['123456'],
+          }),
+        ),
+        throwsStateError,
+      );
+
+      // Restore 1.4.0 and verify failed refresh preserves old snapshot.
+      saved['version'] = '1.4.0';
+      await extFile.writeAsString(jsonEncode(saved));
       http.route = (_, _) async => '{"response":{"game_count":2,"games":[]}}';
+      await expectLater(manager.invoke(store, 'refresh', {}), throwsStateError);
+      // Steam's private-profile response omits game_count and games; must fail
+      // closed when privateAppIds is empty instead of committing a 0-game cache.
+      http.route = (_, _) async => '{"response":{}}';
       await expectLater(manager.invoke(store, 'refresh', {}), throwsStateError);
       expect(
         (await manager.invoke(store, 'cached', {}))['snapshot'],
@@ -2911,5 +2934,518 @@ void main() {
           Platform.environment['VNVAULT_TEST_VNDB'] != '1',
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('store-steam 1.4.0 surfaces hidden games, handles empty library, paginates 18 privateAppIds, and fails closed under standard_only', () async {
+      const store = 'store-steam';
+      final fakeBin = await File(p.join(temp.path, 'steam-priv-bin'))
+          .writeAsString('#!/bin/sh\n');
+      final depotDir = await Directory(p.join(temp.path, 'steam-priv-data'))
+          .create();
+      final usedDataDirs = <String?>[];
+      final fakeDepot = SteamDepotDownloader(
+        executable: fakeBin.path,
+        dataDirectory: depotDir.path,
+        environment: {'PATH': '/usr/bin'},
+        startProcess:
+            (
+              exec,
+              args, {
+              required environment,
+              required includeParentEnvironment,
+            }) async {
+              usedDataDirs.add(environment['HOME']);
+              final outDir = args[args.indexOf('-dir') + 1];
+              await File(p.join(outDir, 'vn.exe')).writeAsString('MZ');
+              return _FakeProcess(<int>[], exitCodeValue: 0);
+            },
+      );
+      final privateIds = [for (var i = 1; i <= 18; i++) '${5000 + i}'];
+      final standard = Extensions(
+        root: await Directory(p.join(temp.path, 'ext-steam-priv')).create(),
+        bundled: sources,
+        worker: worker,
+        secretKey: SecretKey(List.filled(32, 9)),
+        transport: http,
+        steamDepot: fakeDepot,
+      );
+      await standard.install('bundled', store);
+      await standard.setCredential(
+        store,
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'secret-a',
+          'username': 'reader_a',
+          'privateAppIds': privateIds,
+        }),
+      );
+      await standard.setCredential(
+        store,
+        jsonEncode({
+          'steamId': '76561198000000002',
+          'apiKey': 'secret-b',
+          'username': 'reader_b',
+          'privateAppIds': ['9999'],
+        }),
+        accountId: 'jp',
+        label: 'JP Alt',
+      );
+
+      final seenOwnedUrls = <String>[];
+      http.route = (uri, _) async {
+        if (uri.host == 'api.steampowered.com') {
+          seenOwnedUrls.add(uri.toString());
+          if (uri.queryParameters.containsKey('input_json')) {
+            return jsonEncode({'response': <String, Object>{}});
+          }
+          // Empty library with omitted `games` array.
+          return jsonEncode({
+            'response': {'game_count': 0},
+          });
+        }
+        final id = uri.queryParameters['appids']!;
+        if (id == '5002') {
+          return jsonEncode({
+            id: {
+              'success': true,
+              'data': {
+                'name': 'Adult Private',
+                'content_descriptors': {
+                  'ids': [3],
+                },
+              },
+            },
+          });
+        }
+        if (id == '5003') {
+          return jsonEncode({
+            id: {'success': false},
+          });
+        }
+        return jsonEncode({
+          id: {
+            'success': true,
+            'data': {
+              'name': 'Private Game $id',
+              'content_descriptors': {
+                'ids': [2],
+              },
+            },
+          },
+        });
+      };
+
+      final synced = await standard.invoke(store, 'refresh', {});
+      expect(
+        seenOwnedUrls.any(
+          (url) =>
+              url.contains('include_played_free_games=1') &&
+              url.contains('skip_unvetted_apps=0'),
+        ),
+        isTrue,
+      );
+      final rows = (synced['items'] as List<dynamic>).cast<Json>();
+      // 18 private IDs minus adult (5002) and unverified (5003).
+      expect(rows, hasLength(16));
+      expect(rows.any((r) => r['id'] == '5002'), isFalse);
+      expect(rows.any((r) => r['id'] == '5003'), isFalse);
+      expect(
+        rows.firstWhere((r) => r['id'] == '5018')['title'],
+        'Private Game 5018',
+      );
+
+      // Download private app missing from GetOwnedGames succeeds when listed
+      // and uses the account-isolated Steam directory.
+      await standard.download(
+        store,
+        '5001',
+        await Directory(p.join(temp.path, 'priv-stage-1')).create(),
+        snapshot: synced['snapshot'] as String,
+      );
+      expect(usedDataDirs.last, depotDir.path);
+
+      final jpSync = await standard.invoke(
+        store,
+        'refresh',
+        {},
+        accountId: 'jp',
+      );
+      await standard.download(
+        store,
+        '9999',
+        await Directory(p.join(temp.path, 'priv-stage-2')).create(),
+        accountId: 'jp',
+        snapshot: jpSync['snapshot'] as String,
+      );
+      expect(usedDataDirs.last, p.join(depotDir.path, 'accounts', 'jp'));
+
+      // Unrestricted keeps delisted private apps as `Steam App <id>`.
+      final unrestricted = Extensions(
+        root: await Directory(p.join(temp.path, 'ext-steam-priv-all')).create(),
+        bundled: sources,
+        worker: worker,
+        secretKey: SecretKey(List.filled(32, 9)),
+        transport: http,
+        steamDepot: fakeDepot,
+        standardOnly: false,
+      );
+      await unrestricted.install('bundled', store);
+      await unrestricted.setCredential(
+        store,
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'secret-a',
+          'username': 'reader_a',
+          'privateAppIds': ['5003'],
+        }),
+      );
+      final all = await unrestricted.invoke(store, 'refresh', {});
+      final delisted = (all['items'] as List<dynamic>).cast<Json>().single;
+      expect(delisted['id'], '5003');
+      expect(delisted['title'], 'Steam App 5003');
+      expect(delisted['isAdult'], isTrue);
+    }, skip: !linux || !bundled);
   }, skip: !linux);
+
+  group('multi-account stores and Steam private credentials', () {
+    test(
+      'SteamCredential validates privateAppIds and keepCredentials updates',
+      () {
+        final parsed = SteamCredential.parse(
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'abc123',
+            'username': 'reader',
+            'os': 'windows',
+            'privateAppIds': ['10', '200'],
+          }),
+        );
+        expect(parsed.privateAppIds, ['10', '200']);
+        expect(
+          parsed.toStorageString(),
+          contains('"privateAppIds":["10","200"]'),
+        );
+
+        final updated = SteamCredential.parseForUpdate(
+          jsonEncode({
+            'keepCredentials': true,
+            'username': '',
+            'os': 'linux',
+            'privateAppIds': ['300'],
+          }),
+          existing: parsed,
+        );
+        expect(updated.steamId, '76561198000000001');
+        expect(updated.apiKey, 'abc123');
+        expect(updated.username, isNull);
+        expect(updated.operatingSystem, 'linux');
+        expect(updated.privateAppIds, ['300']);
+
+        for (final bad in [
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'abc123',
+            'privateAppIds': ['10', '10'],
+          }),
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'abc123',
+            'privateAppIds': ['0'],
+          }),
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'abc123',
+            'privateAppIds': [for (var i = 1; i <= 101; i++) '$i'],
+          }),
+          jsonEncode({'keepCredentials': true, 'os': 'linux'}),
+        ]) {
+          expect(
+            () => SteamCredential.parseForUpdate(bad),
+            throwsFormatException,
+            reason: bad,
+          );
+        }
+      },
+    );
+
+    test('ExtensionLocks allows concurrent accounts and blocks exclusive mutations', () async {
+      final locks = ExtensionLocks();
+      final startedA = Completer<void>();
+      final startedB = Completer<void>();
+      final release = Completer<void>();
+
+      final a = locks.account('store-steam', 'default', () async {
+        startedA.complete();
+        await release.future;
+      });
+      final b = locks.account('store-steam', 'jp', () async {
+        startedB.complete();
+        await release.future;
+      });
+      await Future.wait([startedA.future, startedB.future]);
+      await expectLater(
+        locks.account('store-steam', 'jp', () async {}),
+        throwsStateError,
+      );
+      await expectLater(
+        locks.exclusive('store-steam', () async {}),
+        throwsStateError,
+      );
+      release.complete();
+      await Future.wait([a, b]);
+
+      final holdEx = Completer<void>();
+      final startedEx = Completer<void>();
+      final ex = locks.exclusive('store-steam', () async {
+        startedEx.complete();
+        await holdEx.future;
+      });
+      await startedEx.future;
+      await expectLater(
+        locks.account('store-steam', 'default', () async {}),
+        throwsStateError,
+      );
+      holdEx.complete();
+      await ex;
+    });
+
+    test(
+      'ExtensionSecretStore enforces account-bound AAD and monotonic revision',
+      () async {
+        final extRoot = await Directory(p.join(temp.path, 'ext-multi'))
+            .create();
+        final store = ExtensionSecretStore(
+          root: extRoot,
+          secretKey: SecretKey(List.filled(32, 3)),
+        );
+        final data = {
+          'id': 'store-steam',
+          'repository': 'bundled',
+          'authHost': 'api.steampowered.com',
+          'approval': 'a' * 64,
+          'generation': 'g1',
+          'enabled': true,
+        };
+        await store.writeCredential(data, 'default-secret');
+        await store.writeCredential(data, 'jp-secret', accountId: 'jp');
+        expect(await store.secretFile('store-steam').exists(), isTrue);
+        expect(
+          await store.secretFile('store-steam', accountId: 'jp').exists(),
+          isTrue,
+        );
+        expect(await store.readCredential(data), 'default-secret');
+        expect(await store.readCredential(data, accountId: 'jp'), 'jp-secret');
+
+        // Swapping secondary ciphertext into default filename must fail AAD.
+        final jpBytes = await store
+            .secretFile('store-steam', accountId: 'jp')
+            .readAsBytes();
+        await store.secretFile('store-steam').writeAsBytes(jpBytes);
+        await expectLater(store.readCredential(data), throwsA(isA<Object>()));
+
+        // Clearing secondary account deletes its file cleanly.
+        await store.deleteCredential('store-steam', accountId: 'jp');
+        expect(
+          await store.secretFile('store-steam', accountId: 'jp').exists(),
+          isFalse,
+        );
+      },
+    );
+
+    test('SteamDepotDownloader isolates secondary dirs and refuses to delete default root', () async {
+      final baseDir = await Directory(p.join(temp.path, 'depot-iso')).create();
+      final defaultMarker = await File(p.join(baseDir.path, 'default-token'))
+          .writeAsString('keep');
+      final jpDir = await Directory(p.join(baseDir.path, 'accounts', 'jp'))
+          .create(recursive: true);
+      final usDir = await Directory(p.join(baseDir.path, 'accounts', 'us'))
+          .create(recursive: true);
+      await File(p.join(jpDir.path, 'token')).writeAsString('jp');
+      await File(p.join(usDir.path, 'token')).writeAsString('us');
+
+      final downloader = SteamDepotDownloader(
+        executable: '/usr/local/bin/DepotDownloader',
+        dataDirectory: baseDir.path,
+      );
+      expect(downloader.resolveDataDirectory(), baseDir.path);
+      expect(
+        downloader.resolveDataDirectory(accountId: 'jp'),
+        p.join(baseDir.path, 'accounts', 'jp'),
+      );
+      await expectLater(
+        downloader.clearAccountSession('default'),
+        throwsFormatException,
+      );
+      await downloader.clearAccountSession('jp');
+      expect(await jpDir.exists(), isFalse);
+      expect(await usDir.exists(), isTrue);
+      expect(await defaultMarker.exists(), isTrue);
+
+      await downloader.clearAllSecondarySessions();
+      expect(await usDir.exists(), isFalse);
+      expect(await defaultMarker.exists(), isTrue);
+    });
+
+    test('StoreSyncRunner refreshes valid accounts independently', () async {
+      final calls = <String>[];
+      final runner = StoreSyncRunner(
+        hasSecretKey: () => true,
+        catalog: () async => {
+          'extensions': [
+            {
+              'id': 'store-steam',
+              'kind': 'store',
+              'enabled': true,
+              'configured': true,
+              'credentialInvalid': false,
+              'accounts': [
+                {
+                  'id': 'default',
+                  'configured': true,
+                  'credentialInvalid': false,
+                },
+                {'id': 'bad', 'configured': true, 'credentialInvalid': true},
+                {'id': 'jp', 'configured': true, 'credentialInvalid': false},
+              ],
+            },
+          ],
+        },
+        refresh: (id, accountId) async {
+          calls.add('$id:$accountId');
+          if (accountId == 'default') throw StateError('transient');
+          return {};
+        },
+      );
+      await runner.syncConfigured();
+      expect(calls, ['store-steam:default', 'store-steam:jp']);
+    });
+
+    test('Extensions rejects non-default accounts on metadata extensions and advances revision on add/remove', () async {
+      final extRoot = await Directory(p.join(temp.path, 'ext-meta-acct'))
+          .create();
+      final manager = Extensions(
+        root: extRoot,
+        bundled: sources,
+        worker: ExtensionWorker(''),
+        secretKey: SecretKey(List.filled(32, 5)),
+      );
+      await manager.install('bundled', 'metadata-vndb');
+      await expectLater(
+        manager.setCredential('metadata-vndb', 'tok', accountId: 'alt'),
+        throwsFormatException,
+      );
+      await expectLater(
+        manager.invoke('metadata-vndb', 'search', {}, accountId: 'alt'),
+        throwsFormatException,
+      );
+
+      await manager.install('bundled', 'store-steam');
+      final initial = ((await manager.catalog())['extensions'] as List<Json>)
+          .singleWhere((r) => r['id'] == 'store-steam');
+      final rev0 = initial['revision'] as String;
+      await manager.setCredential(
+        'store-steam',
+        '76561198000000001:key1',
+        accountId: 'jp',
+        label: 'JP Alt',
+      );
+      final afterAdd = ((await manager.catalog())['extensions'] as List<Json>)
+          .singleWhere((r) => r['id'] == 'store-steam');
+      final rev1 = afterAdd['revision'] as String;
+      expect(rev1, isNot(rev0));
+      final accounts = (afterAdd['accounts'] as List<dynamic>).cast<Json>();
+      expect(accounts.single['id'], 'jp');
+      expect(accounts.single['label'], 'JP Alt');
+      expect(accounts.single.containsKey('apiKey'), isFalse);
+      expect(accounts.single.containsKey('steamId'), isFalse);
+
+      await manager.setCredential('store-steam', '', accountId: 'jp');
+      final afterRemove =
+          ((await manager.catalog())['extensions'] as List<Json>).singleWhere(
+            (r) => r['id'] == 'store-steam',
+          );
+      final rev2 = afterRemove['revision'] as String;
+      expect(rev2, isNot(rev0));
+      expect(rev2, isNot(rev1));
+      expect(afterRemove['accounts'], isEmpty);
+    });
+
+    test('StoreAccountRegistry enforces 16-account limit with legacy default secret and setCredential checks capacity before writing', () async {
+      final extRoot = await Directory(p.join(temp.path, 'ext-limit')).create();
+      final secretStore = ExtensionSecretStore(
+        root: extRoot,
+        secretKey: SecretKey(List.filled(32, 8)),
+      );
+      final registry = StoreAccountRegistry(secretStore);
+      for (var i = 1; i <= StoreAccountRegistry.maxAccounts; i++) {
+        await registry.upsert(
+          'store-steam',
+          StoreAccountRecord(id: 'acct-$i', label: 'Account $i'),
+          hasDefaultSecret: false,
+        );
+      }
+      // Coexisting legacy default secret pushes total to 17 -> rejected.
+      await expectLater(
+        registry.list('store-steam', hasDefaultSecret: true),
+        throwsStateError,
+      );
+      await expectLater(
+        registry.upsert(
+          'store-steam',
+          const StoreAccountRecord(id: 'acct-1', label: 'Updated'),
+          hasDefaultSecret: true,
+        ),
+        throwsStateError,
+      );
+
+      // setCredential must reject the 17th account without writing a secret file.
+      final manager = Extensions(
+        root: extRoot,
+        bundled: sources,
+        worker: ExtensionWorker(''),
+        secretKey: SecretKey(List.filled(32, 8)),
+      );
+      await manager.install('bundled', 'store-steam');
+      await expectLater(
+        manager.setCredential(
+          'store-steam',
+          '76561198000000099:key99',
+          accountId: 'overflow',
+          label: 'Overflow',
+        ),
+        throwsStateError,
+      );
+      expect(
+        await secretStore
+            .secretFile('store-steam', accountId: 'overflow')
+            .exists(),
+        isFalse,
+      );
+      // Replacing an existing credential still advances revision via random nonce
+      // without rewriting the installation manifest.
+      await manager.setCredential(
+        'store-steam',
+        '76561198000000001:key1',
+        accountId: 'acct-1',
+      );
+      final manifestFile = secretStore.extensionFile('store-steam', 'json');
+      final manifestBefore = await manifestFile.readAsString();
+      final revBefore =
+          (((await manager.catalog())['extensions'] as List<Json>).singleWhere(
+                (r) => r['id'] == 'store-steam',
+              ))['revision']
+              as String;
+      await manager.setCredential(
+        'store-steam',
+        '76561198000000001:key1',
+        accountId: 'acct-1',
+      );
+      final revAfter =
+          (((await manager.catalog())['extensions'] as List<Json>).singleWhere(
+                (r) => r['id'] == 'store-steam',
+              ))['revision']
+              as String;
+      expect(revAfter, isNot(revBefore));
+      expect(await manifestFile.readAsString(), manifestBefore);
+    });
+  });
 }

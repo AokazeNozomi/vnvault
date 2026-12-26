@@ -317,6 +317,15 @@ class Translations$extensions$en {
 	/// en: 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.'
 	String get steamHelp => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.';
 
+	/// en: 'Server session directory · $path'
+	String steamSessionPath({required Object path}) => 'Server session directory · ${path}';
+
+	/// en: 'Leave SteamID64 and Web API key blank to keep the saved credentials while updating username, OS, or private App IDs.'
+	String get steamKeepCredentialsHelp => 'Leave SteamID64 and Web API key blank to keep the saved credentials while updating username, OS, or private App IDs.';
+
+	/// en: 'Enter both SteamID64 and Web API key, or leave both blank to keep existing values.'
+	String get steamCredentialsPairRequired => 'Enter both SteamID64 and Web API key, or leave both blank to keep existing values.';
+
 	/// en: 'SteamID64'
 	String get steamIdLabel => 'SteamID64';
 
@@ -335,6 +344,12 @@ class Translations$extensions$en {
 	/// en: 'Use letters, numbers, underscores, dots, or hyphens (cannot start with -).'
 	String get steamUsernameInvalid => 'Use letters, numbers, underscores, dots, or hyphens (cannot start with -).';
 
+	/// en: 'Private / hidden App IDs (optional, one per line or comma-separated)'
+	String get steamPrivateAppIdsLabel => 'Private / hidden App IDs (optional, one per line or comma-separated)';
+
+	/// en: 'Enter up to 100 unique numeric Steam App IDs.'
+	String get steamPrivateAppIdsInvalid => 'Enter up to 100 unique numeric Steam App IDs.';
+
 	/// en: 'Depot OS'
 	String get steamOsLabel => 'Depot OS';
 
@@ -346,6 +361,27 @@ class Translations$extensions$en {
 
 	/// en: 'macOS'
 	String get steamOsMacos => 'macOS';
+
+	/// en: 'Account label'
+	String get accountLabelField => 'Account label';
+
+	/// en: 'Account ID'
+	String get accountIdField => 'Account ID';
+
+	/// en: 'Use 1–32 lowercase letters, numbers, or hyphens (cannot start with -).'
+	String get accountIdInvalid => 'Use 1–32 lowercase letters, numbers, or hyphens (cannot start with -).';
+
+	/// en: 'This account ID is already in use.'
+	String get accountIdTaken => 'This account ID is already in use.';
+
+	/// en: 'Enter at most 64 characters without control characters.'
+	String get accountLabelInvalid => 'Enter at most 64 characters without control characters.';
+
+	/// en: 'Remove account'
+	String get removeAccount => 'Remove account';
+
+	/// en: 'Remove account $account from $id? This deletes its saved credential, cached purchases, and any isolated Steam session directory. $description'
+	String removeAccountPrompt({required Object account, required Object id, required Object description}) => 'Remove account ${account} from ${id}? This deletes its saved credential, cached purchases, and any isolated Steam session directory.\n\n${description}';
 
 	/// en: 'VNDB API token'
 	String get vndbCredentialLabel => 'VNDB API token';
@@ -785,6 +821,15 @@ class Translations$stores$en {
 	/// en: 'No credential saved'
 	String get noCredential => 'No credential saved';
 
+	/// en: 'Add account'
+	String get addAccount => 'Add account';
+
+	/// en: 'Add $store account'
+	String addAccountTitle({required Object store}) => 'Add ${store} account';
+
+	/// en: 'Default'
+	String get defaultAccount => 'Default';
+
 	/// en: 'Sync'
 	String get sync => 'Sync';
 
@@ -1002,16 +1047,28 @@ extension on Translations {
 			'extensions.purchaseExport' => 'Purchase export (JSON)',
 			'extensions.steamCredentialLabel' => 'SteamID64:Web API key',
 			'extensions.steamHelp' => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.',
+			'extensions.steamSessionPath' => ({required Object path}) => 'Server session directory · ${path}',
+			'extensions.steamKeepCredentialsHelp' => 'Leave SteamID64 and Web API key blank to keep the saved credentials while updating username, OS, or private App IDs.',
+			'extensions.steamCredentialsPairRequired' => 'Enter both SteamID64 and Web API key, or leave both blank to keep existing values.',
 			'extensions.steamIdLabel' => 'SteamID64',
 			'extensions.steamIdInvalid' => 'Enter a 17-digit SteamID64.',
 			'extensions.steamApiKeyLabel' => 'Steam Web API key',
 			'extensions.steamApiKeyInvalid' => 'Enter a valid alphanumeric Web API key.',
 			'extensions.steamUsernameLabel' => 'Steam login username (optional, for depot downloads)',
 			'extensions.steamUsernameInvalid' => 'Use letters, numbers, underscores, dots, or hyphens (cannot start with -).',
+			'extensions.steamPrivateAppIdsLabel' => 'Private / hidden App IDs (optional, one per line or comma-separated)',
+			'extensions.steamPrivateAppIdsInvalid' => 'Enter up to 100 unique numeric Steam App IDs.',
 			'extensions.steamOsLabel' => 'Depot OS',
 			'extensions.steamOsWindows' => 'Windows (default)',
 			'extensions.steamOsLinux' => 'Linux',
 			'extensions.steamOsMacos' => 'macOS',
+			'extensions.accountLabelField' => 'Account label',
+			'extensions.accountIdField' => 'Account ID',
+			'extensions.accountIdInvalid' => 'Use 1–32 lowercase letters, numbers, or hyphens (cannot start with -).',
+			'extensions.accountIdTaken' => 'This account ID is already in use.',
+			'extensions.accountLabelInvalid' => 'Enter at most 64 characters without control characters.',
+			'extensions.removeAccount' => 'Remove account',
+			'extensions.removeAccountPrompt' => ({required Object account, required Object id, required Object description}) => 'Remove account ${account} from ${id}? This deletes its saved credential, cached purchases, and any isolated Steam session directory.\n\n${description}',
 			'extensions.vndbCredentialLabel' => 'VNDB API token',
 			'extensions.itchGogCredentialLabel' => 'Token or purchase JSON',
 			'extensions.bearerCredentialLabel' => 'Bearer token',
@@ -1143,6 +1200,9 @@ extension on Translations {
 			'stores.invalidCredential' => 'Check the credential and approved download hosts.',
 			'stores.connected' => 'Connected',
 			'stores.noCredential' => 'No credential saved',
+			'stores.addAccount' => 'Add account',
+			'stores.addAccountTitle' => ({required Object store}) => 'Add ${store} account',
+			'stores.defaultAccount' => 'Default',
 			'stores.sync' => 'Sync',
 			'stores.synced' => 'Store synchronized.',
 			'stores.browse' => 'Browse',

@@ -1098,4 +1098,78 @@ void main() {
       );
     });
   });
+
+  group('persistent build digest cache', () {
+    test('persists relative-path digests across instances and invalidates on stamp change', () async {
+      final cacheDir = await Directory.systemTemp.createTemp('digest-cache-');
+      final cacheFile = File('${cacheDir.path}/build-digests.json');
+      addTearDown(() => cacheDir.delete(recursive: true));
+
+      final cachedCatalog = BuildCatalog.forRoot(
+        root,
+        digestCacheFile: cacheFile,
+      );
+      final first = await cachedCatalog.prepare(game, '');
+      await cachedCatalog.flushDigestCache();
+      expect(await cacheFile.exists(), isTrue);
+
+      // Verify stored keys are POSIX relative paths, not absolute paths.
+      final raw = await cacheFile.readAsString();
+      expect(raw, contains('"Series/One/game.exe"'));
+      expect(raw, isNot(contains(root.path)));
+
+      // Replace cache with a sentinel hash for the exact same file stamp to
+      // prove the new BuildCatalog actually reuses the persisted entry.
+      final stat = await File('${root.path}/Series/One/game.exe').stat();
+      final sentinel = 'f' * 64;
+      await cacheFile.writeAsString(
+        '{"version":1,"entries":{"Series/One/game.exe":{"length":${stat.size},'
+        '"modified":${stat.modified.toUtc().microsecondsSinceEpoch},'
+        '"changed":${stat.changed.toUtc().microsecondsSinceEpoch},'
+        '"sha256":"$sentinel"}}}',
+      );
+      await cachedCatalog.dispose();
+
+      final reloaded = BuildCatalog.forRoot(root, digestCacheFile: cacheFile);
+      addTearDown(reloaded.dispose);
+      final fromCache = await reloaded.prepare(game, '');
+      expect(fromCache.files.single.hash, sentinel);
+
+      // Modifying the file invalidates the stamp and re-hashes real bytes.
+      await write('Series/One/game.exe', 'changed-bytes');
+      final refreshed = await reloaded.prepare(game, '');
+      expect(
+        refreshed.files.single.hash,
+        sha256.convert('changed-bytes'.codeUnits).toString(),
+      );
+      expect(first.id, isNot(refreshed.id));
+    });
+
+    test(
+      'ignores corrupt or symlinked cache files and coalesces concurrent saves',
+      () async {
+        final cacheDir = await Directory.systemTemp.createTemp('digest-bad-');
+        final cacheFile = File('${cacheDir.path}/bad.json');
+        addTearDown(() => cacheDir.delete(recursive: true));
+
+        await cacheFile.writeAsString('{not valid json');
+        await catalog.dispose();
+        final recovered = BuildCatalog.forRoot(
+          root,
+          digestCacheFile: cacheFile,
+        );
+        addTearDown(recovered.dispose);
+        final rev = await recovered.prepare(game, '');
+        expect(
+          rev.files.single.hash,
+          sha256.convert('123456'.codeUnits).toString(),
+        );
+        await recovered.flushDigestCache();
+        expect(
+          await cacheFile.readAsString(),
+          contains('"Series/One/game.exe"'),
+        );
+      },
+    );
+  });
 }

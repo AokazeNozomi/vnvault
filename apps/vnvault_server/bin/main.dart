@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path/path.dart' as path;
 import 'package:vnvault_server/src/admin/operations.dart';
 import 'package:vnvault_server/src/auth/access.dart';
+import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/generated/serverpod.dart';
@@ -25,6 +27,13 @@ Future<void> main(List<String> args) async {
   final access = LibraryAccess.fromEnvironment(Platform.environment);
   final root = Directory(_required('LIBRARY_ROOT'));
   if (!await root.exists()) throw StateError('Library root unavailable');
+  final digestCachePath = Platform.environment['BUILD_DIGEST_CACHE']?.trim();
+  if (digestCachePath != null && digestCachePath.isNotEmpty) {
+    if (!path.isAbsolute(digestCachePath)) {
+      throw StateError('BUILD_DIGEST_CACHE must be an absolute path');
+    }
+    BuildCatalog.forRoot(root, digestCacheFile: File(digestCachePath));
+  }
   final extensions = Extensions.instance;
   final broker = HostBroker.instance;
   AdminService.configure(

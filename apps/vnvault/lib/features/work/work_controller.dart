@@ -129,7 +129,7 @@ class TransfersController extends _$TransfersController {
               server.closed || !ref.mounted || _cancelled.contains(id);
           try {
             await server.exclusive(id, () async {
-              final manifest = await server.client.build.manifest(
+              final manifest = await server.controlClient.build.manifest(
                 id,
                 task.patch,
               );

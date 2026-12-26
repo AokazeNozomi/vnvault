@@ -41,6 +41,8 @@ class AdminService {
     )?
     reviewCoverFn,
     Future<LibraryEntry?> Function(Session session, int id)? findEntryById,
+    Future<LibraryEntry?> Function(Session session, String folder)?
+    findEntryByFolder,
     Future<LibraryEntry?> Function(Session session, int id, String title)?
     updateEntryTitle,
     BuildCatalog Function(Directory root)? buildCatalogForRoot,
@@ -52,6 +54,12 @@ class AdminService {
        _findEntryById =
            findEntryById ??
            ((session, id) => LibraryEntry.db.findById(session, id)),
+       _findEntryByFolder =
+           findEntryByFolder ??
+           ((session, folder) => LibraryEntry.db.findFirstRow(
+             session,
+             where: (row) => row.folder.equals(folder),
+           )),
        _updateEntryTitle =
            updateEntryTitle ??
            ((session, id, title) => LibraryEntry.db.updateById(
@@ -75,6 +83,7 @@ class AdminService {
               purchase.store,
               purchase.product,
               stage,
+              accountId: purchase.account,
               snapshot: purchase.snapshot,
               cancelled: cancelled,
             ),
@@ -137,6 +146,8 @@ class AdminService {
   )
   _reviewCover;
   final Future<LibraryEntry?> Function(Session session, int id) _findEntryById;
+  final Future<LibraryEntry?> Function(Session session, String folder)
+  _findEntryByFolder;
   final Future<LibraryEntry?> Function(Session session, int id, String title)
   _updateEntryTitle;
   final BuildCatalog Function(Directory root) _buildCatalogForRoot;
@@ -239,6 +250,8 @@ class AdminService {
         await _extensions.setCredential(
           command.id,
           command.credential,
+          accountId: command.account,
+          label: command.label,
           expectedApproval: command.expectedApproval,
           expectedRevision: command.expectedRevision,
         );
@@ -303,8 +316,15 @@ class AdminService {
     switch (command) {
       case InboxCommand(:final page):
         return {...await inbox.list(page), ...await _storage(inbox.directory)};
-      case DownloadCommand(:final id, :final productId, :final snapshot):
-        final job = _downloads.enqueue(id, [productId], snapshot).single;
+      case DownloadCommand(
+        :final id,
+        :final productId,
+        :final snapshot,
+        :final account,
+      ):
+        final job = _downloads
+            .enqueue(id, [productId], snapshot, account: account)
+            .single;
         final receipt = await job.done;
         if (receipt == null) {
           final reason = job.failureReason;
@@ -312,8 +332,18 @@ class AdminService {
           throw StateError('Download failed or cancelled');
         }
         return {'message': 'Staged ${receipt.bytes} bytes in the store inbox'};
-      case QueueDownloadsCommand(:final id, :final productIds, :final snapshot):
-        final jobs = _downloads.enqueue(id, productIds, snapshot);
+      case QueueDownloadsCommand(
+        :final id,
+        :final productIds,
+        :final snapshot,
+        :final account,
+      ):
+        final jobs = _downloads.enqueue(
+          id,
+          productIds,
+          snapshot,
+          account: account,
+        );
         return {'count': jobs.length};
       case CancelDownloadCommand(:final id):
         _downloads.cancel(id);
@@ -404,6 +434,23 @@ class AdminService {
         final indexed = command.destinationKind == 'game'
             ? await _runCoordinatedScan(session, root)
             : null;
+        if (command.destinationKind == 'game') {
+          try {
+            final entry = await _findEntryByFolder(
+              session,
+              promoted.destination,
+            );
+            if (entry != null && entry.id != null) {
+              unawaited(
+                _buildCatalogForRoot(root)
+                    .prepare(entry, '')
+                    .then<void>((_) {}, onError: (Object _) {}),
+              );
+            }
+          } on Object {
+            // Digest pre-warming is best-effort after promotion succeeds.
+          }
+        }
         return {
           'ok': true,
           'destination': promoted.destination,

@@ -408,7 +408,7 @@ void main() {
         Download? retry,
       }) async {
         final version = GameInstaller.buildId(
-          await game.server.client.build.manifest(id, patch),
+          await game.server.controlClient.build.manifest(id, patch),
         );
         final queue = scope.read(transfersControllerProvider.notifier);
         await queue.enqueue(

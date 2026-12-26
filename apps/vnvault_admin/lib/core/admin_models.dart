@@ -372,6 +372,48 @@ class MetadataRecordDetails {
   final int? artworkCount;
 }
 
+class StoreAccountEntry {
+  const StoreAccountEntry({
+    required this.id,
+    required this.label,
+    required this.configured,
+    required this.credentialInvalid,
+    required this.canMirror,
+    required this.canListUploads,
+    this.steamOs,
+    this.steamUsername,
+    this.privateAppIds = const [],
+  });
+
+  factory StoreAccountEntry.fromJson(Json json) => StoreAccountEntry(
+    id: json.field('id', 'default'),
+    label: json.field('label'),
+    configured: json['configured'] == true,
+    credentialInvalid: json['credentialInvalid'] == true,
+    canMirror: json['canMirror'] is bool ? json['canMirror'] as bool : null,
+    canListUploads: json['canListUploads'] == true,
+    steamOs: json['steamOs'] is String ? json['steamOs'] as String : null,
+    steamUsername: json['steamUsername'] is String
+        ? json['steamUsername'] as String
+        : null,
+    privateAppIds: (json['privateAppIds'] as List<dynamic>? ?? const [])
+        .map((value) => value.toString())
+        .toList(growable: false),
+  );
+
+  final String id;
+  final String label;
+  final bool configured;
+  final bool credentialInvalid;
+  final bool? canMirror;
+  final bool canListUploads;
+  final String? steamOs;
+  final String? steamUsername;
+  final List<String> privateAppIds;
+
+  String get displayName => label.isNotEmpty ? label : id;
+}
+
 class InstalledExtension {
   const InstalledExtension({
     required this.id,
@@ -388,6 +430,7 @@ class InstalledExtension {
     this.authHost,
     this.canMirror,
     this.steamDepotAvailable,
+    this.accounts = const [],
   });
 
   factory InstalledExtension.fromJson(Json json) => InstalledExtension(
@@ -407,6 +450,7 @@ class InstalledExtension {
         ? json['steamDepotAvailable'] as bool
         : null,
     canListUploads: json['canListUploads'] == true,
+    accounts: json.rows('accounts').map(StoreAccountEntry.fromJson).toList(),
   );
 
   final String id;
@@ -423,9 +467,12 @@ class InstalledExtension {
   final bool? canMirror;
   final bool? steamDepotAvailable;
   final bool canListUploads;
+  final List<StoreAccountEntry> accounts;
 
   bool get isBundled => repository == 'bundled';
   bool get isCatalogOnly => isBundled && !(canMirror ?? authHost == null);
+  bool isAccountCatalogOnly(StoreAccountEntry account) =>
+      isBundled && !(account.canMirror ?? authHost == null);
   bool get isLocalMetadataExport =>
       isBundled && authHost == null && id == 'metadata-erogamescape';
   bool get isLocalPurchaseExport =>

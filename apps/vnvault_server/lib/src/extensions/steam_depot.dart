@@ -7,6 +7,7 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
 import '../builds/paths.dart';
 import '../builds/safe_fs.dart';
@@ -49,7 +50,7 @@ final class SteamDepotDownloader {
   final int maxBytes;
   final DepotProcessStarter _startProcess;
 
-  static final appIdPattern = RegExp(r'^[1-9]\d{0,9}$');
+  static final appIdPattern = steamAppIdPattern;
   static const _allowedEnv = [
     'PATH',
     'LANG',
@@ -189,6 +190,103 @@ final class SteamDepotDownloader {
     }
   }
 
+  String? resolveDataDirectory({String accountId = defaultStoreAccountId}) {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    final base = dataDirectory;
+    if (base == null) return null;
+    if (accountId == defaultStoreAccountId) return base;
+    if (!path.isAbsolute(base)) {
+      throw StateError('DEPOT_DOWNLOADER_DATA_DIR must be an absolute path');
+    }
+    final normalizedBase = path.normalize(base);
+    final resolved = path.normalize(
+      path.join(normalizedBase, 'accounts', accountId),
+    );
+    if (!path.isWithin(normalizedBase, resolved)) {
+      throw StateError('Invalid Steam account directory');
+    }
+    return resolved;
+  }
+
+  Future<String?> _resolveSecondaryAccountsRoot() async {
+    final base = dataDirectory;
+    if (base == null) return null;
+    if (!path.isAbsolute(base)) {
+      throw StateError('DEPOT_DOWNLOADER_DATA_DIR must be an absolute path');
+    }
+    final baseType = await FileSystemEntity.type(base, followLinks: false);
+    if (baseType == FileSystemEntityType.notFound) return null;
+    if (baseType != FileSystemEntityType.directory) {
+      throw StateError('DEPOT_DOWNLOADER_DATA_DIR must be a directory');
+    }
+    final root = await Directory(base).resolveSymbolicLinks();
+    final accountsPath = path.join(root, 'accounts');
+    final accountsType = await FileSystemEntity.type(
+      accountsPath,
+      followLinks: false,
+    );
+    if (accountsType == FileSystemEntityType.notFound) return null;
+    if (accountsType != FileSystemEntityType.directory) {
+      throw StateError('Invalid Steam accounts directory');
+    }
+    final accountsRoot = await Directory(accountsPath).resolveSymbolicLinks();
+    if (!path.equals(accountsRoot, accountsPath) ||
+        !path.isWithin(root, accountsRoot)) {
+      throw StateError('Invalid Steam accounts directory');
+    }
+    return accountsRoot;
+  }
+
+  Future<void> _deleteSecondaryDirectory(
+    String accountsRoot,
+    String accountId,
+  ) async {
+    final targetPath = path.join(accountsRoot, accountId);
+    final targetType = await FileSystemEntity.type(
+      targetPath,
+      followLinks: false,
+    );
+    if (targetType == FileSystemEntityType.notFound) return;
+    if (targetType != FileSystemEntityType.directory) {
+      throw StateError('Invalid Steam account directory');
+    }
+    final targetRoot = await Directory(targetPath).resolveSymbolicLinks();
+    if (!path.equals(targetRoot, targetPath) ||
+        !path.isWithin(accountsRoot, targetRoot)) {
+      throw StateError('Invalid Steam account directory');
+    }
+    await restoreOwnerPermissions(targetRoot);
+    await Directory(targetRoot).delete(recursive: true);
+  }
+
+  Future<void> clearAccountSession(String accountId) async {
+    if (accountId == defaultStoreAccountId ||
+        !isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    final accountsRoot = await _resolveSecondaryAccountsRoot();
+    if (accountsRoot == null) return;
+    await _deleteSecondaryDirectory(accountsRoot, accountId);
+  }
+
+  Future<void> clearAllSecondarySessions() async {
+    final accountsRoot = await _resolveSecondaryAccountsRoot();
+    if (accountsRoot == null) return;
+    await for (final entry in Directory(
+      accountsRoot,
+    ).list(followLinks: false)) {
+      final name = path.basename(entry.path);
+      if (name == defaultStoreAccountId || !isValidStoreAccountId(name)) {
+        continue;
+      }
+      final type = await FileSystemEntity.type(entry.path, followLinks: false);
+      if (type != FileSystemEntityType.directory) continue;
+      await _deleteSecondaryDirectory(accountsRoot, name);
+    }
+  }
+
   static List<String> buildArguments({
     required String appId,
     required String outputDirectory,
@@ -264,6 +362,7 @@ final class SteamDepotDownloader {
     required String appId,
     required String username,
     String operatingSystem = 'windows',
+    String accountId = defaultStoreAccountId,
     required Directory stage,
     bool Function()? cancelled,
     Duration timeout = const Duration(hours: 4),
@@ -277,9 +376,10 @@ final class SteamDepotDownloader {
     if (!SteamCredential.allowedOperatingSystems.contains(operatingSystem)) {
       throw const FormatException('Invalid Steam operating system');
     }
+    final accountDataDir = resolveDataDirectory(accountId: accountId);
     await validateExecutable(executable);
-    if (dataDirectory != null) {
-      await prepareDataDirectory(dataDirectory!);
+    if (accountDataDir != null) {
+      await prepareDataDirectory(accountDataDir);
     }
 
     void checkCancelled() {
@@ -325,7 +425,7 @@ final class SteamDepotDownloader {
         username: username,
         operatingSystem: operatingSystem,
       );
-      final env = scrubbedEnvironment(environment, dataDirectory);
+      final env = scrubbedEnvironment(environment, accountDataDir);
       process = await _startProcess(
         executable,
         args,

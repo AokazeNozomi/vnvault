@@ -115,4 +115,49 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'store account validators and slugification enforce canonical rules',
+    () {
+      for (final valid in ['default', 'jp', 'alt-2', 'a', 'a' * 32]) {
+        expect(isValidStoreAccountId(valid), isTrue, reason: valid);
+      }
+      for (final invalid in [
+        '',
+        '-bad',
+        'Upper',
+        'has space',
+        'has_underscore',
+        'a.b',
+        'a/b',
+        'a' * 33,
+      ]) {
+        expect(isValidStoreAccountId(invalid), isFalse, reason: invalid);
+      }
+
+      expect(isValidStoreAccountLabel(''), isTrue);
+      expect(isValidStoreAccountLabel('Main JP Account'), isTrue);
+      expect(isValidStoreAccountLabel('a' * 64), isTrue);
+      expect(isValidStoreAccountLabel('a' * 65), isFalse);
+      expect(isValidStoreAccountLabel('bad\nlabel'), isFalse);
+      expect(isValidStoreAccountLabel('bad\x00label'), isFalse);
+
+      expect(slugifyStoreAccountLabel('JP Main!'), 'jp-main');
+      expect(slugifyStoreAccountLabel('Default'), 'default-2');
+      expect(
+        slugifyStoreAccountLabel('JP Main', existing: ['jp-main']),
+        'jp-main-2',
+      );
+      expect(
+        slugifyStoreAccountLabel('日本語', existing: ['account']),
+        'account-2',
+      );
+      final longSlug = slugifyStoreAccountLabel(
+        'very long account label exceeding thirty two characters',
+        existing: ['very-long-account-label-exceedin'],
+      );
+      expect(isValidStoreAccountId(longSlug), isTrue);
+      expect(longSlug.endsWith('-2'), isTrue);
+    },
+  );
 }

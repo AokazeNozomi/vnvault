@@ -18,6 +18,71 @@ final sha256HexPattern = RegExp(r'^[0-9a-f]{64}$');
 /// Returns true when [value] is a 64-character lowercase hexadecimal SHA-256 digest.
 bool isSha256Hex(String value) => sha256HexPattern.hasMatch(value);
 
+/// Default account identifier for single-account and legacy store installations.
+const defaultStoreAccountId = 'default';
+
+/// Maximum trimmed length for a human-readable store account label.
+const maxStoreAccountLabelLength = 64;
+
+/// Matches a canonical lowercase store account slug (1 to 32 characters).
+final storeAccountIdPattern = RegExp(r'^[a-z0-9][a-z0-9-]{0,31}$');
+
+/// Maximum number of private Steam App IDs stored on a Steam credential.
+const maxSteamPrivateAppIds = 100;
+
+/// Matches a positive Steam numeric App ID (up to 10 digits).
+final steamAppIdPattern = RegExp(r'^[1-9]\d{0,9}$');
+
+/// Matches a 17-digit SteamID64 identifier.
+final steamIdPattern = RegExp(r'^\d{17}$');
+
+/// Matches a Steam Web API key (1 to 128 ASCII alphanumeric characters).
+final steamApiKeyPattern = RegExp(r'^[a-zA-Z0-9]{1,128}$');
+
+/// Matches a Steam login username acceptable to DepotDownloader flags.
+final steamUsernamePattern = RegExp(r'^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$');
+
+final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
+
+/// Returns true when [value] is a valid store account identifier.
+bool isValidStoreAccountId(String value) =>
+    storeAccountIdPattern.hasMatch(value);
+
+/// Returns true when [value] is a safe display label for a store account.
+bool isValidStoreAccountLabel(String value) =>
+    value.trim().length <= maxStoreAccountLabelLength &&
+    !_controlChars.hasMatch(value);
+
+/// Derives a unique, valid store account slug from [label].
+///
+/// Lowercases ASCII alphanumerics separated by single hyphens, trims to 32
+/// characters, and avoids `'default'` and any identifier in [existing].
+String slugifyStoreAccountLabel(
+  String label, {
+  Iterable<String> existing = const [],
+}) {
+  final taken = {defaultStoreAccountId, ...existing};
+  final raw = label
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '');
+  var base = raw.isEmpty ? 'account' : raw;
+  if (base.length > 32) {
+    base = base.substring(0, 32).replaceAll(RegExp(r'-+$'), '');
+  }
+  if (base.isEmpty) base = 'account';
+  if (!taken.contains(base)) return base;
+  for (var index = 2; ; index++) {
+    final suffix = '-$index';
+    final prefixMax = 32 - suffix.length;
+    var prefix = base.length > prefixMax ? base.substring(0, prefixMax) : base;
+    prefix = prefix.replaceAll(RegExp(r'-+$'), '');
+    if (prefix.isEmpty) prefix = 'account';
+    final candidate = '$prefix$suffix';
+    if (!taken.contains(candidate)) return candidate;
+  }
+}
+
 /// Returns true when [name] is a safe single path segment on Windows, macOS and Linux.
 bool isPortableName(String name, {int maxLength = 255}) =>
     name.isNotEmpty &&

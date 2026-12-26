@@ -61,13 +61,13 @@ Reinstall older bundled stores to use these features. Account-backed operations 
 
 The server image bundles a pinned, SHA-256-verified `SteamRE/DepotDownloader` Linux x64 binary at `/usr/local/bin/DepotDownloader` with persistent session storage at `/data/steam` (`DEPOT_DOWNLOADER_BIN` and `DEPOT_DOWNLOADER_DATA_DIR`). Set `DEPOT_DOWNLOADER_BIN=` in `.env.server` to keep Steam catalog-only.
 
-- **Credential format:** Legacy `SteamID64:WebApiKey` keeps catalog sync working without depot downloads. In **Stores** or **Extensions**, the Steam dialog saves a JSON object when you supply a Steam login username:
+- **Credential format:** Legacy `SteamID64:WebApiKey` keeps catalog sync working without depot downloads. In **Stores** or **Extensions**, the Steam dialog saves a JSON object when you supply a Steam login username, non-default OS, or private App IDs:
   ```json
-  {"steamId":"76561198012345678","apiKey":"replace-in-the-console","username":"steamaccount","os":"windows"}
+  {"steamId":"76561198012345678","apiKey":"replace-in-the-console","username":"steamaccount","os":"windows","privateAppIds":["123456"]}
   ```
-  Raw Steam passwords are rejected. The `apiKey` is sent only to `api.steampowered.com` (never to `store.steampowered.com` or `DepotDownloader`). Reinstall `store-steam` to `1.3.0` before saving depot credentials on an upgraded server.
-- **Content policy:** Under `CONTENT_POLICY=standard_only`, `store-steam` flags Steam content descriptors `1` (nudity/sexual content), `3` (adult-only sexual content), and `4` (gratuitous sexual content) as adult on sync and re-checks both ownership (`GetOwnedGames` `input_json`) and full Storefront `appdetails` at download time, failing closed if the app is unverified or restricted.
-- **One-time QR sign-in:** Seed a `-remember-password` refresh token inside the server container using the Steam Mobile App (no password stored in VNVault):
+  Raw Steam passwords are rejected. The `apiKey` is sent only to `api.steampowered.com` (never to `store.steampowered.com` or `DepotDownloader`). Reinstall `store-steam` to `1.4.0` to include hidden/unvetted apps (`skip_unvetted_apps=0`) and optional `privateAppIds` (up to 100 unique numeric App IDs merged into sync in batches of 10 per page to stay within the worker request limit). When editing an existing valid Steam account in the console, leave both `SteamID64` and `Web API key` blank to keep the saved credentials while updating username, OS, or `privateAppIds`.
+- **Content policy:** Under `CONTENT_POLICY=standard_only`, `store-steam` flags Steam content descriptors `1` (nudity/sexual content), `3` (adult-only sexual content), and `4` (gratuitous sexual content) as adult on sync and re-checks both ownership (`GetOwnedGames` `input_json`) and full Storefront `appdetails` at download time, failing closed if the app is unverified or restricted. Apps listed in `privateAppIds` skip the `GetOwnedGames` ownership gate because Valve omits Private games from Web API responses; `DepotDownloader` verifies the Steam3 license directly during download.
+- **One-time QR sign-in:** Seed a `-remember-password` refresh token inside the server container using the Steam Mobile App (no password stored in VNVault). Use `/data/steam` for the default account and `/data/steam/accounts/<accountId>` for each additional Steam account:
   ```sh
   docker exec -it <container> sh -c 'mkdir -p /data/steam && HOME=/data/steam XDG_DATA_HOME=/data/steam XDG_CONFIG_HOME=/data/steam DOTNET_BUNDLE_EXTRACT_BASE_DIR=/scratch /usr/local/bin/DepotDownloader -app <ownedAppId> -qr -remember-password -manifest-only -dir /scratch/steam-auth'
   ```
@@ -138,11 +138,23 @@ For itch.io and GOG, a plain token loads the owned catalog. To enable transfers 
 
 Transfers allow up to 32 GiB per artifact. An interrupted body with a known length can resume twice within the same operation. The server checks HTTP 206 and the exact range, then verifies the entire file against the expected SHA-256. Cancellation, a digest mismatch or a failed retry removes the partial transfer. After a restart or expired URL, start a new transfer.
 
+### Multiple store accounts
+
+Every installed store extension supports up to 16 independent accounts (identified by a lowercase slug `^[a-z0-9][a-z0-9-]{0,31}$`).
+
+- The initial `default` account keeps its legacy `<id>.secret` and `<id>.purchases` filenames and `/data/steam` session directory for zero-migration compatibility.
+- Additional accounts use `<id>.acct-<accountId>.secret`, `<id>.acct-<accountId>.purchases`, account-bound authenticated encryption data, and (for Steam) isolated `/data/steam/accounts/<accountId>` directories.
+- Non-secret labels are stored in `<id>.accounts.json`. Adding, editing, disconnecting, or removing any account advances the extension's `revision` so stale review confirmations are rejected.
+- Clearing a secondary account removes its account entry, encrypted credential, cached catalog, and isolated Steam session directory. Removing a store extension deletes all account files and secondary Steam session directories.
+- Periodic sync (`STORE_SYNC_MINUTES`) refreshes every enabled, configured account independently so one failing or invalid account never blocks another.
+
 ### Store synchronization
 
-Both single and batch download requests include the `snapshot` identifier of the reviewed encrypted catalog. If the server refreshes the catalog or the operator replaces its credentials during a batch, the next request stops before staging a file. Reopen the store and review the remaining items against the new catalog.
+Both single and batch download requests include the `snapshot` identifier of the reviewed encrypted catalog (and optional `account`, defaulting to `default`). If the server refreshes the catalog or the operator replaces its credentials during a batch, the next request stops before staging a file. Reopen the store and review the remaining items against the new catalog.
 
-`STORE_SYNC_MINUTES` opts in to refreshing all enabled stores with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot. The [itch.io owned keys API](https://itch.io/docs/api/serverside) can repeat a game across pages and requires one final empty page. Duplicate keys are combined by game ID.
+`BUILD_DIGEST_CACHE` opts in to persisting SHA-256 file stamps for unpacked library files (defaulting to `/data/build-digests.json` in the container image) so multi-GB games do not stall on cold restarts or after promotion.
+
+`STORE_SYNC_MINUTES` opts in to refreshing all enabled stores and accounts with credentials at startup and periodically. Values from 15 to 10080 are accepted. Polling is disabled by default. The `refresh` operation reads all pages, validates product IDs and titles and commits an encrypted snapshot on success. A failed refresh preserves the preceding snapshot. The `cached` operation reads the last successful snapshot in 100-item pages with `syncedAt` in UTC. Changing the credential drops the snapshot. A package or policy change requires a new refresh. The server accepts up to 100 source pages, 10,000 items and 8 MiB per snapshot. The [itch.io owned keys API](https://itch.io/docs/api/serverside) can repeat a game across pages and requires one final empty page. Duplicate keys are combined by game ID.
 
 ### Mirror selected purchases
 

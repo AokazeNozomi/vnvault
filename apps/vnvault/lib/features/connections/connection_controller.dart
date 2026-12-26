@@ -92,9 +92,10 @@ class LibraryConnection {
       authorization: () async =>
           await _token.authHeaderValue ?? (throw StateError('Disconnected')),
     );
-    // Starting or stopping a hosted game can include a full save transfer.
+    // Starting or stopping a hosted game can include a full save transfer, and
+    // generating a build manifest for multi-GB games can exceed 20s on a cold cache.
     // Keep the normal UI and lock-time detach deadlines independent.
-    controlClient = _rpc(origin, _token, const Duration(seconds: 130));
+    controlClient = _rpc(origin, _token, const Duration(minutes: 5));
   }
 
   final Uri origin;

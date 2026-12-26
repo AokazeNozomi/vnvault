@@ -236,4 +236,26 @@ void main() {
       );
     }
   });
+
+  test('ExtensionEndpoint.invoke rejects invalid account parameter types and slugs', () async {
+    for (final raw in [
+      '{"query":"x","account":"Upper"}',
+      '{"query":"x","account":"-bad"}',
+      '{"query":"x","account":""}',
+      '{"query":"x","account":123}',
+      '{"query":"x","account":null}',
+    ]) {
+      await expectLater(
+        ExtensionEndpoint().invoke(_Session(), 'store-steam', 'cached', raw),
+        throwsA(
+          isA<InvalidParametersException>().having(
+            (e) => e.message,
+            'sanitized',
+            'Invalid extension input',
+          ),
+        ),
+        reason: raw,
+      );
+    }
+  });
 }

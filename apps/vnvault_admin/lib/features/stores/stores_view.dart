@@ -2,16 +2,59 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/validation.dart';
 
 import '../../app/ui/admin_chrome.dart';
 import '../../app/ui/admin_dialogs.dart';
 import '../../core/admin_models.dart';
 import '../../core/formatting.dart';
 import '../../core/translations.g.dart';
+import '../extensions/account_credential_fields.dart';
 import '../extensions/credential_button.dart';
 import '../extensions/extensions_controller.dart';
+import '../extensions/steam_credential_dialog.dart';
 import 'purchase_mirror_dialog.dart';
+import 'store_account_dialog.dart';
 import 'stores_controller.dart';
+
+typedef _SelectedAccount = ({String storeId, String accountId});
+
+String? _steamReadinessHint(
+  InstalledExtension store, {
+  StoreAccountEntry? account,
+}) {
+  if (!store.isBundled || store.id != 'store-steam') return null;
+  final text = t.stores;
+  if (store.steamDepotAvailable == false) {
+    return text.steamDepotUnavailable;
+  }
+  final configured = account?.configured ?? store.configured;
+  final canMirror = account?.canMirror ?? store.canMirror;
+  if (configured && canMirror == false) {
+    return text.steamUsernameRequired;
+  }
+  return null;
+}
+
+String _accountSubtitle(
+  InstalledExtension store, {
+  StoreAccountEntry? account,
+}) {
+  final text = t.stores;
+  final invalid = account?.credentialInvalid ?? store.credentialInvalid;
+  final configured = account?.configured ?? store.configured;
+  return [
+    !store.enabled
+        ? text.disabled
+        : invalid
+        ? text.invalidCredential
+        : configured
+        ? text.connected
+        : text.noCredential,
+    if (store.enabled && !invalid)
+      ?_steamReadinessHint(store, account: account),
+  ].join(' · ');
+}
 
 class StoreView extends ConsumerStatefulWidget {
   const StoreView({super.key});
@@ -20,24 +63,255 @@ class StoreView extends ConsumerStatefulWidget {
 }
 
 class _StoreViewState extends ConsumerState<StoreView> {
-  String? selected;
+  _SelectedAccount? selected;
   int page = 1;
 
-  Future<void> _sync(String id) async {
-    await ref.read(storesControllerProvider.notifier).syncCatalog(id);
-    if (!mounted) return;
+  void _selectAccount(String storeId, String accountId) {
     setState(() {
-      selected = id;
+      selected = (storeId: storeId, accountId: accountId);
       page = 1;
     });
+  }
+
+  Future<void> _sync(String id, String accountId) async {
+    await ref
+        .read(storesControllerProvider.notifier)
+        .syncCatalog(id, account: accountId);
+    if (!mounted) return;
+    _selectAccount(id, accountId);
     notify(context, t.stores.synced);
   }
 
-  Future<void> _uploads(String id, StoreProduct product) async {
+  Future<Future<void> Function()?> _prepareAddAccount(
+    InstalledExtension store,
+  ) async {
+    if (!extensionCanConfigureCredential(store)) return null;
+    final description = extensionCredentialDescription(store);
+    final existingIds = store.accounts.map((item) => item.id).toList();
+    if (store.isBundled && store.id == 'store-steam') {
+      final result = await showSteamCredentialDialog(
+        context,
+        title: t.stores.addAccountTitle(store: store.name),
+        description: description,
+        showAccountFields: true,
+        existingAccountIds: existingIds,
+      );
+      if (result == null) return null;
+      return () => ref
+          .read(extensionsControllerProvider.notifier)
+          .setCredential(
+            store,
+            result.credential,
+            account: result.accountId,
+            label: result.label,
+          );
+    }
+    final result = await showStoreAccountDialog(
+      context,
+      title: t.stores.addAccountTitle(store: store.name),
+      description: description,
+      credentialLabel: extensionCredentialLabel(store),
+      existingAccountIds: existingIds,
+    );
+    if (result == null) return null;
+    return () => ref
+        .read(extensionsControllerProvider.notifier)
+        .setCredential(
+          store,
+          result.credential,
+          account: result.accountId,
+          label: result.label,
+        );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = t.stores;
+    return Fetch(
+      ref.watch(extensionsProvider),
+      () => ref.invalidate(extensionsProvider),
+      (data) {
+        final stores = data.extensions.where((e) => e.kind == 'store');
+        final current = selected;
+        final selectedStore = current == null
+            ? null
+            : stores.where((s) => s.id == current.storeId).firstOrNull;
+        final selectedAccount =
+            selectedStore == null ||
+                current == null ||
+                selectedStore.accounts.isEmpty
+            ? null
+            : selectedStore.accounts
+                  .where((a) => a.id == current.accountId)
+                  .firstOrNull;
+        final selectionValid =
+            selectedStore != null &&
+            current != null &&
+            selectedStore.enabled &&
+            (selectedStore.accounts.isEmpty
+                ? (current.accountId == defaultStoreAccountId &&
+                      selectedStore.configured &&
+                      !selectedStore.credentialInvalid)
+                : (selectedAccount != null &&
+                      selectedAccount.configured &&
+                      !selectedAccount.credentialInvalid));
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Pane(
+              text.storeAccounts,
+              children: [
+                if (stores.isEmpty) Text(text.noStores),
+                for (final store in stores)
+                  _StoreAccountSection(
+                    store: store,
+                    onAddAccount: () => _prepareAddAccount(store),
+                    onSync: (accountId) => _sync(store.id, accountId),
+                    onBrowse: (accountId) =>
+                        _selectAccount(store.id, accountId),
+                  ),
+              ],
+            ),
+            if (selectionValid)
+              _OwnedGamesPane(
+                store: selectedStore,
+                account: selectedAccount,
+                accountId: current.accountId,
+                page: page,
+                onPageChanged: (nextPage) => setState(() => page = nextPage),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _StoreAccountSection extends StatelessWidget {
+  const _StoreAccountSection({
+    required this.store,
+    required this.onAddAccount,
+    required this.onSync,
+    required this.onBrowse,
+  });
+
+  final InstalledExtension store;
+  final Future<Future<void> Function()?> Function() onAddAccount;
+  final Future<void> Function(String accountId) onSync;
+  final ValueChanged<String> onBrowse;
+
+  List<Widget> _accountActions({
+    StoreAccountEntry? account,
+    required String accountId,
+    required bool configured,
+    required bool invalid,
+    Iterable<String> existingAccountIds = const [],
+  }) {
+    final text = t.stores;
+    return [
+      CredentialButton(
+        store,
+        account: account,
+        existingAccountIds: existingAccountIds,
+      ),
+      if (store.enabled && configured && !invalid) ...[
+        ActionButton(text.sync, Icons.sync, () => onSync(accountId)),
+        OutlinedButton(
+          onPressed: () => onBrowse(accountId),
+          child: Text(text.browse),
+        ),
+      ],
+    ];
+  }
+
+  Widget _addAccountButton() => ActionButton.prepared(
+    t.stores.addAccount,
+    Icons.person_add_outlined,
+    onAddAccount,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final text = t.stores;
+    final canAdd =
+        store.enabled &&
+        extensionCanConfigureCredential(store) &&
+        store.accounts.length < 16;
+    if (store.accounts.isEmpty) {
+      return RecordRow(
+        store.name,
+        icon: Icons.storefront_outlined,
+        subtitle: _accountSubtitle(store),
+        actions: [
+          ..._accountActions(
+            accountId: defaultStoreAccountId,
+            configured: store.configured,
+            invalid: store.credentialInvalid,
+          ),
+          if (canAdd && store.configured) _addAccountButton(),
+        ],
+      );
+    }
+    final existingIds = store.accounts.map((item) => item.id).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RecordRow(
+          store.name,
+          icon: Icons.storefront_outlined,
+          subtitle: !store.enabled ? text.disabled : '${store.accounts.length}',
+          actions: [if (canAdd) _addAccountButton()],
+        ),
+        for (final account in store.accounts)
+          Padding(
+            padding: const EdgeInsets.only(left: 20),
+            child: RecordRow(
+              account.label.isNotEmpty
+                  ? '${account.label} (${account.id})'
+                  : account.id == defaultStoreAccountId
+                  ? text.defaultAccount
+                  : account.id,
+              icon: Icons.account_circle_outlined,
+              subtitle: _accountSubtitle(store, account: account),
+              actions: _accountActions(
+                account: account,
+                accountId: account.id,
+                configured: account.configured,
+                invalid: account.credentialInvalid,
+                existingAccountIds: existingIds,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _OwnedGamesPane extends ConsumerWidget {
+  const _OwnedGamesPane({
+    required this.store,
+    required this.account,
+    required this.accountId,
+    required this.page,
+    required this.onPageChanged,
+  });
+
+  final InstalledExtension store;
+  final StoreAccountEntry? account;
+  final String accountId;
+  final int page;
+  final ValueChanged<int> onPageChanged;
+
+  Future<void> _uploads(
+    BuildContext context,
+    WidgetRef ref,
+    StoreProduct product,
+  ) async {
     final result = await ref
         .read(storesControllerProvider.notifier)
-        .listUploads(id, product.id);
-    if (!mounted) return;
+        .listUploads(store.id, product.id, account: accountId);
+    if (!context.mounted) return;
     final files = result.items;
     final text = t.stores;
     unawaited(
@@ -74,7 +348,8 @@ class _StoreViewState extends ConsumerState<StoreView> {
   }
 
   Future<Future<void> Function()?> _prepareDownload(
-    String id,
+    BuildContext context,
+    WidgetRef ref,
     StoreProduct product,
     String snapshot,
   ) async {
@@ -88,172 +363,111 @@ class _StoreViewState extends ConsumerState<StoreView> {
     return () async {
       final result = await ref
           .read(storesControllerProvider.notifier)
-          .download(storeId: id, productId: product.id, snapshot: snapshot);
-      if (!mounted) return;
+          .download(
+            storeId: store.id,
+            account: accountId,
+            productId: product.id,
+            snapshot: snapshot,
+          );
+      if (!context.mounted) return;
       notify(context, result.message ?? text.downloadRequested);
     };
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = t.stores;
-    return Fetch(
-      ref.watch(extensionsProvider),
-      () => ref.invalidate(extensionsProvider),
-      (data) {
-        final stores = data.extensions.where((e) => e.kind == 'store');
-        final id = selected;
-        final selectedStore = stores.where((s) => s.id == id).firstOrNull;
-        final bundled = selectedStore?.isBundled == true;
-        final catalogOnly = selectedStore?.isCatalogOnly == true;
-        String? steamHint(InstalledExtension store) {
-          if (!store.isBundled || store.id != 'store-steam') return null;
-          if (store.steamDepotAvailable == false) {
-            return text.steamDepotUnavailable;
-          }
-          if (store.configured && store.canMirror == false) {
-            return text.steamUsernameRequired;
-          }
-          return null;
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Pane(
-              text.storeAccounts,
+    final currentAccount = account;
+    final bundled = store.isBundled;
+    final catalogOnly = currentAccount != null
+        ? store.isAccountCatalogOnly(currentAccount)
+        : store.isCatalogOnly;
+    final canListUploads =
+        currentAccount?.canListUploads ?? store.canListUploads;
+    return Pane(
+      text.ownedGames,
+      subtitle: [
+        currentAccount == null || currentAccount.id == defaultStoreAccountId
+            ? store.id
+            : '${store.id} · ${currentAccount.displayName}',
+        if (catalogOnly) text.catalogOnly,
+        if (catalogOnly) ?_steamReadinessHint(store, account: currentAccount),
+      ].join(' · '),
+      children: [
+        Fetch(
+          ref.watch(storeProvider(store.id, accountId, page)),
+          () => ref.invalidate(storeProvider(store.id, accountId, page)),
+          (result) {
+            final items = result.items;
+            final synced = localTime(result.syncedAt);
+            final canMirror = bundled && !catalogOnly && items.isNotEmpty;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (stores.isEmpty) Text(text.noStores),
-                for (final store in stores)
+                if (synced.isNotEmpty) Text(text.lastSync(time: synced)),
+                if (canMirror)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        barrierDismissible: false,
+                        builder: (_) => PurchaseMirrorDialog(
+                          storeId: store.id,
+                          accountId: accountId,
+                          storeName: store.name.isNotEmpty
+                              ? store.name
+                              : store.id,
+                          accountLabel:
+                              currentAccount != null &&
+                                  currentAccount.id != defaultStoreAccountId
+                              ? currentAccount.displayName
+                              : null,
+                          initialPage: page,
+                          snapshot: result.snapshot,
+                        ),
+                      ),
+                      icon: const Icon(Icons.download_for_offline_outlined),
+                      label: Text(text.mirror),
+                    ),
+                  ),
+                if (items.isEmpty) Text(text.noPurchases),
+                for (final product in items)
                   RecordRow(
-                    store.name,
-                    icon: Icons.storefront_outlined,
-                    subtitle: [
-                      !store.enabled
-                          ? text.disabled
-                          : store.credentialInvalid
-                          ? text.invalidCredential
-                          : store.configured
-                          ? text.connected
-                          : text.noCredential,
-                      if (store.enabled && !store.credentialInvalid)
-                        ?steamHint(store),
-                    ].join(' · '),
+                    product.title,
+                    subtitle: !product.canDownload
+                        ? text.idCatalogOnly(id: product.id)
+                        : product.id,
                     actions: [
-                      CredentialButton(store),
-                      if (store.enabled &&
-                          store.configured &&
-                          !store.credentialInvalid) ...[
+                      if (canListUploads)
                         ActionButton(
-                          text.sync,
-                          Icons.sync,
-                          () => _sync(store.id),
+                          text.uploads,
+                          Icons.folder_open,
+                          () => _uploads(context, ref, product),
                         ),
-                        OutlinedButton(
-                          onPressed: () => setState(() {
-                            selected = store.id;
-                            page = 1;
-                          }),
-                          child: Text(text.browse),
+                      if (!catalogOnly && product.canDownload)
+                        ActionButton.prepared(
+                          text.download,
+                          Icons.download_outlined,
+                          () => _prepareDownload(
+                            context,
+                            ref,
+                            product,
+                            result.snapshot,
+                          ),
                         ),
-                      ],
                     ],
                   ),
+                PageBar(
+                  label: t.common.pageNumber(page: page),
+                  onPrevious: page > 1 ? () => onPageChanged(page - 1) : null,
+                  onNext: result.more ? () => onPageChanged(page + 1) : null,
+                ),
               ],
-            ),
-            if (id != null &&
-                selectedStore != null &&
-                selectedStore.enabled &&
-                selectedStore.configured &&
-                !selectedStore.credentialInvalid)
-              Pane(
-                text.ownedGames,
-                subtitle: catalogOnly
-                    ? [
-                        text.idCatalogOnly(id: id),
-                        ?steamHint(selectedStore),
-                      ].join(' · ')
-                    : id,
-                children: [
-                  Fetch(
-                    ref.watch(storeProvider(id, page)),
-                    () => ref.invalidate(storeProvider(id, page)),
-                    (result) {
-                      final items = result.items;
-                      final synced = localTime(result.syncedAt);
-                      final canMirror =
-                          bundled && !catalogOnly && items.isNotEmpty;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (synced.isNotEmpty)
-                            Text(text.lastSync(time: synced)),
-                          if (canMirror)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: OutlinedButton.icon(
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  barrierDismissible: false,
-                                  builder: (_) => PurchaseMirrorDialog(
-                                    storeId: id,
-                                    storeName: selectedStore.name.isNotEmpty
-                                        ? selectedStore.name
-                                        : id,
-                                    initialPage: page,
-                                    snapshot: result.snapshot,
-                                  ),
-                                ),
-                                icon: const Icon(
-                                  Icons.download_for_offline_outlined,
-                                ),
-                                label: Text(text.mirror),
-                              ),
-                            ),
-                          if (items.isEmpty) Text(text.noPurchases),
-                          for (final product in items)
-                            RecordRow(
-                              product.title,
-                              subtitle: !product.canDownload
-                                  ? text.idCatalogOnly(id: product.id)
-                                  : product.id,
-                              actions: [
-                                if (selectedStore.canListUploads)
-                                  ActionButton(
-                                    text.uploads,
-                                    Icons.folder_open,
-                                    () => _uploads(id, product),
-                                  ),
-                                if (!catalogOnly && product.canDownload)
-                                  ActionButton.prepared(
-                                    text.download,
-                                    Icons.download_outlined,
-                                    () => _prepareDownload(
-                                      id,
-                                      product,
-                                      result.snapshot,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          PageBar(
-                            label: t.common.pageNumber(page: page),
-                            onPrevious: page > 1
-                                ? () => setState(() => page--)
-                                : null,
-                            onNext: result.more
-                                ? () => setState(() => page++)
-                                : null,
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ],
-              ),
-          ],
-        );
-      },
+            );
+          },
+        ),
+      ],
     );
   }
 }

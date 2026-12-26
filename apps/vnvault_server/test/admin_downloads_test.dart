@@ -6,15 +6,18 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart' show Session;
 import 'package:test/test.dart';
+import 'package:vnvault_server/src/admin/commands.dart';
 import 'package:vnvault_server/src/admin/downloads.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
 import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/patch.dart';
 import 'package:vnvault_server/src/builds/paths.dart';
 import 'package:vnvault_server/src/builds/safe_fs.dart';
 import 'package:vnvault_server/src/extensions/download_failure.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
+import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
 class _FakeSession implements Session {
@@ -598,5 +601,142 @@ void main() {
       ) as Map<String, dynamic>;
       expect(overview['storage'], {'bytes': 100, 'freeBytes': 50});
     });
+
+    test('multi-account DownloadQueue deduplicates per account and AdminCommand validates account and label', () async {
+      final seen = <String>[];
+      final queue = DownloadQueue((purchase, _, _) async {
+        seen.add('${purchase.store}:${purchase.account}:${purchase.product}');
+        if (purchase.account == 'jp' && seen.length == 2) {
+          throw StateError('transient');
+        }
+        return receipt;
+      });
+      final a = queue.enqueue('store-steam', ['220'], snapshot).single;
+      final b = queue
+          .enqueue('store-steam', ['220'], snapshot, account: 'jp')
+          .single;
+      expect(queue.jobs.first['label'], 'store-steam (jp) · 220');
+      expect(queue.jobs.last['label'], 'store-steam · 220');
+      expect(
+        () => queue.enqueue('store-steam', ['220'], snapshot, account: 'jp'),
+        throwsStateError,
+      );
+      expect(await a.done, receipt);
+      expect(await b.done, isNull);
+      final retried = queue.retry(b.id);
+      expect(await retried.done, receipt);
+      expect(seen, [
+        'store-steam:default:220',
+        'store-steam:jp:220',
+        'store-steam:jp:220',
+      ]);
+
+      final cred = parseAdminCommand(
+        'credentialApproved',
+        jsonEncode({
+          'id': 'store-steam',
+          'credential': 'token',
+          'expectedApproval': snapshot,
+          'expectedRevision': snapshot,
+          'account': 'jp',
+          'label': '  JP Alt  ',
+        }),
+      ) as CredentialApprovedCommand;
+      expect(cred.account, 'jp');
+      expect(cred.label, 'JP Alt');
+
+      final dl = parseAdminCommand(
+        'download',
+        jsonEncode({
+          'id': 'store-steam',
+          'productId': '220',
+          'snapshot': snapshot,
+          'account': 'jp',
+        }),
+      ) as DownloadCommand;
+      expect(dl.account, 'jp');
+
+      final q = parseAdminCommand(
+        'queueDownloads',
+        jsonEncode({
+          'id': 'store-steam',
+          'productIds': ['220'],
+          'snapshot': snapshot,
+          'account': 'jp',
+        }),
+      ) as QueueDownloadsCommand;
+      expect(q.account, 'jp');
+
+      for (final bad in ['Bad', '-jp', 'a' * 33, 123]) {
+        expect(
+          () => parseAdminCommand(
+            'download',
+            jsonEncode({
+              'id': 'store-steam',
+              'productId': '220',
+              'snapshot': snapshot,
+              'account': bad,
+            }),
+          ),
+          throwsA(isA<Exception>()),
+          reason: '$bad',
+        );
+      }
+    });
+
+    test(
+      'promoteStaged pre-warms build digests after scan while session is open',
+      () async {
+        final staged = await stageBytes(id, makeZip({'game.exe': 'MZ-warm'}));
+        final cacheFile = File('${root.path}/warm-digests.json');
+        final catalog = BuildCatalog.forRoot(
+          library,
+          digestCacheFile: cacheFile,
+        );
+        addTearDown(catalog.dispose);
+
+        final lookedUp = <String>[];
+        final service = AdminService(
+          libraryRoot: library,
+          inbox: inbox,
+          extensions: Extensions(
+            root: await Directory('${root.path}/ext-warm').create(),
+            bundled: await Directory('${root.path}/bundled-warm').create(),
+            worker: ExtensionWorker(''),
+          ),
+          broker: HostBroker('[]'),
+          buildCatalogForRoot: (_) => catalog,
+          importLibraryFn: (_, _) async => 1,
+          findEntryByFolder: (_, folder) async {
+            lookedUp.add(folder);
+            return LibraryEntry(
+              id: 77,
+              folder: folder,
+              title: 'WarmGame',
+              executable: 'game.exe',
+            );
+          },
+        );
+        await service.execute(
+          _FakeSession(),
+          'promoteStaged',
+          jsonEncode({
+            'id': id,
+            'sha256': staged.sha,
+            'stamp': staged.stamp,
+            'destinationKind': 'game',
+            'targetName': 'WarmGame',
+          }),
+        );
+        expect(lookedUp, ['managed/WarmGame']);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await catalog.flushDigestCache();
+        expect(await cacheFile.exists(), isTrue);
+        expect(
+          await cacheFile.readAsString(),
+          contains('"managed/WarmGame/game.exe"'),
+        );
+      },
+    );
   });
 }

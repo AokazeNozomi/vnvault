@@ -72,6 +72,7 @@ ENV ADMIN_ROOT=/opt/vnvault/web LIBRARY_ROOT=/library \
     EXTENSION_BUNDLED=/opt/vnvault/extensions EXTENSION_ROOT=/data/extensions \
     DEPOT_DOWNLOADER_BIN=/usr/local/bin/DepotDownloader \
     DEPOT_DOWNLOADER_DATA_DIR=/data/steam \
+    BUILD_DIGEST_CACHE=/data/build-digests.json \
     STORE_INBOX=/data/inbox TMPDIR=/scratch HOME=/data
 USER 1000:10000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

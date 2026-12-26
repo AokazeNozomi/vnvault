@@ -5,26 +5,29 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
 import '../generated/protocol.dart';
+import 'digest_cache.dart';
 import 'patch.dart';
 import 'paths.dart';
 import 'safe_fs.dart';
 
-typedef _Stamp = ({int length, DateTime modified, DateTime changed});
-
-Future<_Stamp> _stamp(File file) async {
+Future<DigestStamp> _stamp(File file) async {
   final stat = await file.stat();
   if (stat.type != FileSystemEntityType.file ||
       stat.size < 0 ||
       stat.size > maxBuildBytes) {
     throw const FileSystemException('File unavailable');
   }
-  return (length: stat.size, modified: stat.modified, changed: stat.changed);
+  return (
+    length: stat.size,
+    modified: stat.modified.toUtc(),
+    changed: stat.changed.toUtc(),
+  );
 }
 
 class BuildFile {
   BuildFile._(this.root, this.source, this.name, this.hash, this._snapshot);
   final String root, source, name, hash;
-  final _Stamp _snapshot;
+  final DigestStamp _snapshot;
   int get size => _snapshot.length;
 
   Future<File> checked() async {
@@ -73,21 +76,52 @@ class BuildRevision {
 /// Keep only source references and hashes for unpacked files. Source changes
 /// invalidate downloads until the client obtains a fresh manifest.
 class BuildCatalog {
-  BuildCatalog._(this._root);
+  BuildCatalog._(this._root, File? digestCacheFile)
+    : _digestCache = digestCacheFile == null
+          ? null
+          : BuildDigestCache(digestCacheFile);
   final Directory _root;
   static final _instances = <String, BuildCatalog>{};
-  static BuildCatalog forRoot(Directory directory) => _instances.putIfAbsent(
-    path.normalize(directory.absolute.path),
-    () => BuildCatalog._(directory),
-  );
+  static BuildCatalog forRoot(Directory directory, {File? digestCacheFile}) {
+    final key = path.normalize(directory.absolute.path);
+    final existing = _instances[key];
+    if (existing != null) {
+      if (digestCacheFile != null && existing._digestCache == null) {
+        existing._digestCache = BuildDigestCache(digestCacheFile);
+        existing._loadFuture = null;
+      }
+      return existing;
+    }
+    return _instances[key] = BuildCatalog._(directory, digestCacheFile);
+  }
 
+  BuildDigestCache? _digestCache;
+  Future<void>? _loadFuture;
   final _revisions = <String, BuildRevision>{};
   final _pending = <(int, String), Future<BuildRevision>>{};
-  final _digests = <String, (_Stamp, String)>{};
+  final _digests = <String, (DigestStamp, String)>{};
   final _readers = <PatchWorkspace, int>{};
   final _retired = <PatchWorkspace>{};
   int _retainedFiles = 0;
   int _temporaryBytes = 0;
+
+  Future<void> _ensureDigestsLoaded() {
+    final cache = _digestCache;
+    if (cache == null) return Future.value();
+    return _loadFuture ??= () async {
+      final loaded = await cache.load();
+      for (final entry in loaded.entries) {
+        _digests.putIfAbsent(entry.key, () => entry.value);
+        if (_digests.length > maxFiles) {
+          _digests.remove(_digests.keys.first);
+        }
+      }
+    }();
+  }
+
+  Future<void> flushDigestCache() async {
+    await _digestCache?.flush();
+  }
 
   /// Acquire before validating a file. Eviction stops further requests but
   /// generated files must survive until the last existing response closes.
@@ -268,10 +302,12 @@ class BuildCatalog {
           }
         }
       }
+      await _ensureDigestsLoaded();
       final names = paths.keys.toList()..sort();
       validateNoCaseCollisions(names);
       final files = <BuildFile>[];
       var total = 0;
+      var digestsChanged = false;
       for (final name in names) {
         final source = paths[name]!;
         final parent = path.isWithin(root, source.path)
@@ -288,18 +324,23 @@ class BuildCatalog {
         if (total > maxBuildBytes) {
           throw const FormatException('Build too large');
         }
-        final cached = _digests.remove(file.path);
-        final hash = cached != null && cached.$1 == before
+        final cached = parent == root ? _digests.remove(key) : null;
+        final hit = cached != null && cached.$1 == before;
+        final hash = hit
             ? cached.$2
             : (await sha256.bind(file.openRead()).single).toString();
         if (before != await _stamp(file)) {
           throw const FileSystemException('Library changed');
         }
         if (parent == root) {
-          _digests[file.path] = (before, hash);
+          _digests[key] = (before, hash);
+          if (!hit) digestsChanged = true;
           if (_digests.length > maxFiles) _digests.remove(_digests.keys.first);
         }
         files.add(BuildFile._(parent, key, name, hash, before));
+      }
+      if (digestsChanged) {
+        _digestCache?.scheduleSave(_digests);
       }
       final body = <String, Object>{
         'version': 1,
@@ -360,6 +401,7 @@ class BuildCatalog {
 
   Future<void> dispose() async {
     _instances.remove(path.normalize(_root.absolute.path));
+    await _digestCache?.flush();
     final cleanup = <PatchWorkspace>[];
     for (final id in _revisions.keys.toList()) {
       _retire(id, cleanup);

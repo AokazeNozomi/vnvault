@@ -31,11 +31,11 @@ Call `client.extension.repository(url)` with `bundled` or an approved index URL.
 | --- | --- |
 | `installApproved` | Send the repository `url`, extension `id`, the repository row's `sha256` as `expectedDigest`, its `approval` as `expectedApproval` and the installed row's `revision` as `expectedRevision`. For a new installation explicitly send `expectedRevision: null`. |
 | `configureApproved` | Send `id`, `action` (`enable`, `disable` or `remove`), `expectedApproval` and `expectedRevision` from the reviewed installation. |
-| `credentialApproved` | Send `id`, `credential`, `expectedApproval` and `expectedRevision` from the reviewed installation. Use an empty credential only after confirming removal. |
+| `credentialApproved` | Send `id`, `credential`, `expectedApproval` and `expectedRevision` from the reviewed installation. Store extensions accept optional `account` (lowercase slug `^[a-z0-9][a-z0-9-]{0,31}$`, defaulting to `default`) and `label` (up to 64 characters). Use an empty credential only after confirming removal; clearing a secondary store account removes its record, cached catalog and isolated Steam session directory. |
 
 These actions return an empty object. Reload the catalog after success. A change to the installation or its credential invalidates an open confirmation even when the source digest stays the same. Serverpod reports an obsolete review as HTTP 400 with the plain text `stale_extension_review`. Reload and ask the operator to review the new state. Never silently retry a destructive action with new review values. Older `extension.install`, `extension.configure` and `extension.credential` calls are rejected.
 
-Use `client.extension.invoke(id, operation, jsonEncode(input))` for [provider operations](/generated/extensions/). A store refresh returns a `snapshot` that identifies the exact catalog on which a selection was made.
+Use `client.extension.invoke(id, operation, jsonEncode(input))` for [provider operations](/generated/extensions/). Store operations accept optional `account` (defaulting to `default`), which the server strips before invoking the provider script. A store refresh returns a `snapshot` that identifies the exact catalog on which a selection was made.
 
 ## Manage a library
 
@@ -59,8 +59,8 @@ Use `client.library.details(id)` to read the current `reviewedCover` and its opa
 
 | Action | Payload and result |
 | --- | --- |
-| `queueDownloads` | Send the store `id`, `productIds` and the reviewed `snapshot`. Returns the queued `count`. |
-| `download` | Send store `id`, a single `productId` and `snapshot`. Waits for the staged transfer. |
+| `queueDownloads` | Send the store `id`, `productIds`, the reviewed `snapshot` and optional `account` (default `default`). Returns the queued `count`. |
+| `download` | Send store `id`, a single `productId`, `snapshot` and optional `account` (default `default`). Waits for the staged transfer. |
 | `cancelDownload`, `retryDownload` | Send a queue job `id`. Retry returns the new job ID. |
 | `inbox` | Send a one-based `page` for staged transfers. Check `configured` before displaying controls. |
 | `verifyStaged`, `removeStaged` | Send the staged item's `id`, `sha256` and `stamp` from the current inbox listing. Check `ok` and reload the page. |

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:serverpod/serverpod.dart';
+import 'package:vnvault_client/validation.dart';
 
 import 'extensions.dart';
 
@@ -52,6 +53,22 @@ class ExtensionEndpoint extends Endpoint {
     if (decoded is! Map<String, dynamic>) {
       throw InvalidParametersException('Invalid extension input');
     }
-    return jsonEncode(await Extensions.instance.invoke(id, operation, decoded));
+    var accountId = defaultStoreAccountId;
+    if (decoded.containsKey('account')) {
+      final rawAccount = decoded['account'];
+      if (rawAccount is! String || !isValidStoreAccountId(rawAccount)) {
+        throw InvalidParametersException('Invalid extension input');
+      }
+      accountId = rawAccount;
+    }
+    final cleanInput = Map<String, dynamic>.of(decoded)..remove('account');
+    return jsonEncode(
+      await Extensions.instance.invoke(
+        id,
+        operation,
+        cleanInput,
+        accountId: accountId,
+      ),
+    );
   }
 }

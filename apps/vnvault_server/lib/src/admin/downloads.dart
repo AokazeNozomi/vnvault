@@ -5,7 +5,12 @@ import 'package:vnvault_client/validation.dart';
 import '../extensions/download_failure.dart';
 import '../random_token.dart';
 
-typedef Purchase = ({String store, String product, String snapshot});
+typedef Purchase = ({
+  String store,
+  String account,
+  String product,
+  String snapshot,
+});
 typedef Receipt = ({String digest, int bytes});
 
 typedef StagePurchase = Future<Receipt> Function(
@@ -58,7 +63,9 @@ class DownloadJob {
 
   Map<String, Object> toJson() => {
     'id': id,
-    'label': '${purchase.store} · ${purchase.product}',
+    'label': purchase.account == defaultStoreAccountId
+        ? '${purchase.store} · ${purchase.product}'
+        : '${purchase.store} (${purchase.account}) · ${purchase.product}',
     'state': _state.name,
     'submittedAt': _submitted.toIso8601String(),
     if (_finished != null) 'finishedAt': _finished!.toIso8601String(),
@@ -93,10 +100,12 @@ class DownloadQueue {
   List<DownloadJob> enqueue(
     String store,
     List<String> products,
-    String snapshot,
-  ) {
+    String snapshot, {
+    String account = defaultStoreAccountId,
+  }) {
     final pending = _jobs.where((j) => !j._result.isCompleted);
     if (!_store.hasMatch(store) ||
+        !isValidStoreAccountId(account) ||
         !isSha256Hex(snapshot) ||
         products.isEmpty ||
         products.length + pending.length > _limit ||
@@ -110,13 +119,21 @@ class DownloadQueue {
       throw const FormatException('Invalid download selection');
     }
     if (pending.any(
-      (j) => j.purchase.store == store && products.contains(j.purchase.product),
+      (j) =>
+          j.purchase.store == store &&
+          j.purchase.account == account &&
+          products.contains(j.purchase.product),
     )) {
       throw StateError('Download already queued');
     }
     final batch = [
       for (final product in products)
-        DownloadJob._((store: store, product: product, snapshot: snapshot)),
+        DownloadJob._((
+          store: store,
+          account: account,
+          product: product,
+          snapshot: snapshot,
+        )),
     ];
     _jobs.addAll(batch);
     while (_jobs.length > _limit) {
@@ -142,7 +159,12 @@ class DownloadQueue {
     final job = _find(id);
     if (!job._canRetry) throw StateError('Download cannot be retried');
     final p = job.purchase;
-    final replacement = enqueue(p.store, [p.product], p.snapshot).single;
+    final replacement = enqueue(
+      p.store,
+      [p.product],
+      p.snapshot,
+      account: p.account,
+    ).single;
     job._state = _State.retried;
     return replacement;
   }

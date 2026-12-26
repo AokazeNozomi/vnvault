@@ -158,7 +158,7 @@ final class ExtensionsControllerProvider
 }
 
 String _$extensionsControllerHash() =>
-    r'c87b2d1f533488eea265137a9128f6b106984ebe';
+    r'83792e62d82868bf6257be451551be6b34ea73b4';
 
 abstract class _$ExtensionsController extends $Notifier<void> {
   void build();

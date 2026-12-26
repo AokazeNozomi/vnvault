@@ -1,4 +1,5 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:vnvault_client/validation.dart';
 
 import '../../core/admin_models.dart';
 import '../auth/auth_controller.dart';
@@ -56,7 +57,12 @@ class ExtensionsController extends _$ExtensionsController {
     }
   }
 
-  Future<void> setCredential(InstalledExtension item, String credential) async {
+  Future<void> setCredential(
+    InstalledExtension item,
+    String credential, {
+    String account = defaultStoreAccountId,
+    String? label,
+  }) async {
     try {
       await ref.read(adminClientProvider).execute(
         Operation.credentialApproved,
@@ -65,6 +71,8 @@ class ExtensionsController extends _$ExtensionsController {
           'credential': credential,
           'expectedApproval': item.approval,
           'expectedRevision': item.revision,
+          if (account != defaultStoreAccountId) 'account': account,
+          if (label != null && label.isNotEmpty) 'label': label,
         },
       );
     } finally {

@@ -22,7 +22,7 @@ final class StoreProvider
     with $FutureModifier<StoreCatalog>, $FutureProvider<StoreCatalog> {
   StoreProvider._({
     required StoreFamily super.from,
-    required (String, int) super.argument,
+    required (String, String, int) super.argument,
   }) : super(
          retry: null,
          name: r'storeProvider',
@@ -49,8 +49,8 @@ final class StoreProvider
 
   @override
   FutureOr<StoreCatalog> create(Ref ref) {
-    final argument = this.argument as (String, int);
-    return store(ref, argument.$1, argument.$2);
+    final argument = this.argument as (String, String, int);
+    return store(ref, argument.$1, argument.$2, argument.$3);
   }
 
   @override
@@ -64,10 +64,14 @@ final class StoreProvider
   }
 }
 
-String _$storeHash() => r'ee795ac9b2e90763db3ff0de6ccc9e418ab2b596';
+String _$storeHash() => r'59cf50d690a43704446ba8276436f2f8efacdaaa';
 
 final class StoreFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<StoreCatalog>, (String, int)> {
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<StoreCatalog>,
+          (String, String, int)
+        > {
   StoreFamily._()
     : super(
         retry: null,
@@ -77,8 +81,8 @@ final class StoreFamily extends $Family
         isAutoDispose: true,
       );
 
-  StoreProvider call(String id, int page) =>
-      StoreProvider._(argument: (id, page), from: this);
+  StoreProvider call(String id, String account, int page) =>
+      StoreProvider._(argument: (id, account, page), from: this);
 
   @override
   String toString() => r'storeProvider';
@@ -116,7 +120,7 @@ final class StoresControllerProvider
   }
 }
 
-String _$storesControllerHash() => r'16dd6e7baf495e3eb45937c47328c57068283fe4';
+String _$storesControllerHash() => r'c34cd9f79755d873e0bd637165c1b8fea871dae4';
 
 abstract class _$StoresController extends $Notifier<void> {
   void build();

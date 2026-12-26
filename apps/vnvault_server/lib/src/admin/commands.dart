@@ -30,10 +30,12 @@ final class DownloadCommand extends AdminCommand {
     required this.id,
     required this.snapshot,
     required this.productId,
+    this.account = defaultStoreAccountId,
   }) : super('download');
   final String id;
   final String snapshot;
   final String productId;
+  final String account;
 }
 
 final class QueueDownloadsCommand extends AdminCommand {
@@ -41,10 +43,12 @@ final class QueueDownloadsCommand extends AdminCommand {
     required this.id,
     required this.snapshot,
     required this.productIds,
+    this.account = defaultStoreAccountId,
   }) : super('queueDownloads');
   final String id;
   final String snapshot;
   final List<String> productIds;
+  final String account;
 }
 
 final class CancelDownloadCommand extends AdminCommand {
@@ -211,14 +215,34 @@ final class CredentialApprovedCommand extends AdminCommand {
     required this.credential,
     required this.expectedApproval,
     required this.expectedRevision,
+    this.account = defaultStoreAccountId,
+    this.label,
   }) : super('credentialApproved');
   final String id;
   final String credential;
   final String expectedApproval;
   final String expectedRevision;
+  final String account;
+  final String? label;
 }
 
 bool _validReview(Object? value) => value is String && isSha256Hex(value);
+
+String _parseAccount(Map<String, dynamic> request, Never Function() invalid) {
+  if (!request.containsKey('account') || request['account'] == null) {
+    return defaultStoreAccountId;
+  }
+  final raw = request['account'];
+  if (raw is! String || !isValidStoreAccountId(raw)) invalid();
+  return raw;
+}
+
+String? _parseLabel(Map<String, dynamic> request, Never Function() invalid) {
+  if (!request.containsKey('label') || request['label'] == null) return null;
+  final raw = request['label'];
+  if (raw is! String || !isValidStoreAccountLabel(raw)) invalid();
+  return raw.trim();
+}
 
 // Validate the RPC envelope before opening storage or assigning a job slot.
 // Never include the action or payload in an error. Both are client supplied.
@@ -297,6 +321,8 @@ AdminCommand _parseReviewed(
     credential: credential,
     expectedApproval: approval,
     expectedRevision: revision as String,
+    account: _parseAccount(request, invalid),
+    label: _parseLabel(request, invalid),
   );
 }
 
@@ -336,6 +362,7 @@ AdminCommand _parseOperation(
         id: id,
         snapshot: request['snapshot'] as String,
         productId: request['productId'] as String,
+        account: _parseAccount(request, invalid),
       );
     case 'queueDownloads':
       if (!reference ||
@@ -349,6 +376,7 @@ AdminCommand _parseOperation(
         id: id,
         snapshot: request['snapshot'] as String,
         productIds: products.cast<String>(),
+        account: _parseAccount(request, invalid),
       );
     case 'cancelDownload':
       if (!reference) invalid();

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/validation.dart';
 
 import '../../app/ui/admin_chrome.dart';
 import '../../app/ui/admin_dialogs.dart';
@@ -19,6 +20,8 @@ class PurchaseMirrorDialog extends ConsumerStatefulWidget {
     required this.storeName,
     required this.initialPage,
     required this.snapshot,
+    this.accountId = defaultStoreAccountId,
+    this.accountLabel,
     super.key,
   });
 
@@ -26,6 +29,8 @@ class PurchaseMirrorDialog extends ConsumerStatefulWidget {
   final String storeName;
   final int initialPage;
   final String snapshot;
+  final String accountId;
+  final String? accountLabel;
 
   @override
   ConsumerState<PurchaseMirrorDialog> createState() =>
@@ -51,6 +56,7 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
           .read(storesControllerProvider.notifier)
           .queueDownloads(
             storeId: widget.storeId,
+            account: widget.accountId,
             snapshot: widget.snapshot,
             productIds: [for (final purchase in batch) purchase.id],
           );
@@ -84,6 +90,7 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
       try {
         await controller.download(
           storeId: widget.storeId,
+          account: widget.accountId,
           productId: product.id,
           snapshot: widget.snapshot,
           invalidateCaches: false,
@@ -114,7 +121,7 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
     final choosing = stage == _Stage.choose;
     final finished = stage == _Stage.finished;
     final catalog = choosing
-        ? ref.watch(storeProvider(widget.storeId, page))
+        ? ref.watch(storeProvider(widget.storeId, widget.accountId, page))
         : null;
     final current =
         widget.snapshot.isNotEmpty &&
@@ -129,7 +136,9 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
           child: choosing
               ? Fetch(
                   catalog!,
-                  () => ref.invalidate(storeProvider(widget.storeId, page)),
+                  () => ref.invalidate(
+                    storeProvider(widget.storeId, widget.accountId, page),
+                  ),
                   (data) => current
                       ? choices(data)
                       : Text(
@@ -248,7 +257,13 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (stage == _Stage.review) ...[
-                  Text(text.stagingNotice(store: widget.storeName)),
+                  Text(
+                    text.stagingNotice(
+                      store: widget.accountLabel != null
+                          ? '${widget.storeName} (${widget.accountLabel})'
+                          : widget.storeName,
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   Text(batch.length > 100 ? text.queueLimit : text.queueHelp),
                 ],
