@@ -42,6 +42,8 @@ class Harness {
   bool expired = false;
   bool includeStore = false;
   bool externalStore = false;
+  bool bundledSteam = false;
+  bool? steamDepotAvailable;
   bool catalogOnly = false;
   bool linkedPurchases = false;
   bool available = true;
@@ -63,6 +65,7 @@ class Harness {
   String snapshot = 'snapshot';
   final downloads = <Json>[];
   String? reject;
+  bool rejectAsSessionRequired = false;
   Completer<void>? pending;
   Completer<void>? pendingAction;
   late final api = Admin(
@@ -217,7 +220,12 @@ class Harness {
           final product = jsonDecode(params['payload'] as String) as Json;
           downloads.add(product);
           await pending?.future;
-          if (product['productId'] == reject) return http.Response('', 403);
+          if (product['productId'] == reject) {
+            if (rejectAsSessionRequired) {
+              return http.Response('steam_session_required', 400);
+            }
+            return http.Response('', 403);
+          }
           return rpc({'message': 'Verified'});
         }
         return rpc({
@@ -310,17 +318,25 @@ class Harness {
               },
             if (includeStore)
               {
-                'id': externalStore ? 'store-steam' : 'store-test',
-                'name': 'Example store',
-                'version': '1.0.0',
+                'id': (externalStore || bundledSteam)
+                    ? 'store-steam'
+                    : 'store-test',
+                'name': bundledSteam ? 'Steam' : 'Example store',
+                'version': bundledSteam ? '1.3.0' : '1.0.0',
                 'repository': externalStore
                     ? 'https://third.example/index.json'
                     : 'bundled',
                 'approval': approval,
                 'revision': revision,
-                if (catalogOnly || linkedPurchases) 'authHost': 'example.org',
+                if (catalogOnly || linkedPurchases || bundledSteam)
+                  'authHost': bundledSteam
+                      ? 'api.steampowered.com'
+                      : 'example.org',
                 if (linkedPurchases) 'canMirror': true,
                 if (linkedPurchases) 'canListUploads': true,
+                if (steamDepotAvailable != null)
+                  'steamDepotAvailable': steamDepotAvailable,
+                if (bundledSteam && !linkedPurchases) 'canMirror': false,
                 'configured': available,
                 'enabled': true,
                 'kind': 'store',
@@ -1314,4 +1330,129 @@ void main() {
       expect(find.text('No API keys issued.'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Steam dialog validates inputs, saves legacy or JSON creds, and shows readiness hints',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..bundledSteam = true
+        ..steamDepotAvailable = false;
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+      expect(
+        find.textContaining('Server DepotDownloader is not configured'),
+        findsOneWidget,
+      );
+
+      // Connect with username omitted -> legacy SteamID64:WebApiKey.
+      await openDialog(tester, find.text('Replace credential'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-id'))),
+        '76561198000000001',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-api-key'))),
+        'apiKey123',
+      );
+      await tap(tester, inDialog(find.text('Confirm')));
+      expect(
+        server.operations
+            .where((o) => o.$1 == 'credentialApproved')
+            .last
+            .$2['credential'],
+        '76561198000000001:apiKey123',
+      );
+
+      // Reject leading '-' username, then submit structured JSON credential.
+      await openDialog(tester, find.text('Replace credential'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-id'))),
+        '76561198000000001',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-api-key'))),
+        'apiKey123',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-username'))),
+        '-invalid',
+      );
+      await openDialog(tester, inDialog(find.text('Confirm')));
+      expect(
+        server.operations.where((o) => o.$1 == 'credentialApproved'),
+        hasLength(1),
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('steam-username'))),
+        'steam_reader',
+      );
+      await tap(tester, inDialog(find.text('Confirm')));
+      expect(
+        jsonDecode(
+          server.operations
+                  .where((o) => o.$1 == 'credentialApproved')
+                  .last
+                  .$2['credential']
+              as String,
+        ),
+        {
+          'steamId': '76561198000000001',
+          'apiKey': 'apiKey123',
+          'username': 'steam_reader',
+          'os': 'windows',
+        },
+      );
+
+      // With DepotDownloader available but no username saved, show username hint.
+      server.steamDepotAvailable = true;
+      await tap(tester, find.byTooltip('Refresh'));
+      expect(
+        find.textContaining('Add a Steam username to enable depot downloads'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('localized failure reasons render in errorReason and Jobs', (
+    tester,
+  ) async {
+    expect(
+      errorReason(ServerpodClientBadRequest('steam_session_required')),
+      t.common.downloadSteamSessionRequired,
+    );
+    expect(
+      errorReason(ServerpodClientBadRequest('content_denied')),
+      t.common.downloadContentDenied,
+    );
+
+    final server = Harness()
+      ..jobs.add({
+        'id': 'j1',
+        'label': 'store-steam · 220',
+        'state': 'failed',
+        'reason': 'steam_session_required',
+        'submittedAt': '2026-01-01T00:00:00Z',
+        'finishedAt': '2026-01-01T00:01:00Z',
+      });
+    await server.open(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Jobs'));
+    expect(
+      find.textContaining(t.common.downloadSteamSessionRequired),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('PurchaseMirrorDialog surfaces typed 400 download failures', (
+    tester,
+  ) async {
+    final server = await purchases(tester);
+    server
+      ..reject = 'product-2'
+      ..rejectAsSessionRequired = true;
+    await tap(tester, find.text('Select this page'));
+    await tap(tester, find.text('Review selection'));
+    await tap(tester, find.text('Download selected'));
+    expect(find.text(t.common.downloadSteamSessionRequired), findsOneWidget);
+  });
 }

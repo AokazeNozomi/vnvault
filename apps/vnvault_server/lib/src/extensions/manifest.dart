@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:vnvault_client/validation.dart';
 
 import 'runner.dart';
+import 'steam_credential.dart';
 
 final extensionIdPattern = RegExp(r'^(metadata|store)-[a-z][a-z0-9-]{0,53}$');
 final extensionDigestPattern = sha256HexPattern;
@@ -107,6 +108,11 @@ String? authorizationHeaderFor(
     return 'Cookie $trimmed';
   }
   if (value == null) return null;
+  final id = data['id'];
+  if (id == 'store-steam' && data['repository'] == 'bundled') {
+    final apiKey = SteamCredential.tryParseApiKey(value);
+    return apiKey == null ? null : 'Steam $apiKey';
+  }
   if (data['kind'] == 'store' && value.trimLeft().startsWith('{')) {
     try {
       final decoded = jsonDecode(value);
@@ -121,10 +127,6 @@ String? authorizationHeaderFor(
     } on FormatException {
       return null;
     }
-  }
-  final id = data['id'];
-  if (id == 'store-steam' && data['repository'] == 'bundled') {
-    return 'Steam ${value.split(':').last}';
   }
   return id == 'metadata-vndb' && data['repository'] == 'bundled'
       ? 'Token $value'

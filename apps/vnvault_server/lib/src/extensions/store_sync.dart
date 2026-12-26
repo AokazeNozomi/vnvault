@@ -40,7 +40,8 @@ final class StoreSyncRunner {
       for (final row in rows) {
         if (row['kind'] != 'store' ||
             row['enabled'] != true ||
-            row['configured'] != true) {
+            row['configured'] != true ||
+            row['credentialInvalid'] == true) {
           continue;
         }
         try {

@@ -80,9 +80,14 @@ class PatchPlan {
 /// Only generated ordinal names ever reach the temporary filesystem.
 /// Paths supplied by an archive are manifest names, never extraction destinations.
 class PatchWorkspace {
-  PatchWorkspace({this.tempParent, this.xdelta3Path});
+  PatchWorkspace({
+    this.tempParent,
+    this.xdelta3Path,
+    this.maxBytes = maxPatchBytes,
+  });
   final Directory? tempParent;
   final String? xdelta3Path;
+  final int maxBytes;
   Directory? directory;
   int bytes = 0;
   int _deltas = 0;
@@ -101,12 +106,12 @@ class PatchWorkspace {
     String? sevenZipPath,
     String? innoExtractPath,
   }) async {
-    if (await File(archive).length() > maxPatchBytes) {
+    if (await File(archive).length() > maxBytes) {
       throw const FormatException('Patch too large');
     }
     final workspaceDir = (await _open()).path;
     final zipPrefix = path.join(workspaceDir, 'zip-${_archives++}');
-    final remaining = maxPatchBytes - bytes;
+    final remaining = maxBytes - bytes;
     final result = await extractArchive(
       archive: archive,
       workspaceDir: workspaceDir,
@@ -150,7 +155,7 @@ class PatchWorkspace {
       await sink.addStream(
         process.stdout.map((chunk) {
           bytes += chunk.length;
-          if (bytes > maxPatchBytes) {
+          if (bytes > maxBytes) {
             throw const FormatException('Patch quota exceeded');
           }
           return chunk;

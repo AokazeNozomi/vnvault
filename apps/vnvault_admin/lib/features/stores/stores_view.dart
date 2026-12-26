@@ -106,6 +106,17 @@ class _StoreViewState extends ConsumerState<StoreView> {
         final selectedStore = stores.where((s) => s.id == id).firstOrNull;
         final bundled = selectedStore?.isBundled == true;
         final catalogOnly = selectedStore?.isCatalogOnly == true;
+        String? steamHint(InstalledExtension store) {
+          if (!store.isBundled || store.id != 'store-steam') return null;
+          if (store.steamDepotAvailable == false) {
+            return text.steamDepotUnavailable;
+          }
+          if (store.configured && store.canMirror == false) {
+            return text.steamUsernameRequired;
+          }
+          return null;
+        }
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -117,13 +128,17 @@ class _StoreViewState extends ConsumerState<StoreView> {
                   RecordRow(
                     store.name,
                     icon: Icons.storefront_outlined,
-                    subtitle: !store.enabled
-                        ? text.disabled
-                        : store.credentialInvalid
-                        ? text.invalidCredential
-                        : store.configured
-                        ? text.connected
-                        : text.noCredential,
+                    subtitle: [
+                      !store.enabled
+                          ? text.disabled
+                          : store.credentialInvalid
+                          ? text.invalidCredential
+                          : store.configured
+                          ? text.connected
+                          : text.noCredential,
+                      if (store.enabled && !store.credentialInvalid)
+                        ?steamHint(store),
+                    ].join(' · '),
                     actions: [
                       CredentialButton(store),
                       if (store.enabled &&
@@ -153,7 +168,12 @@ class _StoreViewState extends ConsumerState<StoreView> {
                 !selectedStore.credentialInvalid)
               Pane(
                 text.ownedGames,
-                subtitle: catalogOnly ? text.idCatalogOnly(id: id) : id,
+                subtitle: catalogOnly
+                    ? [
+                        text.idCatalogOnly(id: id),
+                        ?steamHint(selectedStore),
+                      ].join(' · ')
+                    : id,
                 children: [
                   Fetch(
                     ref.watch(storeProvider(id, page)),

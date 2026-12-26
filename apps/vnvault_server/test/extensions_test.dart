@@ -6,10 +6,13 @@ import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:vnvault_server/src/admin/inbox.dart';
+import 'package:vnvault_server/src/extensions/download_failure.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/manifest.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
 import 'package:vnvault_server/src/extensions/secret_store.dart';
+import 'package:vnvault_server/src/extensions/steam_credential.dart';
 import 'package:vnvault_server/src/extensions/steam_depot.dart';
 import 'package:vnvault_server/src/extensions/store_account.dart';
 import 'package:vnvault_server/src/extensions/store_catalog_cache.dart';
@@ -77,12 +80,14 @@ class _FakeProcess implements Process {
     List<int> stdinBuffer, {
     int? exitCodeValue,
     Future<int>? exitCodeFuture,
+    this.stderrText = '',
   }) : stdin = IOSink(_SinkConsumer(stdinBuffer)),
        _completer = exitCodeValue == null ? Completer<int>() : null,
        _exitCodeFuture = exitCodeFuture ?? Future.value(exitCodeValue ?? 0);
 
   @override
   final IOSink stdin;
+  final String stderrText;
   final Completer<int>? _completer;
   final Future<int> _exitCodeFuture;
   bool killed = false;
@@ -94,7 +99,9 @@ class _FakeProcess implements Process {
   Stream<List<int>> get stdout => const Stream.empty();
 
   @override
-  Stream<List<int>> get stderr => const Stream.empty();
+  Stream<List<int>> get stderr => stderrText.isEmpty
+      ? const Stream.empty()
+      : Stream.value(utf8.encode(stderrText));
 
   @override
   bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
@@ -208,6 +215,14 @@ void main() {
       );
       expect(
         steam.canMirrorFor(standardOnly: true, hasSteamDepot: true),
+        isFalse,
+      );
+      expect(
+        steam.canMirrorFor(
+          standardOnly: true,
+          hasSteamDepot: true,
+          hasSteamUsername: true,
+        ),
         isTrue,
       );
     },
@@ -967,6 +982,41 @@ void main() {
       expect(
         authorizationHeaderFor(
           {
+            'id': 'store-steam',
+            'kind': 'store',
+            'repository': 'bundled',
+            'authHost': 'api.steampowered.com',
+          },
+          Uri.https('api.steampowered.com', '/test'),
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'jsonkey123',
+            'username': 'steam_user',
+            'os': 'windows',
+          }),
+        ),
+        'Steam jsonkey123',
+      );
+      expect(
+        authorizationHeaderFor(
+          {
+            'id': 'store-steam',
+            'kind': 'store',
+            'repository': 'bundled',
+            'authHost': 'api.steampowered.com',
+          },
+          Uri.https('store.steampowered.com', '/api/appdetails'),
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'jsonkey123',
+            'username': 'steam_user',
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        authorizationHeaderFor(
+          {
             'id': 'metadata-vndb',
             'kind': 'metadata',
             'repository': 'bundled',
@@ -1009,7 +1059,61 @@ void main() {
     },
   );
 
-  test('SteamDepotDownloader validates inputs, scrubs env, keeps secrets off argv and cleans up', () async {
+  test(
+    'SteamCredential parses legacy and JSON formats and rejects unsafe fields',
+    () {
+      final legacy = SteamCredential.parse('76561198000000001:abc123XYZ');
+      expect(legacy.steamId, '76561198000000001');
+      expect(legacy.apiKey, 'abc123XYZ');
+      expect(legacy.username, isNull);
+      expect(legacy.operatingSystem, 'windows');
+      expect(legacy.canDownloadDepot, isFalse);
+
+      final full = SteamCredential.parse(
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'abc123XYZ',
+          'username': 'vn_reader.01',
+          'os': 'linux',
+        }),
+      );
+      expect(full.username, 'vn_reader.01');
+      expect(full.operatingSystem, 'linux');
+      expect(full.canDownloadDepot, isTrue);
+
+      expect(SteamCredential.tryParseApiKey('76561198000000001:key9'), 'key9');
+      expect(SteamCredential.tryParseApiKey('invalid'), isNull);
+
+      for (final bad in [
+        '7656119800000000:abc123',
+        '76561198000000001:',
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'abc123',
+          'username': '-app',
+        }),
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'abc123',
+          'password': 'secret',
+        }),
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'abc123',
+          'os': 'freebsd',
+        }),
+        jsonEncode({'steamId': '76561198000000001', 'apiKey': 'a' * 4096}),
+      ]) {
+        expect(
+          () => SteamCredential.parse(bad),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+    },
+  );
+
+  test('SteamDepotDownloader uses remember-password CLI, prepares dataDir, packages STORE ZIPs for promotion, and classifies failures', () async {
     expect(
       SteamDepotDownloader.fromEnvironment(const <String, String>{}),
       isNull,
@@ -1031,38 +1135,99 @@ void main() {
         () => SteamDepotDownloader.buildArguments(
           appId: badId,
           outputDirectory: temp.path,
+          username: 'steamuser',
         ),
         throwsFormatException,
       );
     }
+    expect(
+      () => SteamDepotDownloader.buildArguments(
+        appId: '220',
+        outputDirectory: temp.path,
+        username: '-badflag',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => SteamDepotDownloader.buildArguments(
+        appId: '220',
+        outputDirectory: temp.path,
+        username: 'steamuser',
+        operatingSystem: 'solaris',
+      ),
+      throwsFormatException,
+    );
+    await expectLater(
+      SteamDepotDownloader.prepareDataDirectory('relative/steam'),
+      throwsStateError,
+    );
+    final dataFile = await File(p.join(temp.path, 'not-a-dir'))
+        .writeAsString('x');
+    await expectLater(
+      SteamDepotDownloader.prepareDataDirectory(dataFile.path),
+      throwsStateError,
+    );
+    final dataDirPath = p.join(temp.path, 'steam-data');
     final scrubbed = SteamDepotDownloader.scrubbedEnvironment({
       'PATH': '/usr/bin',
       'LANG': 'C.UTF-8',
       'HOME': '/tmp/home',
-      'TMPDIR': '/tmp',
+      'TMPDIR': '/tmp/scratch',
       'EXTENSION_SECRET_KEY': 'must-not-leak',
       'AWS_SECRET_ACCESS_KEY': 'must-not-leak',
-    });
+    }, dataDirPath);
     expect(scrubbed, {
       'PATH': '/usr/bin',
       'LANG': 'C.UTF-8',
-      'HOME': '/tmp/home',
-      'TMPDIR': '/tmp',
+      'HOME': dataDirPath,
+      'TMPDIR': '/tmp/scratch',
+      'XDG_DATA_HOME': dataDirPath,
+      'XDG_CONFIG_HOME': dataDirPath,
+      'DOTNET_BUNDLE_EXTRACT_BASE_DIR': '/tmp/scratch',
     });
+
+    expect(
+      SteamDepotDownloader.classifyFailure(
+        'Please enter account password or approve Steam Guard',
+      ),
+      DownloadFailureReason.steamSessionRequired,
+    );
+    expect(
+      SteamDepotDownloader.classifyFailure(
+        'System.ArgumentException: LogOn requires a username and password or access token to be set in \'details\'.',
+      ),
+      DownloadFailureReason.steamSessionRequired,
+    );
+    expect(
+      SteamDepotDownloader.classifyFailure(
+        'Error: App 220 is not available from this account.',
+      ),
+      DownloadFailureReason.steamAppUnavailable,
+    );
+    expect(
+      SteamDepotDownloader.classifyFailure('unexpected network error'),
+      DownloadFailureReason.failed,
+    );
 
     final fakeBin = await File(p.join(temp.path, 'fake-depot'))
         .writeAsString('#!/bin/sh\n');
     final stage = await Directory(p.join(temp.path, 'stage')).create();
+    final library = await Directory(p.join(temp.path, 'library')).create();
+    final inbox = StoreInbox(stage, library);
     List<String>? seenArgs;
     Map<String, String>? seenEnv;
     bool? seenIncludeParent;
-    final stdinLines = <int>[];
+    final stdinBytes = <int>[];
     final payload = utf8.encode('depot-contents');
-    final expectedDigest = sha256.convert(payload).toString();
 
     final downloader = SteamDepotDownloader(
       executable: fakeBin.path,
-      environment: {'PATH': '/usr/bin', 'SECRET_ENV': 'should-be-dropped'},
+      dataDirectory: dataDirPath,
+      environment: {
+        'PATH': '/usr/bin',
+        'TMPDIR': '/tmp/scratch',
+        'SECRET_ENV': 'should-be-dropped',
+      },
       startProcess:
           (
             exec,
@@ -1073,50 +1238,100 @@ void main() {
             seenArgs = args;
             seenEnv = environment;
             seenIncludeParent = includeParentEnvironment;
-            final outDirIndex = args.indexOf('-dir');
-            final outDir = args[outDirIndex + 1];
-            await File(p.join(outDir, 'game.bin')).writeAsBytes(payload);
-            return _FakeProcess(stdinLines, exitCodeValue: 0);
+            final outDir = args[args.indexOf('-dir') + 1];
+            await Directory(p.join(outDir, '.DepotDownloader')).create();
+            await File(p.join(outDir, '.DepotDownloader', 'config'))
+                .writeAsString('internal');
+            await Directory(p.join(outDir, 'savedata')).create();
+            await File(p.join(outDir, 'savedata', 'slot1.sav'))
+                .writeAsString('save');
+            await File(p.join(outDir, '.DS_Store')).writeAsString('junk');
+            await File(p.join(outDir, 'game.log')).writeAsString('log');
+            final nested = await Directory(p.join(outDir, 'Game (1)', 'sub'))
+                .create(recursive: true);
+            await File(p.join(nested.path, 'data%1.bin')).writeAsBytes(payload);
+            return _FakeProcess(stdinBytes, exitCodeValue: 0);
           },
     );
 
-    final staged = await downloader.download(
-      appId: '220',
-      username: 'steamuser',
-      token: 'super-secret-token',
-      stage: stage,
+    final jobId = '1' * 32;
+    final receipt = await inbox.stage(
+      jobId,
+      () => false,
+      (tempStage) => downloader.download(
+        appId: '220',
+        username: 'steamuser',
+        operatingSystem: 'windows',
+        stage: tempStage,
+      ),
     );
+    expect(await Directory(dataDirPath).exists(), isTrue);
     expect(seenIncludeParent, isFalse);
-    expect(seenEnv, {'PATH': '/usr/bin'});
+    expect(seenEnv, {
+      'PATH': '/usr/bin',
+      'TMPDIR': '/tmp/scratch',
+      'HOME': dataDirPath,
+      'XDG_DATA_HOME': dataDirPath,
+      'XDG_CONFIG_HOME': dataDirPath,
+      'DOTNET_BUNDLE_EXTRACT_BASE_DIR': '/tmp/scratch',
+    });
     expect(seenArgs, isNotNull);
-    expect(seenArgs!.join(' '), isNot(contains('steamuser')));
-    expect(seenArgs!.join(' '), isNot(contains('super-secret-token')));
-    expect(utf8.decode(stdinLines), 'steamuser\nsuper-secret-token\n');
-    expect(p.basename(staged.path), expectedDigest);
-    expect(p.equals(staged.parent.parent.path, stage.path), isTrue);
-    expect(await staged.readAsBytes(), payload);
-    expect(await staged.parent.list().toList(), hasLength(1));
+    expect(seenArgs!.take(2), ['-app', '220']);
+    expect(seenArgs!.skip(4), [
+      '-os',
+      'windows',
+      '-username',
+      'steamuser',
+      '-remember-password',
+    ]);
+    expect(stdinBytes, isEmpty);
 
-    // Verify cleanup when process exits non-zero.
+    // Confirm the single-file STORE ZIP promotes cleanly through StoreInbox
+    // with excluded files stripped and special portable names intact.
+    final inboxRows =
+        (await inbox.list(1))['items']! as List<Map<String, Object>>;
+    final promoted = await inbox.promote(
+      jobId,
+      receipt.digest,
+      inboxRows.single['stamp']! as String,
+      destinationKind: 'game',
+      targetName: 'SteamGame',
+    );
+    expect(promoted.destination, 'managed/SteamGame');
+    expect(promoted.files, 1);
+    expect(
+      await File(
+        p.join(library.path, 'managed', 'SteamGame', 'sub', 'data%1.bin'),
+      ).readAsBytes(),
+      payload,
+    );
+
+    // Verify classified failure on non-zero exit and full cleanup.
     final failing = SteamDepotDownloader(
       executable: fakeBin.path,
       environment: {'PATH': '/usr/bin'},
-      startProcess: (
-        exec,
-        args, {
-        required environment,
-        required includeParentEnvironment,
-      }) async => _FakeProcess(<int>[], exitCodeValue: 1),
+      startProcess:
+          (
+            exec,
+            args, {
+            required environment,
+            required includeParentEnvironment,
+          }) async => _FakeProcess(
+            <int>[],
+            exitCodeValue: 1,
+            stderrText: 'Steam Guard code required',
+          ),
     );
     final stageFail = await Directory(p.join(temp.path, 'stage-fail')).create();
     await expectLater(
-      failing.download(
-        appId: '220',
-        username: 'steamuser',
-        token: 'super-secret-token',
-        stage: stageFail,
+      failing.download(appId: '220', username: 'steamuser', stage: stageFail),
+      throwsA(
+        isA<DownloadFailureException>().having(
+          (e) => e.reason,
+          'reason',
+          DownloadFailureReason.steamSessionRequired,
+        ),
       ),
-      throwsStateError,
     );
     expect(await stageFail.list().toList(), isEmpty);
 
@@ -1148,7 +1363,6 @@ void main() {
         cancelling.download(
           appId: '220',
           username: 'steamuser',
-          token: 'super-secret-token',
           stage: stageCancel,
           cancelled: () => cancelNow,
           timeout: const Duration(hours: 4),
@@ -1182,13 +1396,14 @@ void main() {
     final stageFiles = await Directory(p.join(temp.path, 'stage-files'))
         .create();
     await expectLater(
-      tooMany.download(
-        appId: '220',
-        username: 'steamuser',
-        token: 'super-secret-token',
-        stage: stageFiles,
+      tooMany.download(appId: '220', username: 'steamuser', stage: stageFiles),
+      throwsA(
+        isA<DownloadFailureException>().having(
+          (e) => e.reason,
+          'reason',
+          DownloadFailureReason.quotaExceeded,
+        ),
       ),
-      throwsStateError,
     );
     expect(await stageFiles.list().toList(), isEmpty);
 
@@ -1210,13 +1425,14 @@ void main() {
     );
     final stageBig = await Directory(p.join(temp.path, 'stage-big')).create();
     await expectLater(
-      tooBig.download(
-        appId: '220',
-        username: 'steamuser',
-        token: 'super-secret-token',
-        stage: stageBig,
+      tooBig.download(appId: '220', username: 'steamuser', stage: stageBig),
+      throwsA(
+        isA<DownloadFailureException>().having(
+          (e) => e.reason,
+          'reason',
+          DownloadFailureReason.quotaExceeded,
+        ),
       ),
-      throwsStateError,
     );
     expect(await stageBig.list().toList(), isEmpty);
 
@@ -1241,17 +1457,53 @@ void main() {
     );
     final stageLive = await Directory(p.join(temp.path, 'stage-live')).create();
     await expectLater(
-      liveLimit.download(
-        appId: '220',
-        username: 'steamuser',
-        token: 'super-secret-token',
-        stage: stageLive,
+      liveLimit.download(appId: '220', username: 'steamuser', stage: stageLive),
+      throwsA(
+        isA<DownloadFailureException>().having(
+          (e) => e.reason,
+          'reason',
+          DownloadFailureReason.quotaExceeded,
+        ),
       ),
-      throwsStateError,
     );
     expect(runawayProc.killed, isTrue);
     expect(await stageLive.list().toList(), isEmpty);
   });
+
+  test(
+    'SteamDepotDownloader rejects symlink named .DepotDownloader on Linux',
+    () async {
+      final fakeBin = await File(p.join(temp.path, 'fake-depot-link'))
+          .writeAsString('#!/bin/sh\n');
+      final outside = await File(p.join(temp.path, 'outside.txt'))
+          .writeAsString('secret');
+      final stage = await Directory(p.join(temp.path, 'stage-link')).create();
+      final downloader = SteamDepotDownloader(
+        executable: fakeBin.path,
+        environment: {'PATH': '/usr/bin'},
+        startProcess:
+            (
+              exec,
+              args, {
+              required environment,
+              required includeParentEnvironment,
+            }) async {
+              final outDir = args[args.indexOf('-dir') + 1];
+              await File(p.join(outDir, 'game.bin')).writeAsString('ok');
+              await Link(p.join(outDir, '.DepotDownloader'))
+                  .create(outside.path);
+              return _FakeProcess(<int>[], exitCodeValue: 0);
+            },
+      );
+      await expectLater(
+        downloader.download(appId: '220', username: 'steamuser', stage: stage),
+        throwsStateError,
+      );
+      expect(await outside.readAsString(), 'secret');
+      expect(await stage.list().toList(), isEmpty);
+    },
+    skip: !Platform.isLinux,
+  );
 
   test('SteamDepotDownloader cancels only its setsid process group on Linux', () async {
     final childPidFile = File(p.join(temp.path, 'grandchild.pid'));
@@ -1294,7 +1546,6 @@ void main() {
         downloader.download(
           appId: '220',
           username: 'steamuser',
-          token: 'super-secret-token',
           stage: stage,
           cancelled: () => cancelNow,
           timeout: const Duration(seconds: 15),
@@ -1755,63 +2006,276 @@ void main() {
       skip: !linux || !bundled,
     );
 
-    test(
-      'Steam caches the full library once, then serves local pages',
-      () async {
-        const store = 'store-steam';
-        final manager = build(sources);
-        await manager.install('bundled', store);
-        await manager.setCredential(store, '76561198000000001:testkey');
-        var reads = 0;
-        http.route = (uri, _) async {
-          reads++;
-          expect(uri.host, 'api.steampowered.com');
-          expect(uri.queryParameters['steamid'], '76561198000000001');
-          expect(uri.toString(), isNot(contains('testkey')));
-          expect(http.auth, 'Steam testkey');
+    test('Steam caches the full library once, filters descriptors, verifies ownership and storefront, and blocks API key leaks', () async {
+      const store = 'store-steam';
+      final fakeBin = await File(p.join(temp.path, 'steam-bin'))
+          .writeAsString('#!/bin/sh\n');
+      final fakeDepot = SteamDepotDownloader(
+        executable: fakeBin.path,
+        environment: {'PATH': '/usr/bin'},
+        startProcess:
+            (
+              exec,
+              args, {
+              required environment,
+              required includeParentEnvironment,
+            }) async {
+              final outDir = args[args.indexOf('-dir') + 1];
+              await File(p.join(outDir, 'vn.exe')).writeAsString('MZ');
+              return _FakeProcess(<int>[], exitCodeValue: 0);
+            },
+      );
+      final manager = Extensions(
+        root: await Directory(p.join(temp.path, 'ext-steam')).create(),
+        bundled: sources,
+        worker: worker,
+        secretKey: SecretKey(List.filled(32, 7)),
+        transport: http,
+        steamDepot: fakeDepot,
+      );
+      await manager.install('bundled', store);
+      await manager.setCredential(store, '76561198000000001:testkey');
+      final legacyEntry =
+          ((await manager.catalog())['extensions'] as List<Json>).single;
+      expect(legacyEntry['steamDepotAvailable'], isTrue);
+      expect(legacyEntry['canMirror'], isFalse);
+
+      await manager.setCredential(
+        store,
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'testkey',
+          'username': 'steam_reader',
+          'os': 'windows',
+        }),
+      );
+      final depotEntry =
+          ((await manager.catalog())['extensions'] as List<Json>).single;
+      expect(depotEntry['steamDepotAvailable'], isTrue);
+      expect(depotEntry['canMirror'], isTrue);
+
+      var reads = 0;
+      var appDetailsResponse = jsonEncode({
+        '1': {
+          'success': true,
+          'data': {
+            'content_descriptors': {
+              'ids': [2, 5],
+            },
+          },
+        },
+      });
+      http.route = (uri, _) async {
+        reads++;
+        if (uri.host == 'store.steampowered.com') {
+          expect(http.auth, isNull);
+          expect(uri.queryParameters['appids'], anyOf('1', '2'));
+          expect(uri.queryParameters.containsKey('filters'), isFalse);
+          return appDetailsResponse;
+        }
+        expect(uri.host, 'api.steampowered.com');
+        expect(uri.toString(), isNot(contains('testkey')));
+        expect(http.auth, 'Steam testkey');
+        if (uri.queryParameters.containsKey('input_json')) {
+          final filter = jsonDecode(uri.queryParameters['input_json']!) as Json;
+          expect(filter['steamid'], '76561198000000001');
+          final requested = (filter['appids_filter'] as List).single as int;
           return jsonEncode({
             'response': {
-              'game_count': 215,
+              'game_count': 1,
               'games': [
-                for (var i = 1; i <= 215; i++) {'appid': i, 'name': 'Game $i'},
+                {'appid': requested, 'name': 'Game $requested'},
               ],
             },
           });
-        };
-        final first = await manager.invoke(store, 'refresh', {});
-        expect(first['more'], isTrue);
-        expect(
-          (first['items'] as List<dynamic>).cast<Json>().every(
-            (r) => r['canDownload'] == false && r['isAdult'] == null,
+        }
+        expect(uri.queryParameters['steamid'], '76561198000000001');
+        return jsonEncode({
+          'response': {
+            'game_count': 218,
+            'games': [
+              for (var i = 1; i <= 215; i++)
+                {
+                  'appid': i,
+                  'name': 'Game $i',
+                  if (i == 2) 'content_descriptorids': [2, 5],
+                },
+              {
+                'appid': 216,
+                'name': 'Adult 1',
+                'content_descriptorids': [1],
+              },
+              {
+                'appid': 217,
+                'name': 'Adult 3',
+                'content_descriptorids': [3],
+              },
+              {
+                'appid': 218,
+                'name': 'Adult 4',
+                'content_descriptorids': [4],
+              },
+            ],
+          },
+        });
+      };
+      final first = await manager.invoke(store, 'refresh', {});
+      expect(first['more'], isTrue);
+      expect(
+        (first['items'] as List<dynamic>).cast<Json>().every(
+          (r) => r['isAdult'] == false && r['canDownload'] != false,
+        ),
+        isTrue,
+      );
+      final last = await manager.invoke(store, 'cached', {'page': 3});
+      expect(last['items'], hasLength(15));
+      expect(last['more'], isFalse);
+      expect(last['snapshot'], first['snapshot']);
+      expect(reads, 1);
+
+      // Clean app passes both GetOwnedGames input_json and Storefront check.
+      final staged = await manager.download(
+        store,
+        '1',
+        await Directory(p.join(temp.path, 'steam-stage')).create(),
+        snapshot: first['snapshot'] as String,
+      );
+      expect(await staged.exists(), isTrue);
+
+      // Storefront descriptor 1 blocks download with typed contentDenied.
+      appDetailsResponse = jsonEncode({
+        '1': {
+          'success': true,
+          'data': {
+            'content_descriptors': {
+              'ids': [1],
+            },
+          },
+        },
+      });
+      await expectLater(
+        manager.download(
+          store,
+          '1',
+          await Directory(p.join(temp.path, 'steam-deny-1')).create(),
+          snapshot: first['snapshot'] as String,
+        ),
+        throwsA(
+          isA<DownloadFailureException>().having(
+            (e) => e.reason,
+            'reason',
+            DownloadFailureReason.contentDenied,
           ),
-          isTrue,
-        );
-        await expectLater(
-          manager.download(
-            store,
-            '1',
-            temp,
-            snapshot: first['snapshot'] as String,
+        ),
+      );
+
+      // Unverified / failed Storefront response fails closed.
+      appDetailsResponse = jsonEncode({
+        '1': {'success': false},
+      });
+      await expectLater(
+        manager.download(
+          store,
+          '1',
+          await Directory(p.join(temp.path, 'steam-deny-2')).create(),
+          snapshot: first['snapshot'] as String,
+        ),
+        throwsA(
+          isA<DownloadFailureException>().having(
+            (e) => e.reason,
+            'reason',
+            DownloadFailureReason.contentDenied,
           ),
-          throwsStateError,
-        );
-        final last = await manager.invoke(store, 'cached', {'page': 3});
-        expect(last['items'], hasLength(15));
-        expect(last['more'], isFalse);
-        expect(last['snapshot'], first['snapshot']);
-        expect(reads, 1);
-        http.route = (_, _) async => '{"response":{"game_count":2,"games":[]}}';
-        await expectLater(
-          manager.invoke(store, 'refresh', {}),
-          throwsStateError,
-        );
-        expect(
-          (await manager.invoke(store, 'cached', {}))['snapshot'],
-          first['snapshot'],
-        );
-      },
-      skip: !linux || !bundled,
-    );
+        ),
+      );
+
+      // Rejects JSON depot credential on stale v1.2.0 manifest.
+      final extFile = File(p.join(temp.path, 'ext-steam', '$store.json'));
+      final saved = jsonDecode(await extFile.readAsString()) as Json;
+      saved['version'] = '1.2.0';
+      await extFile.writeAsString(jsonEncode(saved));
+      await expectLater(
+        manager.setCredential(
+          store,
+          jsonEncode({
+            'steamId': '76561198000000001',
+            'apiKey': 'testkey',
+            'username': 'steam_reader',
+          }),
+        ),
+        throwsStateError,
+      );
+
+      // Restore 1.3.0 and verify failed refresh preserves old snapshot.
+      saved['version'] = '1.3.0';
+      await extFile.writeAsString(jsonEncode(saved));
+      http.route = (_, _) async => '{"response":{"game_count":2,"games":[]}}';
+      await expectLater(manager.invoke(store, 'refresh', {}), throwsStateError);
+      expect(
+        (await manager.invoke(store, 'cached', {}))['snapshot'],
+        first['snapshot'],
+      );
+
+      // Unrestricted policy allows adult descriptors through sync/download.
+      final unrestricted = Extensions(
+        root: await Directory(p.join(temp.path, 'ext-steam-all')).create(),
+        bundled: sources,
+        worker: worker,
+        secretKey: SecretKey(List.filled(32, 7)),
+        transport: http,
+        steamDepot: fakeDepot,
+        standardOnly: false,
+      );
+      await unrestricted.install('bundled', store);
+      await unrestricted.setCredential(
+        store,
+        jsonEncode({
+          'steamId': '76561198000000001',
+          'apiKey': 'testkey',
+          'username': 'steam_reader',
+        }),
+      );
+      http.route = (uri, _) async {
+        if (uri.host == 'store.steampowered.com') {
+          fail('Unrestricted download should not require storefront check');
+        }
+        if (uri.queryParameters.containsKey('input_json')) {
+          return jsonEncode({
+            'response': {
+              'game_count': 1,
+              'games': [
+                {
+                  'appid': 217,
+                  'name': 'Adult 3',
+                  'content_descriptorids': [3],
+                },
+              ],
+            },
+          });
+        }
+        return jsonEncode({
+          'response': {
+            'game_count': 1,
+            'games': [
+              {
+                'appid': 217,
+                'name': 'Adult 3',
+                'content_descriptorids': [3],
+              },
+            ],
+          },
+        });
+      };
+      final all = await unrestricted.invoke(store, 'refresh', {});
+      expect((all['items'] as List<Json>).single['isAdult'], isTrue);
+      final adultStage = await unrestricted.download(
+        store,
+        '217',
+        await Directory(p.join(temp.path, 'steam-adult-stage')).create(),
+        snapshot: all['snapshot'] as String,
+      );
+      expect(await adultStage.exists(), isTrue);
+    }, skip: !linux || !bundled);
 
     test('itch.io owns keys across short and duplicate pages and rechecks an upload', () async {
       const store = 'store-itch';

@@ -13,6 +13,8 @@
   "noPurchases": "No purchases on this page. Sync to refresh the catalog.",
   "catalogOnly": "Catalog only",
   "idCatalogOnly": "$id · Catalog only",
+  "steamDepotUnavailable": "Server DepotDownloader is not configured",
+  "steamUsernameRequired": "Add a Steam username to enable depot downloads",
   "uploads": "View uploads",
   "uploadId": "Upload ID",
   "uploadIdValue": "Upload ID · $id",

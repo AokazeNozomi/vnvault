@@ -6,9 +6,11 @@ import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as path;
 
+import 'download_failure.dart';
 import 'manifest.dart';
 import 'runner.dart';
 import 'secret_store.dart';
+import 'steam_credential.dart';
 import 'steam_depot.dart';
 import 'store_account.dart';
 import 'store_catalog_cache.dart';
@@ -104,7 +106,6 @@ class Extensions {
   final SecretKey? secretKey;
   final SteamDepotDownloader? steamDepot;
 
-  static final _steamCredentialPattern = RegExp(r'^\d{17}:[a-zA-Z0-9]+$');
   final _busy = <String>{};
 
   Future<T> _locked<T>(String id, Future<T> Function() action) async {
@@ -199,16 +200,18 @@ class Extensions {
           if (policy != null) {
             data['canMirror'] = false;
             data['canListUploads'] = false;
+            if (policy.requiresSteamDepot) {
+              data['steamDepotAvailable'] = steamDepot != null;
+            }
             if (data['configured'] == true) {
               try {
                 final credential = (await _secrets.readCredential(data))!;
                 if (policy.requiresSteamDepot) {
-                  if (!_steamCredentialPattern.hasMatch(credential)) {
-                    throw const FormatException('Invalid Steam credential');
-                  }
+                  final steam = SteamCredential.parse(credential);
                   data['canMirror'] = policy.canMirrorFor(
                     standardOnly: standardOnly,
                     hasSteamDepot: steamDepot != null,
+                    hasSteamUsername: steam.canDownloadDepot,
                   );
                 } else if (policy.supportsStoreAccount) {
                   final account = StoreAccount.parse(
@@ -376,11 +379,13 @@ class Extensions {
           (!account.hasSession || account.purchases.isNotEmpty)) {
         throw StateError('Update the store extension first');
       }
+    } else if (data['repository'] == 'bundled' && id == 'store-steam') {
+      final steam = SteamCredential.parse(credential);
+      if (steam.canDownloadDepot && data['version'] == '1.2.0') {
+        throw StateError('Update the store extension first');
+      }
     } else if (data['authHost'] == null ||
-        !RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(credential) ||
-        data['repository'] == 'bundled' &&
-            id == 'store-steam' &&
-            !_steamCredentialPattern.hasMatch(credential)) {
+        !RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(credential)) {
       throw StateError('Credential unavailable');
     }
     await _secrets.writeCredential(
@@ -425,9 +430,17 @@ class Extensions {
     final token = account == null ? credential : account.token;
     final policy = BundledStorePolicy.of(data);
     final steam = policy?.requiresSteamDepot ?? false;
+    final steamCredential = steam && credential != null
+        ? SteamCredential.parse(credential)
+        : null;
     if (account != null &&
         standardOnly &&
         account.purchases[input['id']]?['isAdult'] == true) {
+      if (operation == 'download') {
+        throw const DownloadFailureException(
+          DownloadFailureReason.contentDenied,
+        );
+      }
       throw StateError('Content denied');
     }
     final result = await worker.invoke(
@@ -436,7 +449,7 @@ class Extensions {
       input: {
         ...input,
         'standardOnly': standardOnly,
-        if (steam) 'steamId': token?.split(':').first,
+        if (steam) 'steamId': steamCredential?.steamId,
         if (isMetadataExportExtension(data))
           'records': parseMetadataExportRows(credential ?? '[]'),
         if (account != null) ...{
@@ -460,6 +473,11 @@ class Extensions {
       },
     );
     if (standardOnly && result['isAdult'] == true) {
+      if (operation == 'download') {
+        throw const DownloadFailureException(
+          DownloadFailureReason.contentDenied,
+        );
+      }
       throw StateError('Content denied');
     }
     if (operation == 'download' && account != null) {
@@ -553,7 +571,7 @@ class Extensions {
       throw StateError('Catalog changed. Review purchases again.');
     }
     if (standardOnly && product['isAdult'] != false) {
-      throw StateError('Content denied');
+      throw const DownloadFailureException(DownloadFailureReason.contentDenied);
     }
     final result = await _run(data, 'download', {
       'id': productId,
@@ -567,12 +585,14 @@ class Extensions {
       }
       final credential = await _secrets.readCredential(data);
       if (credential == null) throw StateError('Store unavailable');
-      final parts = credential.split(':');
-      if (parts.length != 2) throw StateError('Invalid store credential');
+      final steamCredential = SteamCredential.parse(credential);
+      if (!steamCredential.canDownloadDepot) {
+        throw StateError('Steam username required for depot downloads');
+      }
       return depot.download(
         appId: productId,
-        username: parts[0],
-        token: parts[1],
+        username: steamCredential.username!,
+        operatingSystem: steamCredential.operatingSystem,
         stage: stage,
         cancelled: cancelled,
       );

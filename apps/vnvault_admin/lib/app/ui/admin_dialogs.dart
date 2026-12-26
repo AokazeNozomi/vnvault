@@ -6,12 +6,43 @@ import '../../core/translations.g.dart';
 import '../admin_client.dart';
 import 'admin_chrome.dart';
 
+const _downloadFailureCodes = [
+  'steam_session_required',
+  'steam_app_unavailable',
+  'content_denied',
+  'quota_exceeded',
+  'timeout',
+  'failed',
+];
+
+String? localizedDownloadFailure(String? code) => switch (code) {
+  'steam_session_required' => t.common.downloadSteamSessionRequired,
+  'steam_app_unavailable' => t.common.downloadSteamAppUnavailable,
+  'content_denied' => t.common.downloadContentDenied,
+  'quota_exceeded' => t.common.downloadQuotaExceeded,
+  'timeout' => t.common.downloadTimeout,
+  'failed' => t.common.downloadFailed,
+  _ => null,
+};
+
+String? badRequestFailureCode(Object error) {
+  if (error is! ServerpodClientBadRequest) return null;
+  for (final code in _downloadFailureCodes) {
+    if (error.message == ServerpodClientBadRequest(code).message) {
+      return code;
+    }
+  }
+  return null;
+}
+
 String errorReason(Object error) {
   if (error is ServerpodClientBadRequest &&
       error.message ==
           ServerpodClientBadRequest('stale_extension_review').message) {
     return t.common.staleExtensionReview;
   }
+  final failure = localizedDownloadFailure(badRequestFailureCode(error));
+  if (failure != null) return failure;
   final status = switch (error) {
     AdminError(:final status) => status,
     ServerpodClientHttpException(:final statusCode) => statusCode,

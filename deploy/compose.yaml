@@ -23,6 +23,7 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:?Specify the Caddy address on the proxy network}
       EXTENSION_SECRET_KEY: ${EXTENSION_SECRET_KEY:?Set a base64-encoded 32-byte key}
       CONTENT_POLICY: ${CONTENT_POLICY:-standard_only}
+      # Optional: override DEPOT_DOWNLOADER_BIN or DEPOT_DOWNLOADER_DATA_DIR via .env.server.
     volumes:
       - type: bind
         source: ${LIBRARY_PATH:?Set an unpacked library root}
@@ -32,6 +33,8 @@ services:
           create_host_path: false
       - data:/data
       - scratch:/scratch
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
     networks:
       database: {}
       proxy:

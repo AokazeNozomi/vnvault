@@ -76,13 +76,14 @@
       "id": "store-steam",
       "kind": "store",
       "name": "Steam",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "hosts": [
-        "api.steampowered.com"
+        "api.steampowered.com",
+        "store.steampowered.com"
       ],
       "authHost": "api.steampowered.com",
       "isAdult": false,
-      "sha256": "5827e951f38ecafb773374c1684e7a8a9b76c297455d8e9494cd13e183693140"
+      "sha256": "ebc6f7f8c4ffad4c04016fc6409ddbd19158515d6309fcb8768c110a8a4b54d0"
     },
     {
       "id": "store-gog",

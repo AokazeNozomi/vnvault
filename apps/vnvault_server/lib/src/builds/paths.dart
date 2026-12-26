@@ -3,6 +3,7 @@ import 'package:vnvault_client/validation.dart';
 const maxFiles = 100000;
 const maxBuildBytes = 1024 * 1024 * 1024 * 1024;
 const maxPatchBytes = 8 * 1024 * 1024 * 1024;
+const maxGamePromotionBytes = 32 * 1024 * 1024 * 1024;
 
 const patchArchiveExtensions = {'.zip', '.7z', '.rar', '.exe'};
 const patchRecipeExtension = '.vvpatch';

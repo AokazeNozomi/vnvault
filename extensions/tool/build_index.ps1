@@ -7,7 +7,7 @@ $providers = @(
     @('metadata-erogamescape', 'ErogameScape', @(), $null, $true, '1.0.0'),
     @('metadata-steamgriddb', 'SteamGridDB', @('www.steamgriddb.com'), 'www.steamgriddb.com', $false, '1.0.0'),
     @('store-itch', 'itch.io', @('api.itch.io'), 'api.itch.io', $false, '1.2.0'),
-    @('store-steam', 'Steam', @('api.steampowered.com'), 'api.steampowered.com', $false, '1.2.0'),
+    @('store-steam', 'Steam', @('api.steampowered.com', 'store.steampowered.com'), 'api.steampowered.com', $false, '1.3.0'),
     @('store-gog', 'GOG', @('www.gog.com', 'embed.gog.com'), 'www.gog.com', $false, '1.2.0'),
     @('store-dlsite', 'DLsite', @('www.dlsite.com', 'play.dlsite.com'), 'www.dlsite.com', $false, '1.1.0'),
     @('store-denpasoft', 'Denpasoft / Sekai Project', @('denpasoft.com'), 'denpasoft.com', $true, '1.1.0'),

@@ -75,26 +75,7 @@ The separate `bin/local_game.dart` entrypoint is for the Linux desktop launcher.
 
 To exercise Wine without a game or streaming service, run `xvfb-run -a dart run tool/check_wine.dart` from this directory on a disposable Linux desktop with Wine, Xvfb, Xauth and xwininfo. The check creates a temporary Wine prefix, opens Wine's editor, inspects the editor and its helpers independently through procfs, resumes and closes it, then checks for surviving processes. Verify each game's audio and graphics separately.
 
-1. Use a disposable Linux environment with its own display, Selkies 2.3.1 in secure WebSocket mode, Dart 3.14, /proc, /bin/sh and /usr/bin/setsid. Run the game as an unprivileged user. Keep the server and supervisor control plane on loopback. Keep unrelated windows and private data off this display.
-2. In the workspace run `flutter pub get`. In this package on Linux run `dart compile exe bin/vnvault_host.dart -o build/vnvault_host` after creating `build/`.
-3. Supply the same private `SELKIES_MASTER_TOKEN` to Selkies and the supervisor through the process environment, plus `SELKIES_PORT` if the HTTP port differs from 8080. Set `DISPLAY` for the test app. Never put the master token in a client, shell history or build artifact.
-4. From a trusted launcher, start `build/vnvault_host /usr/bin/xclock -update 1` with private stdin and stdout pipes. Substitute an absolute path and separate arguments for another foreground process. Do not send these arguments from a network request. Keep the supervisor's working directory appropriate for the application.
-5. The supervisor emits newline-delimited JSON with a state and PID. Write one command per line. Treat stdout as sensitive because the response to `attach` contains the controller credential. Do not log it.
-
-| Command | Result |
-| --- | --- |
-| `attach` | Pause the game tree, revoke previous access and issue a fresh controller token. A connection must arrive within 30 seconds. |
-| `status` | Return current state and PID without the token. |
-| `detach` | Verify that the game and its descendants have stopped and revoke the token. |
-| `stop` or input EOF | Revoke tokens and terminate the managed application. Unsaved progress may be lost. |
-
-In the Flutter probe choose **Connect to Selkies** and **Use session token**. Enter the dedicated host's WebSocket endpoint and the current controller token. A new attachment requires a fresh token.
-
-The standalone supervisor polls Selkies every 200 ms. It resumes the game after observing a single controller. A missing, additional or replaced controller triggers suspension and revocation. An unhandled control-plane error ends the supervisor and triggers cleanup. The display and Selkies service remain the external launcher's responsibility.
-
 ## Limits
-
-The standalone stdin harness has no user authentication, durable saves or crash recovery. A token is a bearer credential. Polling cannot prevent a brief overlap before an unexpected connection is detected. The launcher must isolate the entire environment, keep the control plane private and tear down the display and remaining processes if the supervisor dies. The game inherits a small environment allowlist, but same-user processes are not a security boundary.
 
 A dedicated Linux child subreaper runs from the same binary for each game. It starts the foreground command stopped, follows descendants across process groups and adopts orphaned helpers. The worker signals by PID descriptor, verifies stopped threads on repeated scans and terminates remaining helpers when the foreground command exits or the agent's pipe closes. The agent waits for confirmed cleanup before recording saves. Use a dedicated prefix and launch a foreground command that stays alive for the game. An already running shared Wine service or a process started externally through a system service is outside this tree.
 
@@ -102,9 +83,4 @@ The service sandbox must allow `prctl(PR_SET_CHILD_SUBREAPER)`, `pidfd_open`, `p
 
 ## Verification
 
-Run `dart test` here for state transitions. Linux also exercises a separate-session helper, a foreground process that exits first and abrupt agent death. The optional streaming integration test needs two process environment variables.
-
-- `VNVAULT_TEST_HOST` holds the full controller WebSocket URL, for example `ws://127.0.0.1:8080/api/websockets`.
-- `VNVAULT_TEST_SUPERVISOR` holds a JSON argument array for a fresh supervisor, for example `["./build/vnvault_host","/usr/bin/xclock","-update","1"]`. A container wrapper can run it with an interactive stdin pipe and no TTY.
-
-The integration test claims the dedicated server's token table. It checks two attachments to the same PID, receipt of H.264 frames, client disconnect, forced detach and rejection of both stale tokens.
+Run `dart test` here for state transitions. On Linux, tests also exercise a separate-session helper, a foreground process that exits first, and abrupt exit cleanup via `test/agent_exit_test.dart`.

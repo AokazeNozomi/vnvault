@@ -191,6 +191,24 @@ class Translations$common$en {
 	/// en: 'The extension or its credential changed. Review the current installation before trying again.'
 	String get staleExtensionReview => 'The extension or its credential changed. Review the current installation before trying again.';
 
+	/// en: 'Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.'
+	String get downloadSteamSessionRequired => 'Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.';
+
+	/// en: 'Steam app is unavailable for this account or selected operating system.'
+	String get downloadSteamAppUnavailable => 'Steam app is unavailable for this account or selected operating system.';
+
+	/// en: 'Blocked by this server's content policy.'
+	String get downloadContentDenied => 'Blocked by this server\'s content policy.';
+
+	/// en: 'Download exceeded the configured file or size limit.'
+	String get downloadQuotaExceeded => 'Download exceeded the configured file or size limit.';
+
+	/// en: 'Download timed out before completing.'
+	String get downloadTimeout => 'Download timed out before completing.';
+
+	/// en: 'Download failed.'
+	String get downloadFailed => 'Download failed.';
+
 	/// en: 'Administrator'
 	String get administrator => 'Administrator';
 }
@@ -295,6 +313,39 @@ class Translations$extensions$en {
 
 	/// en: 'SteamID64:Web API key'
 	String get steamCredentialLabel => 'SteamID64:Web API key';
+
+	/// en: 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.'
+	String get steamHelp => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.';
+
+	/// en: 'SteamID64'
+	String get steamIdLabel => 'SteamID64';
+
+	/// en: 'Enter a 17-digit SteamID64.'
+	String get steamIdInvalid => 'Enter a 17-digit SteamID64.';
+
+	/// en: 'Steam Web API key'
+	String get steamApiKeyLabel => 'Steam Web API key';
+
+	/// en: 'Enter a valid alphanumeric Web API key.'
+	String get steamApiKeyInvalid => 'Enter a valid alphanumeric Web API key.';
+
+	/// en: 'Steam login username (optional, for depot downloads)'
+	String get steamUsernameLabel => 'Steam login username (optional, for depot downloads)';
+
+	/// en: 'Use letters, numbers, underscores, dots, or hyphens (cannot start with -).'
+	String get steamUsernameInvalid => 'Use letters, numbers, underscores, dots, or hyphens (cannot start with -).';
+
+	/// en: 'Depot OS'
+	String get steamOsLabel => 'Depot OS';
+
+	/// en: 'Windows (default)'
+	String get steamOsWindows => 'Windows (default)';
+
+	/// en: 'Linux'
+	String get steamOsLinux => 'Linux';
+
+	/// en: 'macOS'
+	String get steamOsMacos => 'macOS';
 
 	/// en: 'VNDB API token'
 	String get vndbCredentialLabel => 'VNDB API token';
@@ -758,6 +809,12 @@ class Translations$stores$en {
 	/// en: '$id · Catalog only'
 	String idCatalogOnly({required Object id}) => '${id} · Catalog only';
 
+	/// en: 'Server DepotDownloader is not configured'
+	String get steamDepotUnavailable => 'Server DepotDownloader is not configured';
+
+	/// en: 'Add a Steam username to enable depot downloads'
+	String get steamUsernameRequired => 'Add a Steam username to enable depot downloads';
+
 	/// en: 'View uploads'
 	String get uploads => 'View uploads';
 
@@ -906,6 +963,12 @@ extension on Translations {
 			'common.unavailable' => 'Browser access is unavailable. Check the server configuration.',
 			'common.badRequest' => 'Check the entered values and try again.',
 			'common.staleExtensionReview' => 'The extension or its credential changed. Review the current installation before trying again.',
+			'common.downloadSteamSessionRequired' => 'Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.',
+			'common.downloadSteamAppUnavailable' => 'Steam app is unavailable for this account or selected operating system.',
+			'common.downloadContentDenied' => 'Blocked by this server\'s content policy.',
+			'common.downloadQuotaExceeded' => 'Download exceeded the configured file or size limit.',
+			'common.downloadTimeout' => 'Download timed out before completing.',
+			'common.downloadFailed' => 'Download failed.',
 			'common.administrator' => 'Administrator',
 			'extensions.installedExtensions' => 'Installed extensions',
 			'extensions.installFirst' => 'Choose a repository below to install your first extension.',
@@ -938,6 +1001,17 @@ extension on Translations {
 			'extensions.metadataExport' => 'Metadata export (JSON)',
 			'extensions.purchaseExport' => 'Purchase export (JSON)',
 			'extensions.steamCredentialLabel' => 'SteamID64:Web API key',
+			'extensions.steamHelp' => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.',
+			'extensions.steamIdLabel' => 'SteamID64',
+			'extensions.steamIdInvalid' => 'Enter a 17-digit SteamID64.',
+			'extensions.steamApiKeyLabel' => 'Steam Web API key',
+			'extensions.steamApiKeyInvalid' => 'Enter a valid alphanumeric Web API key.',
+			'extensions.steamUsernameLabel' => 'Steam login username (optional, for depot downloads)',
+			'extensions.steamUsernameInvalid' => 'Use letters, numbers, underscores, dots, or hyphens (cannot start with -).',
+			'extensions.steamOsLabel' => 'Depot OS',
+			'extensions.steamOsWindows' => 'Windows (default)',
+			'extensions.steamOsLinux' => 'Linux',
+			'extensions.steamOsMacos' => 'macOS',
 			'extensions.vndbCredentialLabel' => 'VNDB API token',
 			'extensions.itchGogCredentialLabel' => 'Token or purchase JSON',
 			'extensions.bearerCredentialLabel' => 'Bearer token',
@@ -1077,6 +1151,8 @@ extension on Translations {
 			'stores.noPurchases' => 'No purchases on this page. Sync to refresh the catalog.',
 			'stores.catalogOnly' => 'Catalog only',
 			'stores.idCatalogOnly' => ({required Object id}) => '${id} · Catalog only',
+			'stores.steamDepotUnavailable' => 'Server DepotDownloader is not configured',
+			'stores.steamUsernameRequired' => 'Add a Steam username to enable depot downloads',
 			'stores.uploads' => 'View uploads',
 			'stores.uploadId' => 'Upload ID',
 			'stores.uploadIdValue' => ({required Object id}) => 'Upload ID · ${id}',

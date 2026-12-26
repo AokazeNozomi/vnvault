@@ -9,7 +9,10 @@ import 'package:test/test.dart';
 import 'package:vnvault_server/src/admin/downloads.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
 import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/builds/patch.dart';
+import 'package:vnvault_server/src/builds/paths.dart';
 import 'package:vnvault_server/src/builds/safe_fs.dart';
+import 'package:vnvault_server/src/extensions/download_failure.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
 import 'package:vnvault_server/src/play/broker.dart';
@@ -146,6 +149,34 @@ void main() {
       expect(queue.jobs, hasLength(100));
       expect(queue.jobs.first['state'], 'complete');
     });
+
+    test(
+      'records fixed DownloadFailureReason codes without leaking details',
+      () async {
+        final queue = DownloadQueue((_, _, _) async {
+          throw const DownloadFailureException(
+            DownloadFailureReason.steamSessionRequired,
+          );
+        });
+        final job = queue.enqueue('store-steam', ['220'], snapshot).single;
+        expect(await job.done, isNull);
+        expect(job.failureReason, DownloadFailureReason.steamSessionRequired);
+        expect(queue.jobs.single['state'], 'failed');
+        expect(queue.jobs.single['reason'], 'steam_session_required');
+      },
+    );
+
+    test(
+      'PatchWorkspace enforces custom maxBytes independently of maxPatchBytes',
+      () {
+        expect(PatchWorkspace().maxBytes, maxPatchBytes);
+        expect(
+          PatchWorkspace(maxBytes: maxGamePromotionBytes).maxBytes,
+          maxGamePromotionBytes,
+        );
+        expect(maxGamePromotionBytes, 32 * 1024 * 1024 * 1024);
+      },
+    );
   });
 
   group('operator-owned inbox', () {

@@ -42,6 +42,7 @@ class JobRow extends ConsumerWidget {
       },
       subtitle: [
         job.state,
+        if (job.state == 'failed') ?localizedDownloadFailure(job.reason),
         if (submitted.isNotEmpty) submitted,
         if (finished.isNotEmpty) finished,
         if (job.bytes != null)

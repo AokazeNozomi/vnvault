@@ -6,6 +6,7 @@ import '../../app/ui/admin_dialogs.dart';
 import '../../core/admin_models.dart';
 import '../../core/translations.g.dart';
 import 'extensions_controller.dart';
+import 'steam_credential_dialog.dart';
 
 class CredentialButton extends ConsumerWidget {
   const CredentialButton(this.extension, {super.key});
@@ -42,6 +43,12 @@ class CredentialButton extends ConsumerWidget {
                 )
                 ? ''
                 : null)
+          : (extension.isBundled && extension.id == 'store-steam')
+          ? await showSteamCredentialDialog(
+              context,
+              title: text.connectTitle(id: extension.id),
+              description: description,
+            )
           : await prompt(
               context,
               text.connectTitle(id: extension.id),
@@ -50,7 +57,6 @@ class CredentialButton extends ConsumerWidget {
                   : purchases
                   ? text.purchaseExport
                   : switch (extension.isBundled ? extension.id : null) {
-                      'store-steam' => text.steamCredentialLabel,
                       'metadata-vndb' => text.vndbCredentialLabel,
                       'store-itch' ||
                       'store-gog' => text.itchGogCredentialLabel,

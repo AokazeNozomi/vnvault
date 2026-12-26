@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:serverpod/serverpod.dart';
 
 import '../builds/catalog.dart';
+import '../extensions/download_failure.dart';
 import '../extensions/extensions.dart';
 import '../generated/protocol.dart';
 import '../library/cover.dart';
@@ -303,9 +304,13 @@ class AdminService {
       case InboxCommand(:final page):
         return {...await inbox.list(page), ...await _storage(inbox.directory)};
       case DownloadCommand(:final id, :final productId, :final snapshot):
-        final jobs = _downloads.enqueue(id, [productId], snapshot);
-        final receipt = await jobs.single.done;
-        if (receipt == null) throw StateError('Download failed or cancelled');
+        final job = _downloads.enqueue(id, [productId], snapshot).single;
+        final receipt = await job.done;
+        if (receipt == null) {
+          final reason = job.failureReason;
+          if (reason != null) throw DownloadFailureException(reason);
+          throw StateError('Download failed or cancelled');
+        }
         return {'message': 'Staged ${receipt.bytes} bytes in the store inbox'};
       case QueueDownloadsCommand(:final id, :final productIds, :final snapshot):
         final jobs = _downloads.enqueue(id, productIds, snapshot);

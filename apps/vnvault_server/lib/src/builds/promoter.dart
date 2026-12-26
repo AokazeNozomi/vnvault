@@ -83,7 +83,12 @@ Future<({String destination, int files})> promoteStagedArchive({
       throw const FormatException('Checksum mismatch');
     }
 
-    workspace = PatchWorkspace(tempParent: Directory(ancestor));
+    workspace = PatchWorkspace(
+      tempParent: Directory(ancestor),
+      maxBytes: destinationKind == 'game'
+          ? maxGamePromotionBytes
+          : maxPatchBytes,
+    );
     final extracted = await workspace.extract(
       stagedFile.path,
       sevenZipPath: sevenZipPath,

@@ -1,5 +1,6 @@
 import 'package:serverpod/serverpod.dart';
 
+import '../extensions/download_failure.dart';
 import '../extensions/extensions.dart';
 import 'operations.dart';
 
@@ -17,6 +18,8 @@ class AdminEndpoint extends Endpoint {
       // The reviewed revision is no longer a valid RPC parameter. Use a
       // fixed, non-sensitive value that clients can localize.
       throw InvalidParametersException('stale_extension_review');
+    } on DownloadFailureException catch (error) {
+      throw InvalidParametersException(error.reason.code);
     }
   }
 }

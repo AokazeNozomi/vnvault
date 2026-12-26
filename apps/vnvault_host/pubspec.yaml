@@ -11,4 +11,3 @@ dependencies:
 dev_dependencies:
   test: ^1.26.0
   lints: ^6.0.0
-  selkies_dart: ^0.1.0

@@ -14,11 +14,11 @@ printf 'game data' > "$LIBRARY_ROOT/JP/Example/start.exe"
 mkdir -p "$LIBRARY_ROOT/Patches/JP/Example/fixture"
 printf 'patched data' > "$LIBRARY_ROOT/Patches/JP/Example/fixture/start.exe"
 # Build the two Dart packages without a Flutter SDK inside the container.
-for package in server client; do
+for package in client server; do
   cd "/tmp/$package"
-  src=/tmp/apps/vnvault_server
-  if [[ $package == client ]]; then src=/tmp/packages/vnvault_client; fi
-  sed '/^resolution:/d' "$src/pubspec.yaml" > pubspec.yaml
+  src=/tmp/packages/vnvault_client
+  if [[ $package == server ]]; then src=/tmp/apps/vnvault_server; fi
+  sed '/^resolution:/d; s|^  vnvault_client: .*|  vnvault_client:\n    path: /tmp/client|' "$src/pubspec.yaml" > pubspec.yaml
   cp -r "$src/lib" .
   dart pub get | tail -3
 done

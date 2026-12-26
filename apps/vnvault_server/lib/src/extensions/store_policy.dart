@@ -81,14 +81,15 @@ final class BundledStorePolicy {
   ///   only when at least one approved purchase passes [standardOnly].
   /// - Live-session stores (valid token or cookie, no static override) allow
   ///   mirroring when [supportsLiveDownload] is true.
-  /// - Steam allows mirroring only when [hasSteamDepot] is true and a valid
-  ///   credential is stored.
+  /// - Steam allows mirroring only when [hasSteamDepot] and
+  ///   [hasSteamUsername] are both true.
   bool canMirrorFor({
     required bool standardOnly,
     required bool hasSteamDepot,
+    bool hasSteamUsername = false,
     StoreAccount? account,
   }) {
-    if (requiresSteamDepot) return hasSteamDepot;
+    if (requiresSteamDepot) return hasSteamDepot && hasSteamUsername;
     if (account == null) return false;
     if (account.purchases.isNotEmpty) {
       return account.purchases.values.any(

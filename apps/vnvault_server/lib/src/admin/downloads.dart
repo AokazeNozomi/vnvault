@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:vnvault_client/validation.dart';
 
+import '../extensions/download_failure.dart';
 import '../random_token.dart';
 
 typedef Purchase = ({String store, String product, String snapshot});
@@ -36,14 +37,21 @@ class DownloadJob {
 
   _State _state = _State.queued;
   Receipt? _receipt;
+  DownloadFailureReason? _failureReason;
   DateTime? _finished;
 
+  DownloadFailureReason? get failureReason => _failureReason;
   bool get _canCancel => _state == _State.queued || _state == _State.running;
   bool get _canRetry => _state == _State.cancelled || _state == _State.failed;
 
-  void _finish(_State state, [Receipt? receipt]) {
+  void _finish(
+    _State state, {
+    Receipt? receipt,
+    DownloadFailureReason? failureReason,
+  }) {
     _state = state;
     _receipt = receipt;
+    _failureReason = failureReason;
     _finished = DateTime.now().toUtc();
     _result.complete(receipt);
   }
@@ -56,6 +64,7 @@ class DownloadJob {
     if (_finished != null) 'finishedAt': _finished!.toIso8601String(),
     'canCancel': _canCancel,
     'canRetry': _canRetry,
+    if (_failureReason case final reason?) 'reason': reason.code,
     if (_receipt case final receipt?) ...{
       'bytes': receipt.bytes,
       'sha256': receipt.digest,
@@ -150,7 +159,12 @@ class DownloadQueue {
           final result = await _stage(job.purchase, job.id, cancelled);
           // A cancellation sent during atomic publication can arrive too late.
           // Always show the file that actually reached the inbox.
-          job._finish(_State.complete, result);
+          job._finish(_State.complete, receipt: result);
+        } on DownloadFailureException catch (error) {
+          job._finish(
+            cancelled() ? _State.cancelled : _State.failed,
+            failureReason: cancelled() ? null : error.reason,
+          );
         } on Object {
           // Provider and OS exceptions may contain credentials or local paths.
           job._finish(cancelled() ? _State.cancelled : _State.failed);

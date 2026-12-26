@@ -3,13 +3,15 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
+import '../builds/paths.dart';
 import '../builds/safe_fs.dart';
+import 'download_failure.dart';
+import 'steam_credential.dart';
 
 typedef DepotProcessStarter = Future<Process> Function(
   String executable,
@@ -21,15 +23,15 @@ typedef DepotProcessStarter = Future<Process> Function(
 typedef _PosixKillNative = Int32 Function(Int32 pid, Int32 sig);
 typedef _PosixKillDart = int Function(int pid, int sig);
 
-/// Optional Steam depot helper backed by an operator-supplied
-/// `DEPOT_DOWNLOADER_BIN` executable (an operator-trusted, non-daemonizing CLI
-/// tool; process-group teardown cleans up normal foreground wrapper/child
-/// processes on cancel, timeout, or quota limit). Credentials are written only
-/// to process stdin from memory (wiped in `finally`) and never placed on argv
-/// or disk.
+/// Optional Steam depot downloader backed by `SteamRE/DepotDownloader` (or a
+/// compatible foreground CLI via `DEPOT_DOWNLOADER_BIN`). Relies on a
+/// pre-seeded `-remember-password` session stored in `DEPOT_DOWNLOADER_DATA_DIR`
+/// (never accepts or stores Steam passwords). Always packages output as a
+/// stored ZIP archive ready for `promoteStagedArchive`.
 final class SteamDepotDownloader {
   SteamDepotDownloader({
     required this.executable,
+    this.dataDirectory,
     this.environment,
     this.maxFiles = defaultMaxFiles,
     this.maxBytes = defaultMaxBytes,
@@ -38,18 +40,54 @@ final class SteamDepotDownloader {
 
   static const defaultMaxFiles = 20000;
   static const defaultMaxBytes = 32 << 30;
+  static const _maxOutputTailBytes = 8192;
 
   final String executable;
+  final String? dataDirectory;
   final Map<String, String>? environment;
   final int maxFiles;
   final int maxBytes;
   final DepotProcessStarter _startProcess;
 
   static final appIdPattern = RegExp(r'^[1-9]\d{0,9}$');
-  static final _safeCred = RegExp(r'^[\x21-\x7e]{1,4096}$');
-  static const _allowedEnv = ['PATH', 'LANG', 'HOME', 'TMPDIR'];
+  static const _allowedEnv = [
+    'PATH',
+    'LANG',
+    'HOME',
+    'TMPDIR',
+    'XDG_DATA_HOME',
+    'XDG_CONFIG_HOME',
+    'DOTNET_BUNDLE_EXTRACT_BASE_DIR',
+  ];
   static const _sigKill = 9;
   static final _PosixKillDart? _posixKill = _loadPosixKill();
+
+  static const _sessionFailureTokens = [
+    'enter account password',
+    'steam guard',
+    'two-factor',
+    'twofactor',
+    'accessdenied',
+    'invalidpassword',
+    'login failure',
+    'unable to login',
+    'no cached credentials',
+    'authenticator',
+    'confirmation on your mobile',
+    'account logon denied',
+    'logon requires a username and password or access token',
+    'expired',
+  ];
+
+  static const _unavailableFailureTokens = [
+    'is not available from this account',
+    'does not own',
+    'no license',
+    'no depot',
+    'app not found',
+    'not found in account',
+    'cannot download',
+  ];
 
   static _PosixKillDart? _loadPosixKill() {
     if (!Platform.isLinux) return null;
@@ -110,27 +148,73 @@ final class SteamDepotDownloader {
     final source = env ?? Platform.environment;
     final bin = source['DEPOT_DOWNLOADER_BIN']?.trim() ?? '';
     if (bin.isEmpty) return null;
-    return SteamDepotDownloader(executable: bin, environment: source);
+    final rawDataDirectory = source['DEPOT_DOWNLOADER_DATA_DIR']?.trim() ?? '';
+    return SteamDepotDownloader(
+      executable: bin,
+      dataDirectory: rawDataDirectory.isEmpty ? null : rawDataDirectory,
+      environment: source,
+    );
   }
 
   static Map<String, String> scrubbedEnvironment([
     Map<String, String>? source,
+    String? dataDirectory,
   ]) {
     final env = source ?? Platform.environment;
-    return {
+    final result = <String, String>{
       for (final key in _allowedEnv)
         if (env[key] case final String value when value.isNotEmpty) key: value,
     };
+    if (result['TMPDIR'] case final String tmpDir
+        when !result.containsKey('DOTNET_BUNDLE_EXTRACT_BASE_DIR')) {
+      result['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = tmpDir;
+    }
+    if (dataDirectory != null && dataDirectory.isNotEmpty) {
+      result['HOME'] = dataDirectory;
+      result['XDG_DATA_HOME'] = dataDirectory;
+      result['XDG_CONFIG_HOME'] = dataDirectory;
+    }
+    return result;
+  }
+
+  static Future<void> prepareDataDirectory(String dataDirectory) async {
+    if (!path.isAbsolute(dataDirectory)) {
+      throw StateError('DEPOT_DOWNLOADER_DATA_DIR must be an absolute path');
+    }
+    final type = await FileSystemEntity.type(dataDirectory, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      await Directory(dataDirectory).create(recursive: true);
+    } else if (type != FileSystemEntityType.directory) {
+      throw StateError('DEPOT_DOWNLOADER_DATA_DIR must be a directory');
+    }
   }
 
   static List<String> buildArguments({
     required String appId,
     required String outputDirectory,
+    required String username,
+    String operatingSystem = 'windows',
   }) {
     if (!appIdPattern.hasMatch(appId)) {
       throw const FormatException('Invalid Steam app ID');
     }
-    return ['-app', appId, '-dir', outputDirectory];
+    if (!SteamCredential.usernamePattern.hasMatch(username)) {
+      throw const FormatException('Invalid Steam username');
+    }
+    if (!SteamCredential.allowedOperatingSystems.contains(operatingSystem)) {
+      throw const FormatException('Invalid Steam operating system');
+    }
+    return [
+      '-app',
+      appId,
+      '-dir',
+      outputDirectory,
+      '-os',
+      operatingSystem,
+      '-username',
+      username,
+      '-remember-password',
+    ];
   }
 
   static Future<void> validateExecutable(String executable) async {
@@ -143,10 +227,43 @@ final class SteamDepotDownloader {
     }
   }
 
+  static DownloadFailureReason classifyFailure(String output) {
+    final normalized = output.toLowerCase();
+    for (final token in _sessionFailureTokens) {
+      if (normalized.contains(token)) {
+        return DownloadFailureReason.steamSessionRequired;
+      }
+    }
+    for (final token in _unavailableFailureTokens) {
+      if (normalized.contains(token)) {
+        return DownloadFailureReason.steamAppUnavailable;
+      }
+    }
+    return DownloadFailureReason.failed;
+  }
+
+  static Future<String> _drainBoundedTail(Stream<List<int>> stream) async {
+    final buffer = <int>[];
+    await for (final chunk in stream) {
+      if (chunk.length >= _maxOutputTailBytes) {
+        buffer
+          ..clear()
+          ..addAll(chunk.sublist(chunk.length - _maxOutputTailBytes));
+      } else {
+        final overflow = buffer.length + chunk.length - _maxOutputTailBytes;
+        if (overflow > 0) {
+          buffer.removeRange(0, overflow);
+        }
+        buffer.addAll(chunk);
+      }
+    }
+    return utf8.decode(buffer, allowMalformed: true);
+  }
+
   Future<File> download({
     required String appId,
     required String username,
-    required String token,
+    String operatingSystem = 'windows',
     required Directory stage,
     bool Function()? cancelled,
     Duration timeout = const Duration(hours: 4),
@@ -154,10 +271,16 @@ final class SteamDepotDownloader {
     if (!appIdPattern.hasMatch(appId)) {
       throw const FormatException('Invalid Steam app ID');
     }
-    if (!_safeCred.hasMatch(username) || !_safeCred.hasMatch(token)) {
-      throw const FormatException('Invalid Steam credential');
+    if (!SteamCredential.usernamePattern.hasMatch(username)) {
+      throw const FormatException('Invalid Steam username');
+    }
+    if (!SteamCredential.allowedOperatingSystems.contains(operatingSystem)) {
+      throw const FormatException('Invalid Steam operating system');
     }
     await validateExecutable(executable);
+    if (dataDirectory != null) {
+      await prepareDataDirectory(dataDirectory!);
+    }
 
     void checkCancelled() {
       if (cancelled?.call() == true) throw StateError('Download cancelled');
@@ -173,7 +296,6 @@ final class SteamDepotDownloader {
     final folder = await stage.createTemp('steam-');
     final outDir = await Directory(path.join(folder.path, 'depot')).create();
     final pending = File(path.join(folder.path, 'pending.part'));
-    final credBytes = Uint8List.fromList(utf8.encode('$username\n$token\n'));
     File? finalFile;
     Process? process;
     var killSent = false;
@@ -197,8 +319,13 @@ final class SteamDepotDownloader {
 
     try {
       checkCancelled();
-      final args = buildArguments(appId: appId, outputDirectory: outDir.path);
-      final env = scrubbedEnvironment(environment);
+      final args = buildArguments(
+        appId: appId,
+        outputDirectory: outDir.path,
+        username: username,
+        operatingSystem: operatingSystem,
+      );
+      final env = scrubbedEnvironment(environment, dataDirectory);
       process = await _startProcess(
         executable,
         args,
@@ -207,18 +334,13 @@ final class SteamDepotDownloader {
       );
 
       final child = process;
-      final outDrain = child.stdout.drain<void>();
-      final errDrain = child.stderr.drain<void>();
+      final outTail = _drainBoundedTail(child.stdout);
+      final errTail = _drainBoundedTail(child.stderr);
       unawaited(child.stdin.done.then<void>((_) {}, onError: (Object _) {}));
-
       try {
-        child.stdin.add(credBytes);
-        await child.stdin.flush();
         await child.stdin.close();
       } on IOException {
-        // The helper may exit early before consuming stdin.
-      } finally {
-        credBytes.fillRange(0, credBytes.length, 0);
+        // The process may exit before stdin closes.
       }
 
       void triggerKill(Process target) {
@@ -271,14 +393,22 @@ final class SteamDepotDownloader {
       processExited = true;
       process = null;
       await stopWatcher();
-      await Future.wait([outDrain, errDrain])
-          .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+      final tails = await Future.wait([outTail, errTail])
+          .timeout(const Duration(seconds: 5), onTimeout: () => const ['', '']);
       if (wasCancelled) throw StateError('Download cancelled');
-      if (wasTimedOut) throw TimeoutException('Steam depot download timed out');
-      if (wasOverLimit) throw StateError('Steam depot exceeded limit');
+      if (wasTimedOut) {
+        throw const DownloadFailureException(DownloadFailureReason.timeout);
+      }
+      if (wasOverLimit) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.quotaExceeded,
+        );
+      }
       checkCancelled();
       if (exitCode != 0) {
-        throw StateError('Steam depot download failed');
+        throw DownloadFailureException(
+          classifyFailure('${tails[0]}\n${tails[1]}'),
+        );
       }
 
       final entries = await _collectFiles(
@@ -288,18 +418,14 @@ final class SteamDepotDownloader {
         checkCancelled: checkCancelled,
       );
       if (entries.isEmpty) {
-        throw StateError('Steam depot produced no files');
+        throw const DownloadFailureException(DownloadFailureReason.failed);
       }
-      if (entries.length == 1) {
-        await File(entries.single.path).rename(pending.path);
-      } else {
-        await _zipFilesCancellable(
-          entries,
-          pending.path,
-          cancelled: cancelled,
-          remaining: timeout - elapsed.elapsed,
-        );
-      }
+      await _zipFilesCancellable(
+        entries,
+        pending.path,
+        cancelled: cancelled,
+        remaining: timeout - elapsed.elapsed,
+      );
       checkCancelled();
 
       await restoreOwnerPermissions(outDir.path);
@@ -345,7 +471,6 @@ final class SteamDepotDownloader {
       rethrow;
     } finally {
       await stopWatcher();
-      credBytes.fillRange(0, credBytes.length, 0);
     }
   }
 
@@ -356,7 +481,7 @@ final class SteamDepotDownloader {
     required Duration remaining,
   }) async {
     if (remaining <= Duration.zero) {
-      throw TimeoutException('Steam depot download timed out');
+      throw const DownloadFailureException(DownloadFailureReason.timeout);
     }
     final port = ReceivePort();
     final errors = ReceivePort();
@@ -403,12 +528,16 @@ final class SteamDepotDownloader {
         } else if (message == 'cancelled') {
           done.completeError(StateError('Download cancelled'));
         } else {
-          done.completeError(StateError('Steam depot packaging failed'));
+          done.completeError(
+            const DownloadFailureException(DownloadFailureReason.failed),
+          );
         }
       });
       errors.listen((_) {
         if (!done.isCompleted) {
-          done.completeError(StateError('Steam depot packaging failed'));
+          done.completeError(
+            const DownloadFailureException(DownloadFailureReason.failed),
+          );
         }
       });
       worker = await Isolate.spawn(
@@ -423,7 +552,9 @@ final class SteamDepotDownloader {
         if (cancelled?.call() == true) {
           requestStop(StateError('Download cancelled'));
         } else if (elapsed.elapsed >= remaining) {
-          requestStop(TimeoutException('Steam depot download timed out'));
+          requestStop(
+            const DownloadFailureException(DownloadFailureReason.timeout),
+          );
         }
       });
       await done.future;
@@ -455,7 +586,7 @@ final class SteamDepotDownloader {
     var created = false;
     var status = 'err';
     try {
-      encoder.create(destinationPath);
+      encoder.create(destinationPath, level: ZipFileEncoder.store);
       created = true;
       var cancelled = false;
       for (final entry in entries) {
@@ -464,7 +595,20 @@ final class SteamDepotDownloader {
           cancelled = true;
           break;
         }
-        encoder.addFileSync(File(entry.path), entry.relative);
+        final file = File(entry.path);
+        final stat = file.statSync();
+        final stream = InputFileStream(entry.path);
+        try {
+          // Construct ArchiveFile directly so POSIX relative names bypass
+          // host-platform path.toUri rewriting inside ZipFileEncoder.addFileSync.
+          final archiveFile = ArchiveFile.stream(entry.relative, stream)
+            ..compression = CompressionType.none
+            ..lastModTime = stat.modified.millisecondsSinceEpoch ~/ 1000
+            ..mode = Platform.isWindows ? stat.mode & ~0x12 : stat.mode;
+          encoder.addArchiveFile(archiveFile);
+        } finally {
+          stream.closeSync();
+        }
       }
       if (cancelled) {
         status = 'cancelled';
@@ -496,6 +640,7 @@ final class SteamDepotDownloader {
     required void Function() checkCancelled,
   }) async {
     final files = <({String path, String relative})>[];
+    final seenLower = <String>{};
     var totalBytes = 0;
     await for (final entity in root.list(recursive: true, followLinks: false)) {
       checkCancelled();
@@ -503,25 +648,35 @@ final class SteamDepotDownloader {
       if (type == FileSystemEntityType.link) {
         throw StateError('Unexpected symlink in Steam depot output');
       }
+      final relative = path
+          .relative(entity.path, from: root.path)
+          .split(path.separator)
+          .join('/');
+      if (relative.split('/').any(excludedFromBuild)) {
+        continue;
+      }
       if (type == FileSystemEntityType.directory) continue;
       if (type != FileSystemEntityType.file || entity is! File) {
         throw StateError('Unexpected entry in Steam depot output');
       }
+      if (!portablePath(relative) || !seenLower.add(relative.toLowerCase())) {
+        throw const FormatException('Unsafe entry in Steam depot output');
+      }
       if (files.length >= maxFiles) {
-        throw StateError('Steam depot exceeded file count limit');
+        throw const DownloadFailureException(
+          DownloadFailureReason.quotaExceeded,
+        );
       }
       final stat = await FileStat.stat(entity.path);
       if (stat.type != FileSystemEntityType.file || stat.size < 0) {
         throw StateError('Unexpected entry in Steam depot output');
       }
       if (stat.size > maxBytes - totalBytes) {
-        throw StateError('Steam depot exceeded size limit');
+        throw const DownloadFailureException(
+          DownloadFailureReason.quotaExceeded,
+        );
       }
       totalBytes += stat.size;
-      final relative = path
-          .relative(entity.path, from: root.path)
-          .split(path.separator)
-          .join('/');
       files.add((path: entity.path, relative: relative));
     }
     files.sort((a, b) => a.relative.compareTo(b.relative));

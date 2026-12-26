@@ -29,5 +29,11 @@
   "unavailable": "Browser access is unavailable. Check the server configuration.",
   "badRequest": "Check the entered values and try again.",
   "staleExtensionReview": "The extension or its credential changed. Review the current installation before trying again.",
+  "downloadSteamSessionRequired": "Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.",
+  "downloadSteamAppUnavailable": "Steam app is unavailable for this account or selected operating system.",
+  "downloadContentDenied": "Blocked by this server's content policy.",
+  "downloadQuotaExceeded": "Download exceeded the configured file or size limit.",
+  "downloadTimeout": "Download timed out before completing.",
+  "downloadFailed": "Download failed.",
   "administrator": "Administrator"
 }

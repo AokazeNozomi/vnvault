@@ -50,12 +50,30 @@ Use `search` with `query`, `details` with `id`, or `sync` for an owned catalog. 
 | [ErogameScape](https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_tablelist.php) | Authorized metadata export | Offline search and exact ID lookup on unrestricted instances |
 | DLsite metadata | None | Experimental RJ or VJ product lookup with `CONTENT_POLICY=unrestricted`. Version 1.1.0 returns `available: true` for a matching product and `{"id":"VJ002737","available":false,"reason":"unavailable"}` for an absent ID. Six-digit IDs retain their original digits. A missing record does not establish whether the game was withdrawn or is unavailable in your region. |
 | [SteamGridDB](https://www.steamgriddb.com/api/v2) | API key | Search and artwork lookup |
-| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog; optional depot downloads only when `DEPOT_DOWNLOADER_BIN` is configured. The key goes in the [Web API header](https://partner.steamgames.com/doc/webapi_overview/auth). |
+| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64 + Web API key (optional Steam login username and depot OS) | Owned game catalog and optional DepotDownloader staging (`DEPOT_DOWNLOADER_BIN` + `DEPOT_DOWNLOADER_DATA_DIR`). The Web API key goes only to `api.steampowered.com` in the [Web API header](https://partner.steamgames.com/doc/webapi_overview/auth). |
 | [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned`, linked purchases or purchase export | Owned keys catalog and live or pinned upload downloads. Add [`game:view:uploads`](https://itch.io/docs/api/oauth) to inspect files and acquire a reviewed upload. |
 | [GOG](https://support.gog.com/hc/en-us/articles/360003934757-How-to-download-the-backup-installers-or-bonus-content-for-my-GOG-games) | Bearer token, linked purchases or purchase export | Owned library query and live or operator-supplied HTTPS downloads. |
 | DLsite, JAST USA, MangaGamer and Denpasoft / Sekai Project | Session token/cookie or approved purchase export | Catalog sync and live or verified HTTPS download |
 
-Reinstall older bundled stores to use these features. Account-backed operations have fixture coverage and still need validation with authorized accounts. Live-session stores advertise `canMirror` when configured with a valid token or cookie (Steam only when `DEPOT_DOWNLOADER_BIN` is configured). Do not supply Steam passwords, browser cookies or publisher credentials.
+Reinstall older bundled stores to use these features. Account-backed operations have fixture coverage and still need validation with authorized accounts. Live-session stores advertise `canMirror` when configured with a valid token or cookie (Steam when `DEPOT_DOWNLOADER_BIN` is configured and a Steam login username is saved). Do not supply Steam passwords, browser cookies or publisher credentials.
+
+### Steam depot downloads
+
+The server image bundles a pinned, SHA-256-verified `SteamRE/DepotDownloader` Linux x64 binary at `/usr/local/bin/DepotDownloader` with persistent session storage at `/data/steam` (`DEPOT_DOWNLOADER_BIN` and `DEPOT_DOWNLOADER_DATA_DIR`). Set `DEPOT_DOWNLOADER_BIN=` in `.env.server` to keep Steam catalog-only.
+
+- **Credential format:** Legacy `SteamID64:WebApiKey` keeps catalog sync working without depot downloads. In **Stores** or **Extensions**, the Steam dialog saves a JSON object when you supply a Steam login username:
+  ```json
+  {"steamId":"76561198012345678","apiKey":"replace-in-the-console","username":"steamaccount","os":"windows"}
+  ```
+  Raw Steam passwords are rejected. The `apiKey` is sent only to `api.steampowered.com` (never to `store.steampowered.com` or `DepotDownloader`). Reinstall `store-steam` to `1.3.0` before saving depot credentials on an upgraded server.
+- **Content policy:** Under `CONTENT_POLICY=standard_only`, `store-steam` flags Steam content descriptors `1` (nudity/sexual content), `3` (adult-only sexual content), and `4` (gratuitous sexual content) as adult on sync and re-checks both ownership (`GetOwnedGames` `input_json`) and full Storefront `appdetails` at download time, failing closed if the app is unverified or restricted.
+- **One-time QR sign-in:** Seed a `-remember-password` refresh token inside the server container using the Steam Mobile App (no password stored in VNVault):
+  ```sh
+  docker exec -it <container> sh -c 'mkdir -p /data/steam && HOME=/data/steam XDG_DATA_HOME=/data/steam XDG_CONFIG_HOME=/data/steam DOTNET_BUNDLE_EXTRACT_BASE_DIR=/scratch /usr/local/bin/DepotDownloader -app <ownedAppId> -qr -remember-password -manifest-only -dir /scratch/steam-auth'
+  ```
+  Automated runs close `stdin` immediately so an expired or missing session fails fast with `steam_session_required` instead of waiting for a prompt.
+- **Read-only containers:** Keep `/scratch` writable and exec-enabled for .NET single-file bundle extraction (`DOTNET_BUNDLE_EXTRACT_BASE_DIR=/scratch`) and `/data/steam` persistent. Mount a small writable `/tmp` tmpfs (`tmpfs: [/tmp:noexec,nosuid,nodev,size=64m]`, already configured in [compose.yaml](../../deploy/compose.yaml)) for CoreCLR's `IsolatedStorage` lock directory.
+- **Packaging and DRM:** Downloaded depots exclude dotfiles (including `.DepotDownloader`) and build-excluded save/log folders, fail closed on symlinks, and are staged as stored ZIP archives ready for **Promote to library** (up to 32 GiB). DRM-free Steam visual novels run directly after promotion; titles protected by SteamStub DRM still require the Steam client.
 
 ### Reviewed covers
 

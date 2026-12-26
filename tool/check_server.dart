@@ -116,7 +116,7 @@ Future<void> main() async {
           '-i',
           '-w',
           '/tmp',
-          'dart:3.14.0-sdk',
+          'dart:3.14.4-sdk',
           'bash',
           '-ec',
           'tar xf - && bash tool/check_server.sh',

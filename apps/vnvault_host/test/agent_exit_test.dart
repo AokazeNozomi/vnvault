@@ -67,7 +67,7 @@ void main() {
     final host = await Process.start(
       Platform.resolvedExecutable,
       [
-        'bin/vnvault_host.dart',
+        'test/support/exit_fixture.dart',
         '/bin/sh',
         '-c',
         r'''

@@ -39,6 +39,7 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
   _Stage stage = _Stage.choose;
   int staged = 0;
   bool failed = false;
+  String? failureDetail;
   bool stopping = false;
 
   Future<void> queue() async {
@@ -69,6 +70,7 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
       stage = _Stage.review;
       staged = 0;
       failed = false;
+      failureDetail = null;
       stopping = false;
     });
   }
@@ -86,9 +88,10 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
           snapshot: widget.snapshot,
           invalidateCaches: false,
         );
-      } on Object {
+      } on Object catch (error) {
         // A timed-out request may still complete on the server. Never retry
         // automatically or advance to a potentially overlapping download.
+        failureDetail = localizedDownloadFailure(badRequestFailureCode(error));
         failed = true;
         break;
       }
@@ -265,7 +268,8 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
                   Text(text.stagedCount(count: staged)),
                   if (failed)
                     Text(
-                      text.mirrorFailed(title: batch[staged].title),
+                      failureDetail ??
+                          text.mirrorFailed(title: batch[staged].title),
                       style: const TextStyle(color: fault),
                     )
                   else if (staged < batch.length)

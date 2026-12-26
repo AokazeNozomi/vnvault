@@ -149,6 +149,7 @@ class AdminJob {
     required this.finishedAt,
     this.bytes,
     this.sha256,
+    this.reason,
     this.canCancel = false,
     this.canRetry = false,
   });
@@ -161,6 +162,7 @@ class AdminJob {
     finishedAt: json.field('finishedAt'),
     bytes: json['bytes'] is num ? json['bytes'] as num : null,
     sha256: json['sha256'] is String ? json['sha256'] as String : null,
+    reason: json['reason'] is String ? json['reason'] as String : null,
     canCancel: json['canCancel'] == true,
     canRetry: json['canRetry'] == true,
   );
@@ -172,6 +174,7 @@ class AdminJob {
   final String finishedAt;
   final num? bytes;
   final String? sha256;
+  final String? reason;
   final bool canCancel;
   final bool canRetry;
 
@@ -384,6 +387,7 @@ class InstalledExtension {
     required this.canListUploads,
     this.authHost,
     this.canMirror,
+    this.steamDepotAvailable,
   });
 
   factory InstalledExtension.fromJson(Json json) => InstalledExtension(
@@ -399,6 +403,9 @@ class InstalledExtension {
     configured: json['configured'] == true,
     credentialInvalid: json['credentialInvalid'] == true,
     canMirror: json['canMirror'] is bool ? json['canMirror'] as bool : null,
+    steamDepotAvailable: json['steamDepotAvailable'] is bool
+        ? json['steamDepotAvailable'] as bool
+        : null,
     canListUploads: json['canListUploads'] == true,
   );
 
@@ -414,6 +421,7 @@ class InstalledExtension {
   final bool configured;
   final bool credentialInvalid;
   final bool? canMirror;
+  final bool? steamDepotAvailable;
   final bool canListUploads;
 
   bool get isBundled => repository == 'bundled';
