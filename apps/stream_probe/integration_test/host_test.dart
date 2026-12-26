@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstreamer_flutter/gstreamer_flutter.dart';
+import 'package:gstreamer_flutter/selkies_player.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stream_probe/main.dart' as probe;
-import 'package:stream_probe/remote_input.dart';
 
 /// Only run against a disposable controller session. Sends a click and a key.
 void main() {
@@ -71,7 +71,7 @@ void main() {
       expect(await video.player.decodedFrames, greaterThanOrEqualTo(3));
       final session = tester
           .widget<RemoteInput>(find.byType(RemoteInput))
-          .session;
+          .controls;
       expect(session.hasInput, isTrue);
       debugPrint(
         'Host ${i + 1} · ${video.player.decoder} · ${await video.player.decodedFrames} decoded',

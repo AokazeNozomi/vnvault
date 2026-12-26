@@ -1,13 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import '../selkies_display.dart';
-import 'game_supervisor.dart' show PinnedAgent, childSignal;
+import 'linux_proc.dart';
 
 const watchdogFlag = '--vnvault-display-watchdog';
 const _leaseMs = 8000;
+
+abstract interface class HostWatchdog {
+  bool get armed;
+  Future<void> start();
+  Future<void> acknowledged(int started);
+  Future<void> arm();
+  Future<void> supervise(int worker);
+  Future<void> release();
+  Future<void> close();
+}
 
 // /proc/uptime is a shared Linux boot clock, including time spent asleep.
 // Both processes see the same epoch. Truncating to 10 ms errs towards expiry.
@@ -15,6 +24,79 @@ int requestStartMs() {
   final uptime = File('/proc/uptime').readAsStringSync().split(' ').first;
   final parts = uptime.split('.');
   return int.parse(parts.first) * 1000 + int.parse(parts.last) * 10;
+}
+
+String _resolveExecutable(String path) => File(path).resolveSymbolicLinksSync();
+
+/// Only the agent that started this watchdog can be signaled. Open the
+/// descriptor before rechecking parentage so PID reuse cannot retarget it.
+final class PinnedAgent {
+  PinnedAgent(
+    this._owner, {
+    int Function(int pid) openPid = openPidfd,
+    this._sendSignal = sendPidfdSignal,
+    this._closeFd = closeDescriptor,
+    this._readStat = readProcessStat,
+    String Function(String path) resolveExecutable = _resolveExecutable,
+  }) : _fd = openPid(_owner) {
+    try {
+      if (_owner <= 1 ||
+          _fd < 0 ||
+          _readStat('/proc/self')?.parent != _owner ||
+          resolveExecutable('/proc/self/exe') !=
+              resolveExecutable('/proc/$_owner/exe') ||
+          _sendSignal(_fd, 0) != 0) {
+        throw StateError('Expected a supervised agent parent');
+      }
+    } catch (_) {
+      close();
+      rethrow;
+    }
+  }
+
+  final int _owner;
+  final int Function(int descriptor, int signal) _sendSignal;
+  final int Function(int descriptor) _closeFd;
+  final ProcessStat? Function(String path) _readStat;
+  int _fd;
+  ({int pid, String started})? _worker;
+
+  void observeWorker(int id) {
+    final task = _readStat('/proc/$id');
+    if (task == null || isProcessDead(task)) return;
+    if (task.parent != _owner) throw StateError('Unexpected game supervisor');
+    _worker = (pid: id, started: task.started);
+  }
+
+  Future<void> terminate() async {
+    // Closing the agent's pipes makes the game subreaper stop the whole tree.
+    // Never signal the worker itself, which must remain alive to reap it.
+    if (_sendSignal(_fd, ProcessSignal.sigkill.signalNumber) != 0 &&
+        _readStat('/proc/self')?.parent == _owner) {
+      throw StateError('Could not stop the managed agent');
+    }
+    final worker = _worker;
+    if (worker == null) return;
+    final timer = Stopwatch()..start();
+    while (timer.elapsed < const Duration(seconds: 9)) {
+      final process = _readStat('/proc/${worker.pid}');
+      if (process == null ||
+          isProcessDead(process) ||
+          process.started != worker.started) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    throw StateError('Game shutdown could not be confirmed');
+  }
+
+  void close() {
+    final descriptor = _fd;
+    if (descriptor >= 0) {
+      _fd = -1;
+      _closeFd(descriptor);
+    }
+  }
 }
 
 // Abstract Linux sockets disappear on process exit. Neither a replacement
@@ -29,7 +111,7 @@ Future<ServerSocket> _reserve(int port, String role) => ServerSocket.bind(
 
 /// One private pipe per managed agent. A successful broker response renews
 /// the deadline relative to the start of that request, never to receipt.
-final class AgentWatchdog {
+final class AgentWatchdog implements HostWatchdog {
   AgentWatchdog(this._port, this._master);
   final int _port;
   final String _master;
@@ -41,16 +123,17 @@ final class AgentWatchdog {
   int? _lastRequest;
   bool _lost = false;
   bool _armed = false;
+
+  @override
   bool get armed => _armed;
 
+  @override
   Future<void> start() async {
     _reservation = await _reserve(_port, 'agent');
-    const compiled = bool.fromEnvironment('dart.vm.product');
-    final script = compiled
-        ? watchdogFlag
-        : (await Isolate.resolvePackageUri(
-            Uri.parse('package:vnvault_host/src/agent_watchdog.dart'),
-          ))!.toFilePath();
+    final script = await resolveHelperEntry(
+      watchdogFlag,
+      'package:vnvault_host/src/agent_watchdog.dart',
+    );
     final child = _child = await Process.start(
       Platform.resolvedExecutable,
       [script],
@@ -77,6 +160,9 @@ final class AgentWatchdog {
       _sequence = _sequence.then((_) async {
         if (_lost) throw StateError('Display watchdog exited');
         if (command.startsWith('poll ') && !_armed) return;
+        // Mark armed conservatively before sending so a timeout after the
+        // watchdog reads 'arm' still clears the display token during shutdown.
+        if (command.startsWith('arm ')) _armed = true;
         _child!.stdin.writeln(command);
         if (!await _answers.moveNext().timeout(
               Duration(seconds: startup ? 5 : 2),
@@ -87,24 +173,28 @@ final class AgentWatchdog {
         if (command == 'clear') _armed = false;
       });
 
+  @override
   Future<void> acknowledged(int started) async {
     if (_lost) throw StateError('Display watchdog exited');
     _lastRequest = started;
     if (_armed) await _confirm('poll $started');
   }
 
+  @override
   Future<void> arm() async {
     if (_lost || _armed || _lastRequest == null) {
       throw StateError('No active broker lease');
     }
     await _confirm('arm $_lastRequest');
-    _armed = true;
   }
 
+  @override
   Future<void> supervise(int worker) => _confirm('worker $worker');
 
+  @override
   Future<void> release() => _confirm('clear');
 
+  @override
   Future<void> close() async {
     try {
       final child = _child;
@@ -180,7 +270,7 @@ Future<void> main() async {
         case 'clear' when expires != null:
           deadline = null;
         default:
-          throw StateError('Unexpected watchdog response');
+          throw StateError('Unexpected watchdog command');
       }
       stdout.writeln('ok');
     }

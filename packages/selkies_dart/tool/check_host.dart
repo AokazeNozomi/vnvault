@@ -3,16 +3,29 @@ import 'dart:io';
 
 import 'package:selkies_dart/selkies_dart.dart';
 
+SelkiesAuth _authFromEnv() {
+  final token = Platform.environment['SELKIES_TOKEN'] ?? '';
+  final user = Platform.environment['SELKIES_USER'] ?? '';
+  final password = Platform.environment['SELKIES_PASSWORD'] ?? '';
+  if (token.isNotEmpty && (user.isNotEmpty || password.isNotEmpty)) {
+    throw const FormatException('Use a token or a username and password');
+  }
+  if (token.isNotEmpty) return SelkiesTokenAuth(token);
+  if (user.isNotEmpty || password.isNotEmpty) {
+    return SelkiesBasicAuth(username: user, password: password);
+  }
+  return const SelkiesAnonymousAuth();
+}
+
 /// Smoke-test an isolated host. Supply credentials via process environment.
 Future<void> main(List<String> args) async {
+  final auth = _authFromEnv();
   for (var attempt = 1; attempt <= 2; attempt++) {
     final ready = Completer<void>();
     var frames = 0;
     final session = await SelkiesSession.connect(
       Uri.parse(args.single),
-      username: Platform.environment['SELKIES_USER'] ?? '',
-      password: Platform.environment['SELKIES_PASSWORD'] ?? '',
-      token: Platform.environment['SELKIES_TOKEN'] ?? '',
+      auth: auth,
       accept: (packet) {
         if (packet is H264Frame && ++frames == 3) ready.complete();
         return true;
@@ -33,9 +46,9 @@ Future<void> main(List<String> args) async {
           );
       if (result != 'ready') throw StateError(result);
       stdout.writeln(
-        'Connection $attempt: ${session.width}x${session.height}, '
+        'Connection $attempt: ${session.controls.width}x${session.controls.height}, '
         '${session.acceptedFrames} video, ${session.audioPackets} audio, '
-        '${session.droppedPackets} dropped, input ${session.hasInput}',
+        '${session.droppedPackets} dropped, input ${session.controls.hasInput}',
       );
     } finally {
       refresh.cancel();

@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/connections/profile_location.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
@@ -42,8 +43,8 @@ void main() {
     });
   });
 
-  Future<LibraryConnection> open(String token, {bool private = false}) =>
-      LibraryConnection.open(
+  Future<LibrarySession> open(String token, {bool private = false}) =>
+      openLibrarySession(
         origin: origin,
         root: temp,
         private: private,
@@ -58,7 +59,7 @@ void main() {
       () async {
         final first = await open('first', private: private);
         final saved = File(
-          p.join(first.home.path, 'games', '1', 'Saves', 'slot'),
+          p.join(first.connection.home.path, 'games', '1', 'Saves', 'slot'),
         );
         await saved.parent.create(recursive: true);
         await saved.writeAsString('progress');
@@ -75,15 +76,15 @@ void main() {
             saveRecovery: false,
           ),
         );
-        await first.close();
+        await first.connection.close();
 
         final second = await open('other', private: private);
-        expect(second.home.path, isNot(first.home.path));
-        expect(await second.installer.root.exists(), isFalse);
+        expect(second.connection.home.path, isNot(first.connection.home.path));
+        expect(await second.connection.installer.root.exists(), isFalse);
         expect(await second.database.all(), isEmpty);
         expect(await second.jobs.all(), isEmpty);
-        expect(second.preferences.sync, isTrue);
-        await second.close();
+        expect(second.connection.preferences.sync, isTrue);
+        await second.connection.close();
 
         await expectLater(open('revoked', private: private), throwsException);
         await expectLater(
@@ -91,21 +92,21 @@ void main() {
           throwsStateError,
         );
         final offline = await open('', private: private);
-        expect(offline.home.path, second.home.path);
+        expect(offline.connection.home.path, second.connection.home.path);
         expect(await offline.database.all(), isEmpty);
-        await offline.close();
+        await offline.connection.close();
 
         final rotated = await open('rotated', private: private);
-        expect(rotated.home.path, first.home.path);
+        expect(rotated.connection.home.path, first.connection.home.path);
         expect((await rotated.database.all()).single.name, 'First');
         expect((await rotated.jobs.all()).single.paused, isTrue);
-        expect(rotated.preferences.sync, isFalse);
+        expect(rotated.connection.preferences.sync, isFalse);
         expect(await saved.readAsString(), 'progress');
-        await rotated.close();
+        await rotated.connection.close();
         final last = await open('', private: private);
-        expect(last.home.path, first.home.path);
+        expect(last.connection.home.path, first.connection.home.path);
         expect(await saved.readAsString(), 'progress');
-        await last.close();
+        await last.connection.close();
         expect(calls, [
           'Bearer first',
           'Bearer other',
@@ -122,12 +123,12 @@ void main() {
     await legacy.database.replaceTitles([
       const Title(entry: 1, name: 'Offline', folder: 'old'),
     ]);
-    await legacy.close();
+    await legacy.connection.close();
     final online = await open('first');
-    expect(online.home.path, isNot(legacy.home.path));
+    expect(online.connection.home.path, isNot(legacy.connection.home.path));
     expect(await online.database.all(), isEmpty);
-    await online.close();
-    expect(await legacy.home.exists(), isTrue);
+    await online.connection.close();
+    expect(await legacy.connection.home.exists(), isTrue);
     final marker =
         (await temp.list().where((e) => e.path.endsWith('.owner')).single)
             as File;
@@ -157,22 +158,22 @@ void main() {
   test('cancellation never publishes a new offline selection', () async {
     final location = ProfileLocation(temp, origin, 'Player', private: true);
     final first = await open('first', private: true);
-    await first.close();
+    await first.connection.close();
     await expectLater(
       location.remember('b' * 64, () => throw StateError('Cancelled')),
       throwsStateError,
     );
     final offline = await open('', private: true);
-    expect(offline.home.path, first.home.path);
+    expect(offline.connection.home.path, first.connection.home.path);
     expect(await temp.list().any((e) => e.path.endsWith('.tmp')), isFalse);
-    await offline.close();
+    await offline.connection.close();
   });
 
   test(
     'a late lock cleans the staged selector without switching owners',
     () async {
       final current = await open('first', private: true);
-      await current.close();
+      await current.connection.close();
       var cleaned = false;
       final location = ProfileLocation(
         temp,
@@ -192,8 +193,8 @@ void main() {
       expect(cleaned, isTrue);
       expect(await temp.list().any((e) => e.path.endsWith('.tmp')), isFalse);
       final selected = await open('', private: true);
-      expect(selected.home.path, current.home.path);
-      await selected.close();
+      expect(selected.connection.home.path, current.connection.home.path);
+      await selected.connection.close();
     },
   );
 
@@ -230,7 +231,7 @@ void main() {
 
   test('a linked offline selector cannot redirect writes or reads', () async {
     final first = await open('first', private: true);
-    await first.close();
+    await first.connection.close();
     final pointer = await temp
         .list()
         .where((e) => e.path.endsWith('.owner'))

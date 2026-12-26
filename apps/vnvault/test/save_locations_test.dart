@@ -5,8 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 import 'package:path/path.dart' as p;
-import 'package:vnvault/core/profile.dart';
-import 'package:vnvault/features/connections/connection_controller.dart';
+import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/launcher/save_locations_view.dart';
@@ -29,13 +29,14 @@ Example:
 Future<Launcher> _open(Directory root, {bool private = false}) async {
   final runtime = GameRuntime(private: private);
   if (private) runtime.enablePrivate(root);
-  final server = await LibraryConnection.open(
+  final opened = await openLibrarySession(
     origin: Uri.parse('https://example.invalid'),
     root: root,
     key: '',
     private: private,
     runtime: runtime,
   );
+  final server = opened.connection;
   final game = Directory(p.join(server.installer.root.path, '1'));
   await File(p.join(game.path, 'release-test', 'game.exe'))
       .create(recursive: true);
@@ -68,6 +69,7 @@ Future<Launcher> _open(Directory root, {bool private = false}) async {
   );
   return Launcher(
     server,
+    opened.database,
     Novel(1, 'Example', 'One', true, const {}),
     const Preferences(),
   );
@@ -128,7 +130,8 @@ void main() {
       final server = launcher.server;
       addTearDown(server.close);
       expect(server.online, isFalse);
-      await server.database.replaceTitles([
+      final database = launcher.database;
+      await database.replaceTitles([
         Title(entry: 1, name: 'Example', folder: 'One'),
       ]);
       final game = (await launcher.executable()).parent;
@@ -139,7 +142,7 @@ void main() {
       );
       await journal.create(recursive: true);
       Future<List<String>> migrate() =>
-          Launcher.extraSaveFiles(server, 1, game, 'game.exe');
+          Launcher.extraSaveFiles(server, database, 1, game, 'game.exe');
       await expectLater(launcher.play(), throwsA(isA<SaveRecoveryRequired>()));
       await expectLater(migrate(), throwsA(isA<SaveRecoveryRequired>()));
       expect(server.runtime.running, isFalse);
@@ -164,7 +167,7 @@ void main() {
     final reopened = await _open(root);
     addTearDown(reopened.server.close);
     expect((await reopened.savedLocations()).locations.folders, input.folders);
-    expect(await reopened.server.database.mapping(1, 'Other'), isNull);
+    expect(await reopened.database.mapping(1, 'Other'), isNull);
     await (await reopened.saves()).validateLocations();
     await reopened.saveLocations(const SaveReview.automatic());
     expect((await reopened.savedLocations()).locations.automatic, isTrue);
@@ -175,7 +178,7 @@ void main() {
     () async {
       final launcher = await _open(root);
       addTearDown(launcher.server.close);
-      await launcher.server.database.replaceTitles([
+      await launcher.database.replaceTitles([
         Title(entry: 1, name: 'Example', folder: 'One'),
       ]);
       final file = File(p.join(root.path, 'manifest.yaml'));
@@ -199,6 +202,7 @@ void main() {
       }
       Future<List<String>> selected() => Launcher.extraSaveFiles(
         launcher.server,
+        launcher.database,
         1,
         release,
         'Episode/game.exe',
@@ -212,7 +216,7 @@ void main() {
       );
       await file.writeAsString(_manifest);
       await expectLater(selected(), throwsA(SaveLocationError.changed));
-      await launcher.server.database.replaceTitles([
+      await launcher.database.replaceTitles([
         Title(entry: 1, name: 'Other', folder: 'Two'),
       ]);
       expect(await selected(), isEmpty);
@@ -274,12 +278,7 @@ void main() {
       final file = File(p.join(root.path, 'manifest.yaml'));
       await file.writeAsString(_manifest);
       final input = SaveLocations(path: file.path, title: 'Example');
-      await launcher.server.database.setMapping(
-        1,
-        'One',
-        input.path,
-        input.title,
-      );
+      await launcher.database.setMapping(1, 'One', input.path, input.title);
       await expectLater(launcher.saves(), throwsA(SaveLocationError.changed));
       final first = await launcher.reviewLocations(input);
       expect(first.patterns, ['<base>/slots/*.sav']);
@@ -357,7 +356,7 @@ void main() {
         launcher.reviewLocations(selected),
         throwsA(SaveLocationError.registry),
       );
-      await launcher.server.database.setMapping(
+      await launcher.database.setMapping(
         1,
         'One',
         file.path,

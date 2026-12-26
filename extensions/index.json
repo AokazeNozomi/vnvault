@@ -108,7 +108,7 @@
       ],
       "authHost": "www.dlsite.com",
       "isAdult": false,
-      "sha256": "06f78ad68a1dc019256a565e5153a70666862f436f3ba62c48e5ad794e2c03a2"
+      "sha256": "74372870175c93eaf5ea5dfc7f59fe364435f1c4b7293ea8304be6d64c2f8355"
     },
     {
       "id": "store-denpasoft",
@@ -120,7 +120,7 @@
       ],
       "authHost": "denpasoft.com",
       "isAdult": true,
-      "sha256": "3758c6b65c326f8d3043032d190cc59c3c93fbcff9e9a37b30680357407b81a9"
+      "sha256": "f4c18be0fb32a81ffff420722c4ff20c1d7195d8141df43a830aa30f32b2985d"
     },
     {
       "id": "store-jast",
@@ -144,7 +144,7 @@
       ],
       "authHost": "www.mangagamer.com",
       "isAdult": true,
-      "sha256": "e4bbbd8b7a4b02f8fe8fa31efb62a399cde5eefe22148e3aef36225c58eadbd0"
+      "sha256": "8c0126aa4fd24863f16d4984d585b1ef6a5c990aa0e479c6f3ebf3144e00adce"
     }
   ]
 }

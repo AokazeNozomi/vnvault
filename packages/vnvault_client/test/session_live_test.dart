@@ -7,20 +7,14 @@ import 'package:serverpod_client/serverpod_client.dart'
 import 'package:test/test.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
-class _Key implements ClientAuthKeyProvider {
-  _Key(this.name);
-  final String name;
-  @override
-  Future<String?> get authHeaderValue async =>
-      'Bearer ${Platform.environment[name]!}';
-}
+import 'support/api_key_provider.dart';
 
 void main() {
   const rpc = 'http://127.0.0.1:8080/';
   const web = 'http://127.0.0.1:8082';
   final isolated = Platform.environment['VNVAULT_TEST_SESSIONS'] == '1';
   Client connect(String name) {
-    final client = Client(rpc)..authKeyProvider = _Key(name);
+    final client = Client(rpc)..authKeyProvider = EnvApiKeyProvider(name);
     addTearDown(client.close);
     return client;
   }
@@ -36,7 +30,7 @@ void main() {
       final file = Uri.parse('$web/api/v1/files/${build['build']}/0');
       expect((await http.get(file)).statusCode, 401);
       final headers = {
-        'authorization': (await _Key('API_KEY').authHeaderValue)!,
+        'authorization': (await const EnvApiKeyProvider().authHeaderValue)!,
         'range': 'bytes=5-',
       };
       final result = await http.get(file, headers: headers);

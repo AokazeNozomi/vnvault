@@ -1,0 +1,15 @@
+{
+  "signIn": "Sign in",
+  "signingIn": "Signing in…",
+  "create": "Create administrator",
+  "username": "Username",
+  "password": "Password",
+  "heading": "Server administration",
+  "denied": "This account does not have administrator access.",
+  "ssoButton": "Continue with single sign-on",
+  "externalHelp": "Sign in through the configured proxy, then try again.",
+  "setupHelp": "Set up the first administrator with a password of at least 12 characters.",
+  "missingCredentials": "Enter a username and password.",
+  "invalidSetupCredentials": "Use 1–64 letters, digits, dots, underscores or hyphens for the username and 12–256 characters for the password.",
+  "invalidCredentials": "Check your username and password."
+}

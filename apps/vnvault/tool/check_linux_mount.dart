@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:vnvault/features/vault/storage.dart';
+import 'package:vnvault/features/vault/vault_storage.dart';
 
 /// Invoke with tool/test-linux-mount.sh, which sets disposable paths.
 Future<void> main() async {

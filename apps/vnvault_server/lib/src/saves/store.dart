@@ -3,12 +3,13 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
+import 'package:vnvault_client/validation.dart';
 
 import '../generated/protocol.dart';
 
 const _chunkBytes = 8192;
 const _snapshotLimit = 32 * 1024 * 1024;
-final _revision = RegExp(r'^[a-f0-9]{64}$');
+final _revision = sha256HexPattern;
 
 final class _Checksum implements Sink<Digest> {
   late Digest value;

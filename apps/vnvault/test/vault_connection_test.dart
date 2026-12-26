@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:vnvault/app/session_coordinator.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 
@@ -81,7 +82,7 @@ void main() {
     () async {
       final root = await Directory(p.join(temp.path, 'mount')).create();
       final outside = await Directory(p.join(temp.path, 'outside')).create();
-      Future<LibraryConnection> open() => LibraryConnection.open(
+      Future<LibrarySession> open() => openLibrarySession(
         origin: Uri.parse('https://library.invalid'),
         root: root,
         key: '',
@@ -89,12 +90,14 @@ void main() {
         runtime: GameRuntime(private: true),
       );
       final session = await open();
-      await session.close();
-      final sidecar = Link(p.join(session.home.path, 'work.sqlite-wal'));
+      await session.connection.close();
+      final sidecar = Link(
+        p.join(session.connection.home.path, 'work.sqlite-wal'),
+      );
       await sidecar.create(p.join(outside.path, 'metadata'));
       await expectLater(open(), throwsStateError);
-      await session.home.delete(recursive: true);
-      await Link(session.home.path).create(outside.path);
+      await session.connection.home.delete(recursive: true);
+      await Link(session.connection.home.path).create(outside.path);
       await expectLater(
         open(),
         throwsA(anyOf(isA<StateError>(), isA<FileSystemException>())),

@@ -7,7 +7,9 @@ import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
-import 'package:path/path.dart' as p;
+import 'package:path/path.dart' as path;
+
+import '../builds/safe_fs.dart';
 
 typedef DepotProcessStarter = Future<Process> Function(
   String executable,
@@ -61,10 +63,10 @@ final class SteamDepotDownloader {
     }
   }
 
-  static String? _setsidPath() {
+  static Future<String?> _setsidPath() async {
     if (!Platform.isLinux) return null;
-    if (File('/usr/bin/setsid').existsSync()) return '/usr/bin/setsid';
-    if (File('/bin/setsid').existsSync()) return '/bin/setsid';
+    if (await File('/usr/bin/setsid').exists()) return '/usr/bin/setsid';
+    if (await File('/bin/setsid').exists()) return '/bin/setsid';
     return null;
   }
 
@@ -73,9 +75,9 @@ final class SteamDepotDownloader {
     List<String> arguments, {
     required Map<String, String> environment,
     required bool includeParentEnvironment,
-  }) {
+  }) async {
     if (Platform.isLinux) {
-      final setsid = _setsidPath();
+      final setsid = await _setsidPath();
       if (setsid == null || _posixKill == null) {
         throw StateError('Process-group isolation unavailable on Linux');
       }
@@ -102,72 +104,6 @@ final class SteamDepotDownloader {
     if (canSignalGroup && killedLeader) {
       _posixKill?.call(-pid, _sigKill);
     }
-  }
-
-  static Future<void> _restoreOwnerPermissions(String dir) async {
-    if (Platform.isWindows) return;
-    final chmod = File('/usr/bin/chmod').existsSync()
-        ? '/usr/bin/chmod'
-        : File('/bin/chmod').existsSync()
-        ? '/bin/chmod'
-        : null;
-    if (chmod == null) return;
-    try {
-      if (!await Directory(dir).exists()) return;
-      await Process.run(
-        chmod,
-        ['-R', 'u+rwx', '--', dir],
-        environment: const {'LC_ALL': 'C'},
-        includeParentEnvironment: false,
-      );
-    } on ProcessException {
-      // Best-effort cleanup.
-    } on FileSystemException {
-      // Best-effort cleanup.
-    }
-  }
-
-  static bool _isTransientFsError(FileSystemException error) {
-    if (error is PathNotFoundException) return true;
-    final code = error.osError?.errorCode;
-    return code == 2 || (Platform.isWindows && code == 32);
-  }
-
-  static Future<({int bytes, int count, bool unreadable})> _measureDir(
-    Directory root,
-  ) async {
-    var bytes = 0;
-    var count = 0;
-    final pending = <Directory>[root];
-    while (pending.isNotEmpty) {
-      final current = pending.removeLast();
-      try {
-        await for (final entity in current.list(followLinks: false)) {
-          count++;
-          try {
-            final type = await FileSystemEntity.type(
-              entity.path,
-              followLinks: false,
-            );
-            if (type == FileSystemEntityType.directory) {
-              pending.add(Directory(entity.path));
-            } else if (type == FileSystemEntityType.file) {
-              final stat = await FileStat.stat(entity.path);
-              if (stat.size > 0) bytes += stat.size;
-            }
-          } on FileSystemException catch (error) {
-            if (!_isTransientFsError(error)) {
-              return (bytes: bytes, count: count, unreadable: true);
-            }
-          }
-        }
-      } on FileSystemException catch (error) {
-        if (!_isTransientFsError(error)) {
-          return (bytes: bytes, count: count, unreadable: true);
-        }
-      }
-    }
-    return (bytes: bytes, count: count, unreadable: false);
   }
 
   static SteamDepotDownloader? fromEnvironment([Map<String, String>? env]) {
@@ -197,11 +133,11 @@ final class SteamDepotDownloader {
     return ['-app', appId, '-dir', outputDirectory];
   }
 
-  static void validateExecutable(String executable) {
-    if (executable.isEmpty || !p.isAbsolute(executable)) {
+  static Future<void> validateExecutable(String executable) async {
+    if (executable.isEmpty || !path.isAbsolute(executable)) {
       throw StateError('DEPOT_DOWNLOADER_BIN must be an absolute path');
     }
-    if (FileSystemEntity.typeSync(executable, followLinks: false) !=
+    if (await FileSystemEntity.type(executable, followLinks: false) !=
         FileSystemEntityType.file) {
       throw StateError('DepotDownloader executable is unavailable');
     }
@@ -221,7 +157,7 @@ final class SteamDepotDownloader {
     if (!_safeCred.hasMatch(username) || !_safeCred.hasMatch(token)) {
       throw const FormatException('Invalid Steam credential');
     }
-    validateExecutable(executable);
+    await validateExecutable(executable);
 
     void checkCancelled() {
       if (cancelled?.call() == true) throw StateError('Download cancelled');
@@ -230,22 +166,34 @@ final class SteamDepotDownloader {
     checkCancelled();
     final useProcessGroup =
         Platform.isLinux && _startProcess == _defaultStartProcess;
-    if (useProcessGroup && (_setsidPath() == null || _posixKill == null)) {
+    if (useProcessGroup &&
+        (await _setsidPath() == null || _posixKill == null)) {
       throw StateError('Process-group isolation unavailable on Linux');
     }
     final folder = await stage.createTemp('steam-');
-    final outDir = await Directory(p.join(folder.path, 'depot')).create();
-    final pending = File(p.join(folder.path, 'pending.part'));
+    final outDir = await Directory(path.join(folder.path, 'depot')).create();
+    final pending = File(path.join(folder.path, 'pending.part'));
     final credBytes = Uint8List.fromList(utf8.encode('$username\n$token\n'));
     File? finalFile;
     Process? process;
     var killSent = false;
     Timer? watcher;
+    Future<void>? inFlight;
+    var stopped = false;
     var wasCancelled = false;
     var wasTimedOut = false;
     var wasOverLimit = false;
     var processExited = false;
-    var polling = false;
+
+    Future<void> stopWatcher() async {
+      stopped = true;
+      watcher?.cancel();
+      watcher = null;
+      final active = inFlight;
+      if (active != null) {
+        await active;
+      }
+    }
 
     try {
       checkCancelled();
@@ -294,34 +242,35 @@ final class SteamDepotDownloader {
           triggerKill(child);
           return;
         }
-        if (polling) return;
-        polling = true;
-        unawaited(
-          _measureDir(outDir)
-              .then((usage) {
-                if (processExited ||
-                    wasCancelled ||
-                    wasTimedOut ||
-                    wasOverLimit) {
-                  return;
-                }
-                if (usage.unreadable ||
-                    usage.bytes > maxBytes ||
-                    usage.count > maxFiles) {
-                  wasOverLimit = true;
-                  triggerKill(child);
-                }
-              })
-              .catchError((Object _) {})
-              .whenComplete(() => polling = false),
-        );
+        if (inFlight != null || stopped) return;
+        inFlight = () async {
+          try {
+            final usage = await measureDirectory(outDir.path);
+            if (stopped ||
+                processExited ||
+                wasCancelled ||
+                wasTimedOut ||
+                wasOverLimit) {
+              return;
+            }
+            if (usage.unreadable ||
+                usage.bytes > maxBytes ||
+                usage.count > maxFiles) {
+              wasOverLimit = true;
+              triggerKill(child);
+            }
+          } on FileSystemException {
+            // Ignore transient disappearance during teardown.
+          } finally {
+            inFlight = null;
+          }
+        }();
       });
 
       final exitCode = await child.exitCode;
       processExited = true;
       process = null;
-      watcher.cancel();
-      watcher = null;
+      await stopWatcher();
       await Future.wait([outDrain, errDrain])
           .timeout(const Duration(seconds: 5), onTimeout: () => const []);
       if (wasCancelled) throw StateError('Download cancelled');
@@ -353,7 +302,7 @@ final class SteamDepotDownloader {
       }
       checkCancelled();
 
-      await _restoreOwnerPermissions(outDir.path);
+      await restoreOwnerPermissions(outDir.path);
       if (await outDir.exists()) {
         await outDir.delete(recursive: true);
       }
@@ -369,11 +318,11 @@ final class SteamDepotDownloader {
           .single;
       final computed = digest.toString();
       checkCancelled();
-      final target = File(p.join(folder.path, computed));
+      final target = File(path.join(folder.path, computed));
       finalFile = await pending.rename(target.path);
       return finalFile;
     } catch (_) {
-      watcher?.cancel();
+      await stopWatcher();
       if (process != null && !processExited) {
         if (!killSent) {
           killSent = true;
@@ -390,12 +339,12 @@ final class SteamDepotDownloader {
         await finalFile.delete();
       }
       if (await pending.exists()) await pending.delete();
-      await _restoreOwnerPermissions(outDir.path);
+      await restoreOwnerPermissions(outDir.path);
       if (await outDir.exists()) await outDir.delete(recursive: true);
       if (await folder.exists()) await folder.delete();
       rethrow;
     } finally {
-      watcher?.cancel();
+      await stopWatcher();
       credBytes.fillRange(0, credBytes.length, 0);
     }
   }
@@ -411,7 +360,9 @@ final class SteamDepotDownloader {
     }
     final port = ReceivePort();
     final errors = ReceivePort();
+    final exited = ReceivePort();
     final done = Completer<void>();
+    final exitCompleter = Completer<void>();
     Isolate? worker;
     SendPort? control;
     Timer? guard;
@@ -436,6 +387,11 @@ final class SteamDepotDownloader {
     }
 
     try {
+      exited.listen((_) {
+        if (!exitCompleter.isCompleted) {
+          exitCompleter.complete();
+        }
+      });
       port.listen((message) {
         if (message is SendPort) {
           control = message;
@@ -455,11 +411,12 @@ final class SteamDepotDownloader {
           done.completeError(StateError('Steam depot packaging failed'));
         }
       });
-      worker = await Isolate.spawn(_zipIsolateEntry, (
-        port.sendPort,
-        entries,
-        destinationPath,
-      ), onError: errors.sendPort);
+      worker = await Isolate.spawn(
+        _zipIsolateEntry,
+        (port.sendPort, entries, destinationPath),
+        onError: errors.sendPort,
+        onExit: exited.sendPort,
+      );
       final elapsed = Stopwatch()..start();
       guard = Timer.periodic(const Duration(milliseconds: 200), (_) {
         if (stopping || done.isCompleted) return;
@@ -473,8 +430,16 @@ final class SteamDepotDownloader {
     } finally {
       guard?.cancel();
       killGrace?.cancel();
+      if (worker != null && !exitCompleter.isCompleted) {
+        worker.kill(priority: Isolate.immediate);
+        await exitCompleter.future.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
+      }
       port.close();
       errors.close();
+      exited.close();
     }
   }
 
@@ -553,9 +518,9 @@ final class SteamDepotDownloader {
         throw StateError('Steam depot exceeded size limit');
       }
       totalBytes += stat.size;
-      final relative = p
+      final relative = path
           .relative(entity.path, from: root.path)
-          .split(p.separator)
+          .split(path.separator)
           .join('/');
       files.add((path: entity.path, relative: relative));
     }

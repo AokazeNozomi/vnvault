@@ -2,13 +2,25 @@ import 'dart:io';
 
 import 'package:selkies_dart/selkies_dart.dart';
 
+SelkiesAuth _authFromEnv() {
+  final token = Platform.environment['SELKIES_TOKEN'] ?? '';
+  final user = Platform.environment['SELKIES_USER'] ?? '';
+  final password = Platform.environment['SELKIES_PASSWORD'] ?? '';
+  if (token.isNotEmpty && (user.isNotEmpty || password.isNotEmpty)) {
+    throw const FormatException('Use a token or a username and password');
+  }
+  if (token.isNotEmpty) return SelkiesTokenAuth(token);
+  if (user.isNotEmpty || password.isNotEmpty) {
+    return SelkiesBasicAuth(username: user, password: password);
+  }
+  return const SelkiesAnonymousAuth();
+}
+
 /// Verifies signaling and SDP only. A peer connection is needed to play media.
 Future<void> main(List<String> args) async {
   final client = await SelkiesSignaling.connect(
     Uri.parse(args.single),
-    username: Platform.environment['SELKIES_USER'] ?? '',
-    password: Platform.environment['SELKIES_PASSWORD'] ?? '',
-    token: Platform.environment['SELKIES_TOKEN'] ?? '',
+    auth: _authFromEnv(),
   );
   try {
     final offer = await client.messages

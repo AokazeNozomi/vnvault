@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:vnvault_client/validation.dart';
+
+import 'manifest.dart';
 
 final class _Interrupted implements Exception {}
 
@@ -29,17 +32,8 @@ class ProviderTransport {
         b[0] == 203 && b[1] == 0 && b[2] == 113);
   }
 
-  static void allow(Uri uri, Set<String> hosts) {
-    if (uri.scheme != 'https' ||
-        uri.port != 443 ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasFragment ||
-        !hosts.contains(uri.host) ||
-        InternetAddress.tryParse(uri.host) != null ||
-        !RegExp(r'^[a-z0-9][a-z0-9.-]*\.[a-z]{2,63}$').hasMatch(uri.host)) {
-      throw const FormatException('Origin denied');
-    }
-  }
+  static void allow(Uri uri, Set<String> hosts) =>
+      validateAllowedHttpsOrigin(uri, hosts);
 
   Future<T> _request<T>(
     Uri uri,
@@ -241,8 +235,7 @@ class ProviderTransport {
     String? authorization,
     bool Function()? cancelled,
   }) async {
-    if (expectedHash != null &&
-        !RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedHash)) {
+    if (expectedHash != null && !isSha256Hex(expectedHash)) {
       throw const FormatException('Invalid hash');
     }
     void checkCancelled() {

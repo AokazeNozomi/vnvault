@@ -1,4 +1,8 @@
-part of 'launcher_controller.dart';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
 
 enum SaveLocationError implements Exception {
   folder,
@@ -63,14 +67,14 @@ final class SaveLocations {
 }
 
 final class SaveReview {
-  const SaveReview._(this.locations, this.digest, this.patterns);
-  const SaveReview.automatic() : this._(const SaveLocations(), '', const []);
+  const SaveReview(this.locations, this.digest, this.patterns);
+  const SaveReview.automatic() : this(const SaveLocations(), '', const []);
   final SaveLocations locations;
   final String digest;
   final List<String> patterns;
 }
 
-Future<Uint8List> _readManifest(String path, Directory? trustedMount) async {
+Future<Uint8List> readSaveManifest(String path, Directory? trustedMount) async {
   if (!p.isAbsolute(path) ||
       path.startsWith(r'\\') ||
       path.startsWith('//') ||

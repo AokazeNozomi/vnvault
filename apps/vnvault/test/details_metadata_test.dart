@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault/core/artwork_client.dart';
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/core/preferences.dart';
+import 'package:vnvault/features/connections/artwork_client.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/library/details_view.dart';
 import 'package:vnvault/features/library/library_controller.dart';
@@ -15,6 +15,8 @@ import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/settings/settings_view.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
+
+import 'support/fakes.dart';
 
 class _Catalog extends Library {
   _Catalog(this.novels);
@@ -26,11 +28,6 @@ class _Catalog extends Library {
 
   @override
   Future<Fields> details(Novel novel) async => novel.metadata;
-}
-
-class _Database extends Fake implements LibraryDatabase {
-  @override
-  Future<void> save(Preferences value) async {}
 }
 
 // Each URI gets a distinct local image provider, including the thumbnail.
@@ -58,22 +55,6 @@ class _Artwork extends Fake implements ArtworkClient {
   }
 }
 
-class _Connection extends Fake implements LibraryConnection {
-  _Connection(this.preferences);
-  @override
-  final Preferences preferences;
-  @override
-  final online = true;
-  @override
-  final origin = Uri.parse('https://library.invalid');
-  @override
-  final _Artwork artwork = _Artwork();
-  @override
-  final database = _Database();
-  @override
-  Future<T> track<T>(Future<T> Function() operation) => operation();
-}
-
 Future<_Artwork> _open(
   WidgetTester tester,
   Fields metadata, {
@@ -85,9 +66,15 @@ Future<_Artwork> _open(
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
-  final connection = _Connection(preferences);
+  final art = _Artwork();
+  final connection = FakeLibraryConnection(
+    online: true,
+    preferences: preferences,
+    origin: Uri.parse('https://library.invalid'),
+    artwork: art,
+  );
   for (final path in images) {
-    await connection.artwork.prepare(path);
+    await art.prepare(path);
   }
   final book = Novel(1, 'Tide Letters', 'Tide', false, metadata);
   await tester.pumpWidget(
@@ -95,6 +82,7 @@ Future<_Artwork> _open(
       child: ProviderScope(
         overrides: [
           connectionProvider.overrideWithValue(connection),
+          libraryDatabaseProvider.overrideWithValue(FakeLibraryDatabase()),
           libraryProvider.overrideWith(() => _Catalog([book, ...related])),
           transfersControllerProvider.overrideWithBuild(
             (ref, controller) =>
@@ -103,8 +91,15 @@ Future<_Artwork> _open(
         ],
         child: MaterialApp(
           theme: ThemeData.dark(),
-          builder: (_, child) =>
-              GlassTheme(data: const GlassThemeData(), child: child!),
+          builder: (_, child) => GlassTheme(
+            data: const GlassThemeData(),
+            child: InheritedGlassSurfaceStyle(
+              surfaceStyle: preferences.solid
+                  ? GlassSurfaceStyle.solid
+                  : GlassSurfaceStyle.glass,
+              child: child!,
+            ),
+          ),
           home: DetailsView(novel: book),
         ),
       ),
@@ -112,7 +107,7 @@ Future<_Artwork> _open(
   );
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull);
-  return connection.artwork;
+  return art;
 }
 
 Future<void> _show(WidgetTester tester, String text) async {

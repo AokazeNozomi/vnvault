@@ -1,19 +1,55 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:vnvault_client/saves.dart';
+import 'package:vnvault_client/windows_registry.dart';
 
-import '../../core/profile.dart';
+import '../../core/origins.dart';
+import '../../core/preferences.dart';
 import '../connections/connection_controller.dart';
 import '../library/library_model.dart';
+import '../library/library_repository.dart';
 import 'runtime.dart';
+import 'save_locations.dart';
 
-part 'save_locations.dart';
+export 'save_locations.dart' show SaveLocationError, SaveLocations, SaveReview;
 
 enum HostState { idle, suspended, running, waiting }
+
+enum StreamAction { start, resume, takeover, stop }
+
+sealed class StreamPreparation {
+  const StreamPreparation();
+}
+
+final class StreamReady extends StreamPreparation {
+  const StreamReady({
+    required this.endpoint,
+    required this.token,
+    required this.lease,
+    required this.host,
+  });
+
+  final Uri endpoint;
+  final String token;
+  final String lease;
+  final String host;
+}
+
+final class StreamTakeoverRequired extends StreamPreparation {
+  const StreamTakeoverRequired({required this.host});
+  final StreamHost host;
+}
+
+final class StreamChanged extends StreamPreparation {
+  const StreamChanged();
+}
+
+final class StreamCancelled extends StreamPreparation {
+  const StreamCancelled();
+}
 
 /// Only authenticated, live records for the current connection can be used.
 class StreamHost {
@@ -74,8 +110,9 @@ class StreamHost {
 }
 
 class Launcher {
-  Launcher(this.server, this.novel, this.prefs);
+  Launcher(this.server, this.database, this.novel, this.prefs);
   final LibraryConnection server;
+  final LibraryDatabase database;
   final Novel novel;
   final Preferences prefs;
   int get id => novel.id;
@@ -104,24 +141,28 @@ class Launcher {
     server.client,
     id,
     installation,
-    stateDirectory: _syncDirectory(server, id),
-    trustedMount: server.trustedMount,
-    verifyStorage: server.verifyStorage,
+    config: SaveSyncConfig(
+      stateDirectory: _syncDirectory(server, id),
+      trustedMount: server.trustedMount,
+      verifyStorage: server.verifyStorage,
+    ),
   ).checkRecovery();
 
   /// Re-evaluate the approved paths relative to each build's executable.
   /// Installation and rollback already hold the game's exclusive lock.
   static Future<List<String>> extraSaveFiles(
     LibraryConnection server,
+    LibraryDatabase database,
     int id,
     Directory release,
     String executable,
   ) async {
     await _checkRecovery(server, id, release.path);
-    final title = await server.database.title(id);
+    final title = await database.title(id);
     if (title == null) return const [];
     final launcher = Launcher(
       server,
+      database,
       Novel(id, title.name, title.folder, true, const {}),
       server.preferences,
     );
@@ -146,7 +187,7 @@ class Launcher {
 
   Future<({SaveLocations locations, String digest})> savedLocations() =>
       server.track(() async {
-        final stored = await server.database.mapping(id, novel.folder);
+        final stored = await database.mapping(id, novel.folder);
         return (
           digest: stored?.manifestDigest ?? '',
           locations: SaveLocations(
@@ -183,7 +224,7 @@ class Launcher {
       if (server.closed || server.runtime.locked) {
         throw StateError('Connection unavailable');
       }
-      await server.database.setMapping(
+      await database.setMapping(
         id,
         novel.folder,
         locations.path,
@@ -216,7 +257,7 @@ class Launcher {
     LudusaviRules? rules;
     var digest = '';
     if (input.path.isNotEmpty) {
-      final bytes = await _readManifest(input.path, server.trustedMount);
+      final bytes = await readSaveManifest(input.path, server.trustedMount);
       digest = sha256.convert(bytes).toString();
       if (acceptedDigest != null && acceptedDigest != digest) {
         throw SaveLocationError.changed;
@@ -229,6 +270,9 @@ class Launcher {
           prefix: winePrefix,
           windowsProfile: windowsProfile,
           registryValues: input.approvedValues,
+          registryStore: supportsRegistry && input.approvedValues.isNotEmpty
+              ? WindowsSaveRegistry()
+              : null,
           allowWindowsProfile: !server.runtime.private || winePrefix != null,
         );
       } on Object {
@@ -241,26 +285,28 @@ class Launcher {
       server.client,
       id,
       directory,
-      trustedMount: server.trustedMount,
-      verifyStorage: server.verifyStorage,
-      verifyCleanup: server.verifyCleanup,
-      stateDirectory: _syncDirectory(server, id),
-      prefix: winePrefix,
-      windowsProfile: windowsProfile,
-      title: (winePrefix != null || windowsProfile != null) && rules == null
-          ? novel.title
-          : null,
-      extraDirectories: input.extraDirectories,
-      // The installer applies each release's receipt itself while migrating
-      // saves. For all other operations use the active build's receipt.
-      packagedFiles: installation == null
-          ? await server.installer.packagedFiles(id)
-          : const {},
-      rules: rules,
+      config: SaveSyncConfig(
+        trustedMount: server.trustedMount,
+        verifyStorage: server.verifyStorage,
+        verifyCleanup: server.verifyCleanup,
+        stateDirectory: _syncDirectory(server, id),
+        prefix: winePrefix,
+        windowsProfile: windowsProfile,
+        title: (winePrefix != null || windowsProfile != null) && rules == null
+            ? novel.title
+            : null,
+        extraDirectories: input.extraDirectories,
+        // The installer applies each release's receipt itself while migrating
+        // saves. For all other operations use the active build's receipt.
+        packagedFiles: installation == null
+            ? await server.installer.packagedFiles(id)
+            : const {},
+        rules: rules,
+      ),
     );
     return (
       sync: sync,
-      review: SaveReview._(input, digest, rules?.filePatterns ?? const []),
+      review: SaveReview(input, digest, rules?.filePatterns ?? const []),
     );
   }
 
@@ -290,25 +336,73 @@ class Launcher {
   });
 
   Future<List<StreamHost>> hosts() => StreamHost.list(server);
+
   Future<Fields> control(
     String host,
-    String action, {
+    StreamAction action, {
     String? generation,
   }) async {
-    if (action != 'start' && (generation == null || generation.isEmpty)) {
+    if (action != StreamAction.start &&
+        (generation == null || generation.isEmpty)) {
       throw StateError('Refresh the host session');
     }
-    final operation =
-        prefs.webRtc && const {'start', 'resume', 'takeover'}.contains(action)
-        ? '$action:webrtc'
-        : action;
+    final operation = prefs.webRtc && action != StreamAction.stop
+        ? '${action.name}:webrtc'
+        : action.name;
     final payload = jsonDecode(
       await server.controlClient.play.control(
         host,
         id,
-        action == 'start' ? operation : '$operation:$generation',
+        action == StreamAction.start ? operation : '$operation:$generation',
       ),
     );
     return payload as Fields;
+  }
+
+  /// Verifies host availability, checks whether takeover confirmation is
+  /// required, acquires a lease, and validates the streaming endpoint.
+  /// If validation fails after a lease is acquired, the lease is detached.
+  Future<StreamPreparation> prepareStream(
+    StreamHost selected, {
+    bool confirmedTakeover = false,
+  }) async {
+    if (!StreamHost.connected(server)) return const StreamCancelled();
+    final host = selected.id;
+    var generation = selected.generation;
+    var action = selected.state == HostState.idle
+        ? StreamAction.start
+        : StreamAction.resume;
+    if (action == StreamAction.resume) {
+      final refreshed = (await hosts())
+          .where((h) => h.id == host && h.entry == id)
+          .firstOrNull;
+      if (!StreamHost.connected(server)) return const StreamCancelled();
+      if (refreshed == null) return const StreamChanged();
+      generation = refreshed.generation;
+      if (refreshed.needsTakeover) {
+        if (!confirmedTakeover) return StreamTakeoverRequired(host: refreshed);
+        action = StreamAction.takeover;
+      }
+    }
+    final result = await control(host, action, generation: generation);
+    final lease = label(result['lease']);
+    if (lease.isEmpty) throw const FormatException();
+    server.rememberLease(lease, id, host);
+    try {
+      if (server.closed || (GameRuntime.supported && server.runtime.locked)) {
+        await server.detach(lease);
+        return const StreamCancelled();
+      }
+      final endpoint = parseStreamEndpoint(label(result['endpoint']));
+      return StreamReady(
+        endpoint: endpoint,
+        token: label(result['token']),
+        lease: lease,
+        host: host,
+      );
+    } catch (_) {
+      await server.detach(lease);
+      rethrow;
+    }
   }
 }

@@ -1,16 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
 import '../auth/policy.dart';
+import '../random_token.dart';
 
-String _nonce() {
-  final random = Random.secure();
-  return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
-}
+String _nonce() => randomBase64UrlToken(24, false);
 
 class _Command {
   _Command(this.action, this.entry, this.webRtc);

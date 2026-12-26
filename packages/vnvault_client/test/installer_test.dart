@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vnvault_client/installer.dart';
+import 'package:vnvault_client/src/storage_paths.dart';
 
 String manifest(Map<String, String> contents) {
   final message = <String, Object>{
@@ -861,5 +862,86 @@ void main() {
       throwsFormatException,
     );
     expect(hits, isEmpty);
+  });
+
+  test(
+    'StoragePaths resolves trustedMount lazily instead of in constructor',
+    () async {
+      final missing = Directory(p.join(root.path, 'does-not-exist-yet'));
+      // Must not throw synchronously on construction.
+      final paths = StoragePaths(missing);
+      await expectLater(
+        paths.check(p.join(missing.path, 'file')),
+        throwsFormatException,
+      );
+      final real = await missing.create();
+      final marker = await File(p.join(real.path, 'account', 'file'))
+          .create(recursive: true);
+      expect(await paths.check(marker.path), isTrue);
+    },
+  );
+
+  test(
+    'GameInstaller canonicalizes busy lock key across equivalent paths',
+    () async {
+      stall = Completer<void>();
+      stallBeforeHeaders = true;
+      final first = installer.install(manifest({'game.exe': 'abcdef'}));
+      final alias = GameInstaller(
+        root: Directory(p.join(root.path, '.')),
+        webBase: installer.webBase,
+        authorization: installer.authorization,
+      );
+      await expectLater(
+        alias.install(manifest({'game.exe': 'abcdef'})),
+        throwsStateError,
+      );
+      stall!.complete();
+      stall = null;
+      await first;
+    },
+  );
+
+  test('selectedSaves rejects ancestor and descendant collisions with target files', () async {
+    final original = await installer.install(manifest({'game.exe': 'abcdef'}));
+    await File(p.join(original.parent.path, 'data'))
+        .writeAsString('save-named-like-dir');
+    await expectLater(
+      installer.install(
+        manifest({'game.exe': 'abcdef', 'data/script': 'text'}),
+        extraSaveFiles: (_, _) async => ['data'],
+      ),
+      throwsFormatException,
+    );
+    await File(p.join(original.parent.path, 'data')).delete();
+    await File(p.join(original.parent.path, 'data', 'script', 'sub'))
+        .create(recursive: true);
+    await File(p.join(original.parent.path, 'data', 'script', 'sub'))
+        .writeAsString('nested-under-asset');
+    await expectLater(
+      installer.install(
+        manifest({'game.exe': 'abcdef', 'data/script': 'text'}),
+        extraSaveFiles: (_, _) async => ['data/script/sub'],
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('activating a third build prunes unreferenced release and stale pending dirs but keeps prior-saves', () async {
+    final v1 = await installer.install(manifest({'game.exe': 'abcdef'}));
+    files[0] = 'second';
+    final v2 = await installer.install(manifest({'game.exe': 'second'}));
+    final game = v2.parent.parent;
+    final stalePending = await Directory(p.join(game.path, 'pending-stale'))
+        .create();
+    final priorSaves = await Directory(p.join(game.path, 'prior-saves-keep'))
+        .create();
+    files[0] = 'third';
+    final v3 = await installer.install(manifest({'game.exe': 'third'}));
+    expect(await v1.parent.exists(), isFalse);
+    expect(await stalePending.exists(), isFalse);
+    expect(await v2.parent.exists(), isTrue);
+    expect(await v3.parent.exists(), isTrue);
+    expect(await priorSaves.exists(), isTrue);
   });
 }

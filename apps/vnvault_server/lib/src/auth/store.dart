@@ -1,14 +1,63 @@
-part of '../access.dart';
+import 'dart:convert';
+import 'dart:isolate';
 
-String _random() {
-  final rng = Random.secure();
-  return base64Url
-      .encode(List.generate(32, (_) => rng.nextInt(256)))
-      .replaceAll('=', '');
+import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' show Argon2id, SecretKey;
+import 'package:serverpod/serverpod.dart';
+
+import '../random_token.dart';
+
+const readerScopes = {
+  'library.read',
+  'library.download',
+  'sessions.control',
+  'saves.write',
+};
+const adminScopes = {...readerScopes, 'admin'};
+
+Set<String> authCsv(String? value) =>
+    value?.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet() ??
+    {};
+
+final class AuthReject implements Exception {
+  const AuthReject(this.status);
+  final int status;
 }
 
-Digest _digest(String text) => sha256.convert(utf8.encode(text));
-bool _matches(String a, String b) => _digest(a) == _digest(b);
+Digest authDigest(String text) => sha256.convert(utf8.encode(text));
+bool authMatches(String a, String b) => authDigest(a) == authDigest(b);
+
+String? authOneHeader(Request request, String name) {
+  final values = request.headers[name];
+  if (values == null) return null;
+  if (values.length != 1) throw const AuthReject(400);
+  return values.single;
+}
+
+String? authCookie(Request request, String name) {
+  String? result;
+  for (final line in request.headers['cookie'] ?? const <String>[]) {
+    for (final pair in line.split(';')) {
+      final field = pair.trim();
+      if (field.startsWith('$name=')) {
+        if (result != null) throw const AuthReject(400);
+        result = field.substring(name.length + 1);
+      }
+    }
+  }
+  return result;
+}
+
+Set<String> identityScopes(
+  Set<String> groups,
+  Set<String> allowed,
+  Set<String> admins,
+) {
+  if (allowed.isNotEmpty && allowed.intersection(groups).isEmpty) {
+    throw const AuthReject(403);
+  }
+  return admins.intersection(groups).isEmpty ? readerScopes : adminScopes;
+}
 
 Future<String> _passwordDigest(String password, String salt) async {
   final hash =
@@ -26,7 +75,7 @@ Future<String> _passwordDigest(String password, String salt) async {
 
 int _passwordJobs = 0;
 Future<String> _password(String password, String salt) async {
-  if (_passwordJobs >= 2) throw const _Reject(429);
+  if (_passwordJobs >= 2) throw const AuthReject(429);
   _passwordJobs++;
   try {
     return await Isolate.run(() => _passwordDigest(password, salt));
@@ -35,13 +84,14 @@ Future<String> _password(String password, String salt) async {
   }
 }
 
-typedef _Row = Map<String, dynamic>;
+typedef AuthRow = Map<String, dynamic>;
 
-class _Store {
-  _Store(this.session, this.policyId);
+class AuthStore {
+  AuthStore(this.session, this.policyId);
   final Session session;
   final String policyId;
-  Future<List<_Row>> query(
+
+  Future<List<AuthRow>> query(
     String sql, [
     Map<String, Object?> args = const {},
     Transaction? transaction,
@@ -71,38 +121,38 @@ class _Store {
     await query('DELETE FROM vv_access WHERE expires<=now()');
   }
 
-  Future<_Row?> admin() async =>
+  Future<AuthRow?> admin() async =>
       (await query('SELECT * FROM vv_local_admin')).firstOrNull;
 
   Future<String> setup(String name, String password) async {
-    if (await admin() != null) throw const _Reject(409);
+    if (await admin() != null) throw const AuthReject(409);
     if (!RegExp(r'^[a-zA-Z0-9_.-]{1,64}$').hasMatch(name) ||
         password.length < 12 ||
         password.length > 256) {
-      throw const _Reject(400);
+      throw const AuthReject(400);
     }
-    final salt = _random();
+    final salt = randomBase64UrlToken();
     final hash = await _password(password, salt);
     final rows = await query(
       '''INSERT INTO vv_local_admin(username,salt,password_hash)
       VALUES(@user,@salt,@hash) ON CONFLICT DO NOTHING RETURNING singleton''',
       {'user': name, 'salt': salt, 'hash': hash},
     );
-    if (rows.isEmpty) throw const _Reject(409);
+    if (rows.isEmpty) throw const AuthReject(409);
     return hash;
   }
 
   Future<String> login(String name, String password) async {
-    if (name.length > 64 || password.length > 256) throw const _Reject(400);
+    if (name.length > 64 || password.length > 256) throw const AuthReject(400);
     final row = await admin();
-    if (row == null) throw const _Reject(401);
-    final validName = _matches(name, row['username'] as String);
+    if (row == null) throw const AuthReject(401);
+    final validName = authMatches(name, row['username'] as String);
     final hash = await _password(
       password,
-      validName ? row['salt'] as String : _random(),
+      validName ? row['salt'] as String : randomBase64UrlToken(),
     );
-    if (!_matches(hash, row['password_hash'] as String) || !validName) {
-      throw const _Reject(401);
+    if (!authMatches(hash, row['password_hash'] as String) || !validName) {
+      throw const AuthReject(401);
     }
     return hash;
   }
@@ -112,13 +162,15 @@ class _Store {
     String old,
     String password,
   ) async {
-    if (password.length < 12 || password.length > 256) throw const _Reject(400);
+    if (password.length < 12 || password.length > 256) {
+      throw const AuthReject(400);
+    }
     final row = await admin();
     if (row == null || owner != 'local:${row['username']}') {
-      throw const _Reject(403);
+      throw const AuthReject(403);
     }
     await login(row['username'] as String, old);
-    final salt = _random();
+    final salt = randomBase64UrlToken();
     final hash = await _password(password, salt);
     await session.db.transaction((transaction) async {
       final updated = await query(
@@ -127,7 +179,7 @@ class _Store {
         {'salt': salt, 'hash': hash, 'old': row['password_hash']},
         transaction,
       );
-      if (updated.isEmpty) throw const _Reject(409);
+      if (updated.isEmpty) throw const AuthReject(409);
       await query('DELETE FROM vv_access WHERE owner=@owner', {
         'owner': owner,
       }, transaction);
@@ -143,8 +195,8 @@ class _Store {
     String? verifiedHash,
     String? parentSession,
   }) async {
-    final id = _random();
-    final token = _random();
+    final id = randomBase64UrlToken();
+    final token = randomBase64UrlToken();
     await query('DELETE FROM vv_access WHERE expires<=now()');
     await session.db.transaction((transaction) async {
       // Serialize issuance with password changes and session revocation.
@@ -159,7 +211,7 @@ class _Store {
           {if (name == null) 'hash': verifiedHash!},
           transaction,
         );
-        if (current.isEmpty) throw const _Reject(401);
+        if (current.isEmpty) throw const AuthReject(401);
       }
       if (name != null && mode != 'external') {
         final active = await query(
@@ -168,14 +220,14 @@ class _Store {
           {'owner': owner, 'id': parentSession!, 'mode': policyId},
           transaction,
         );
-        if (active.isEmpty) throw const _Reject(401);
+        if (active.isEmpty) throw const AuthReject(401);
       }
       await query(
         '''INSERT INTO vv_access(token_hash,id,owner,mode,label,scopes,expires)
       VALUES(@hash,@id,@owner,@mode,@label,@scopes,
         CASE WHEN @browser THEN now()+interval '12 hours' ELSE NULL END)''',
         {
-          'hash': _digest(token).toString(),
+          'hash': authDigest(token).toString(),
           'id': id,
           'owner': owner,
           'mode': policyId,
@@ -197,12 +249,16 @@ class _Store {
     final row = (await query(
       '''SELECT owner,scopes,id FROM vv_access WHERE token_hash=@hash AND mode=@mode
       AND ((expires IS NULL AND NOT @browser) OR (expires>now() AND @browser))''',
-      {'hash': _digest(token).toString(), 'mode': policyId, 'browser': browser},
+      {
+        'hash': authDigest(token).toString(),
+        'mode': policyId,
+        'browser': browser,
+      },
     )).firstOrNull;
     if (row == null) return null;
     return AuthenticationInfo(
       row['owner'] as String,
-      _csv(row['scopes'] as String).map(Scope.new).toSet(),
+      authCsv(row['scopes'] as String).map(Scope.new).toSet(),
       authId: row['id'] as String,
     );
   }
@@ -211,14 +267,14 @@ class _Store {
     if (token != null) {
       await query(
         'DELETE FROM vv_access WHERE token_hash=@hash AND expires IS NOT NULL',
-        {'hash': _digest(token).toString()},
+        {'hash': authDigest(token).toString()},
       );
     }
   }
 
   // An active administrator can remove abandoned keys, including credentials
   // from inactive configurations that might otherwise revive after rollback.
-  Future<List<_Row>> keys() async {
+  Future<List<AuthRow>> keys() async {
     final rows = await query(
       '''SELECT id,owner,mode,label,created_at,scopes FROM vv_access
       WHERE expires IS NULL ORDER BY created_at''',
@@ -262,27 +318,27 @@ class _Store {
         SELECT @state,@browser,@verifier,@nonce,now()+interval '5 minutes'
         WHERE (SELECT count(*) FROM vv_signin)<1000 RETURNING state_hash''',
         {
-          'state': _digest('$policyId:$state').toString(),
-          'browser': _digest(browser).toString(),
+          'state': authDigest('$policyId:$state').toString(),
+          'browser': authDigest(browser).toString(),
           'verifier': verifier,
           'nonce': nonce,
         },
         transaction,
       );
-      if (rows.isEmpty) throw const _Reject(429);
+      if (rows.isEmpty) throw const AuthReject(429);
     });
   }
 
-  Future<_Row> takeState(String state, String browser) async {
+  Future<AuthRow> takeState(String state, String browser) async {
     final rows = await query(
       '''DELETE FROM vv_signin WHERE state_hash=@state AND binding_hash=@browser
       AND expires>now() RETURNING nonce,verifier''',
       {
-        'state': _digest('$policyId:$state').toString(),
-        'browser': _digest(browser).toString(),
+        'state': authDigest('$policyId:$state').toString(),
+        'browser': authDigest(browser).toString(),
       },
     );
-    if (rows.isEmpty) throw const _Reject(401);
+    if (rows.isEmpty) throw const AuthReject(401);
     return rows.single;
   }
 }

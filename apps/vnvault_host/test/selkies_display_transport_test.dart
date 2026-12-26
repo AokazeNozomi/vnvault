@@ -84,6 +84,19 @@ void main() {
   );
 
   test(
+    'validateTransport rejects unavailable modes without switching',
+    () async {
+      enabled = false;
+      await display.validateTransport(webRtc: false);
+      await expectLater(
+        display.validateTransport(webRtc: true),
+        throwsStateError,
+      );
+      expect(switches, isEmpty);
+    },
+  );
+
+  test(
     'fixed transport accepts the active mode and refuses switching',
     () async {
       enabled = false;

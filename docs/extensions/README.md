@@ -35,7 +35,7 @@ Validate the index against [index.schema.json](index.schema.json). Store each sc
 ```
 
 - `api.http(url)` returns text from a GET. Pass a JSON value as the second argument for POST. Requests must use HTTPS on port 443 and exactly match a manifest host. The server checks resolved addresses, connects to the checked address and rejects redirects from scripts. It sets the credential header only for the provider's designated host. Choose the least privileged read-only credential. An approved script can exercise that account's permissions through that host.
-- `api.html(text, selector)` returns up to 200 objects containing `text` and `href`. Simple element, class and ID selectors are supported.
+- `api.html(text, selector)` returns up to 4,000 objects containing `text` and `href` (throwing instead of silently truncating beyond that limit or the 256 KiB input/output caps). Simple element, class and ID selectors are supported.
 - `api.secrets()` indicates whether the administrator configured a credential. The bridge never returns the credential.
 - `api.emitBatch(rows)` stages JSON objects. On success the host appends all batches to `items`. Use one-based `input.page` and return `more` for pagination.
 
@@ -50,12 +50,12 @@ Use `search` with `query`, `details` with `id`, or `sync` for an owned catalog. 
 | [ErogameScape](https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_tablelist.php) | Authorized metadata export | Offline search and exact ID lookup on unrestricted instances |
 | DLsite metadata | None | Experimental RJ or VJ product lookup with `CONTENT_POLICY=unrestricted`. Version 1.1.0 returns `available: true` for a matching product and `{"id":"VJ002737","available":false,"reason":"unavailable"}` for an absent ID. Six-digit IDs retain their original digits. A missing record does not establish whether the game was withdrawn or is unavailable in your region. |
 | [SteamGridDB](https://www.steamgriddb.com/api/v2) | API key | Search and artwork lookup |
-| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog only. The key goes in the [Web API header](https://partner.steamgames.com/doc/webapi_overview/auth). |
-| [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned`, linked purchases or purchase export | Owned keys catalog. Add [`game:view:uploads`](https://itch.io/docs/api/oauth) to inspect files and acquire a reviewed upload. |
-| [GOG](https://support.gog.com/hc/en-us/articles/360003934757-How-to-download-the-backup-installers-or-bonus-content-for-my-GOG-games) | Bearer token, linked purchases or purchase export | Experimental owned library query. Verified transfers need operator-supplied HTTPS links to authorized files. |
-| DLsite, JAST USA, MangaGamer and Denpasoft / Sekai Project | Approved purchase export | Local catalog and verified HTTPS download |
+| [Steam](https://partner.steamgames.com/doc/webapi/IPlayerService) | SteamID64, colon, Web API key | Owned game catalog; optional depot downloads only when `DEPOT_DOWNLOADER_BIN` is configured. The key goes in the [Web API header](https://partner.steamgames.com/doc/webapi_overview/auth). |
+| [itch.io](https://itch.io/docs/api/serverside) | Token with `profile:owned`, linked purchases or purchase export | Owned keys catalog and live or pinned upload downloads. Add [`game:view:uploads`](https://itch.io/docs/api/oauth) to inspect files and acquire a reviewed upload. |
+| [GOG](https://support.gog.com/hc/en-us/articles/360003934757-How-to-download-the-backup-installers-or-bonus-content-for-my-GOG-games) | Bearer token, linked purchases or purchase export | Owned library query and live or operator-supplied HTTPS downloads. |
+| DLsite, JAST USA, MangaGamer and Denpasoft / Sekai Project | Session token/cookie or approved purchase export | Catalog sync and live or verified HTTPS download |
 
-Reinstall older bundled stores to use these features. Account-backed operations have fixture coverage and still need validation with authorized accounts. Steam remains catalog-only. Do not supply Steam passwords, browser cookies or publisher credentials.
+Reinstall older bundled stores to use these features. Account-backed operations have fixture coverage and still need validation with authorized accounts. Live-session stores advertise `canMirror` when configured with a valid token or cookie (Steam only when `DEPOT_DOWNLOADER_BIN` is configured). Do not supply Steam passwords, browser cookies or publisher credentials.
 
 ### Reviewed covers
 

@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../../core/profile.dart';
+import 'package:vnvault_client/validation.dart' show validVndbId;
+
+import '../../core/preferences.dart';
 
 typedef Fields = Map<String, dynamic>;
 
@@ -90,12 +92,22 @@ Uri? artwork(Object? value, Preferences prefs, {bool small = false}) {
 }
 
 class Novel {
-  Novel(this.id, this.title, this.folder, this.installed, this.metadata);
+  Novel(
+    this.id,
+    this.title,
+    this.folder,
+    this.installed,
+    this.metadata, {
+    this._cachedCover,
+  });
+
   final int id;
   final String title, folder;
   final bool installed;
   final Fields metadata;
   Uint8List? _cachedCover;
+
+  Uint8List? get cachedCover => _cachedCover;
 
   /// Cache bytes only after both ratings permit display. The grid and detail
   /// views reuse the same reviewed rendition, including offline.
@@ -153,7 +165,6 @@ class Novel {
 
   // A match groups copies for browsing only. Installs and saves always use
   // the folder's own database ID. Named episodes retain independent cards.
-  static final _vndb = RegExp(r'^v[1-9][0-9]{0,9}$');
   static final _episode = RegExp(
     r'(?:^|[ /._-])(?:ep(?:isode)?|chapter|part|vol(?:ume)?)[ ._-]*[0-9]+'
     r'|第[0-9０-９一二三四五六七八九十]+[話章巻]',
@@ -161,7 +172,7 @@ class Novel {
   );
   (String, int?) get editionKey {
     final id = label(metadata['id']);
-    if (!_vndb.hasMatch(id) ||
+    if (!validVndbId.hasMatch(id) ||
         _episode.hasMatch(folder) ||
         _episode.hasMatch(title)) {
       return ('', this.id);

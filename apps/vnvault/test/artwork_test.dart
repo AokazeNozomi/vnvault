@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vnvault/core/artwork_client.dart';
+import 'package:vnvault/features/connections/artwork_client.dart';
 
 void main() {
   late HttpServer server;

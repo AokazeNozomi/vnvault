@@ -3,10 +3,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
-import '../../save_recovery.dart';
+import '../../validation.dart';
 import '../save_paths.dart';
-import '../storage_paths.dart';
+import '../save_recovery.dart';
 import 'build_manifest.dart';
+import 'install_storage.dart';
 
 /// Existing game-relative files selected by a trusted local save profile.
 /// Return forward-slash paths only. Packaged assets are never migrated.
@@ -18,13 +19,12 @@ typedef ExtraSaveFiles = Future<List<String>> Function(
 String _saveKey(String name) => Platform.isWindows ? name.toLowerCase() : name;
 
 Future<Map<String, File>> embeddedSaves(
-  Directory root,
-  StoragePaths paths,
+  InstallStorage storage,
   Directory release,
   void Function() check,
   Set<String> extra,
 ) async {
-  await guardInstallPath(root, paths, release.parent, release.path);
+  await storage.guardPath(release.parent, release.path);
   final files = <String, File>{};
   await for (final item in release.list(recursive: true, followLinks: false)) {
     check();
@@ -45,43 +45,40 @@ Future<Map<String, File>> embeddedSaves(
 }
 
 Future<Set<String>> selectedSaves(
-  Directory root,
-  StoragePaths paths,
-  Directory game,
+  GameStorage gameStorage,
   InstalledRevision revision,
   ExtraSaveFiles? select,
   BuildManifest target,
 ) async {
   if (select == null) return {};
   final pathsList = await select(
-    Directory(path.join(game.path, revision.folder)),
+    Directory(path.join(gameStorage.game.path, revision.folder)),
     revision.executable,
   );
   if (pathsList.isEmpty) return {};
   final own = revision.version == target.version
       ? target
-      : await readInstallReceipt(root, paths, game, revision, target.id);
+      : await gameStorage.readReceipt(revision);
   final assets = own.files.map((f) => f.name.toLowerCase()).toSet();
   final selected = <String>{};
   for (final name in pathsList) {
-    if (name.length > 2048 || !name.split('/').every(isValidBuildName)) {
+    if (name.length > 2048 || !name.split('/').every(isPortableName)) {
       throw const FormatException('Invalid save selection');
     }
     if (!assets.contains(name.toLowerCase())) selected.add(_saveKey(name));
   }
-  if (!identical(own, target) && selected.isNotEmpty) {
-    final names = selected.map((s) => s.toLowerCase()).toSet();
-    if (target.files.any((f) => names.contains(f.name.toLowerCase()))) {
-      throw const FormatException('Selected save conflicts with a game file');
-    }
+  if (selected.isNotEmpty &&
+      hasCaseInsensitivePathCollision([
+        ...selected,
+        ...target.files.map((f) => f.name),
+      ])) {
+    throw const FormatException('Selected save conflicts with a game file');
   }
   return selected;
 }
 
 Future<void> carrySaves(
-  Directory root,
-  StoragePaths paths,
-  Directory game,
+  GameStorage gameStorage,
   InstalledRevision source,
   InstalledRevision destination,
   BuildManifest manifest,
@@ -89,19 +86,20 @@ Future<void> carrySaves(
   InstallRollback? rollback,
   void Function()? check,
 }) async {
+  final storage = gameStorage.storage;
+  final game = gameStorage.game;
   final previous = Directory(path.join(game.path, source.folder));
-  await guardInstallPath(root, paths, game, previous.path);
+  await gameStorage.guard(previous.path);
   if (!await previous.exists()) return;
   final release = Directory(path.join(game.path, destination.folder));
   final verify = check ?? () {};
   final saves = await embeddedSaves(
-    root,
-    paths,
+    storage,
     previous,
     verify,
-    await selectedSaves(root, paths, game, source, extraSaveFiles, manifest),
+    await selectedSaves(gameStorage, source, extraSaveFiles, manifest),
   );
-  await paths.verify();
+  await storage.paths.verify();
   // Updates already target a fresh release. On rollback, stage the entire
   // snapshot before touching the inactive release's previous save slots.
   final stage = rollback != null ? await game.createTemp('restore-') : release;
@@ -110,67 +108,41 @@ Future<void> carrySaves(
     for (final save in saves.entries) {
       verify();
       final target = File(path.join(stage.path, save.key));
-      await guardInstallPath(
-        root,
-        paths,
-        game,
-        target.path,
-        createParents: true,
-      );
-      await copyInstallFile(root, paths, save.value, target, verify);
+      await gameStorage.guard(target.path, createParents: true);
+      await storage.copyFile(save.value, target, verify);
       if (rollback != null) {
-        await guardInstallPath(root, paths, game, target.path);
+        await gameStorage.guard(target.path);
         digests[save.key] = await sha256.bind(target.openRead()).single;
       }
     }
     if (rollback == null) return;
-    await paths.verify();
+    await storage.paths.verify();
     final stale = await embeddedSaves(
-      root,
-      paths,
+      storage,
       release,
       verify,
-      await selectedSaves(
-        root,
-        paths,
-        game,
-        destination,
-        extraSaveFiles,
-        manifest,
-      ),
+      await selectedSaves(gameStorage, destination, extraSaveFiles, manifest),
     );
-    await paths.verify();
+    await storage.paths.verify();
     if (stale.isNotEmpty) {
       // Preserve any overwritten or deleted slot outside the playable tree.
       final backup = await game.createTemp('prior-saves-');
       rollback.backup = backup;
       for (final file in stale.entries) {
         final target = File(path.join(backup.path, file.key));
-        await guardInstallPath(
-          root,
-          paths,
-          backup,
-          target.path,
-          createParents: true,
-        );
-        await guardInstallPath(root, paths, release, file.value.path);
+        await storage.guardPath(backup, target.path, createParents: true);
+        await storage.guardPath(release, file.value.path);
         rollback.files.previous[file.value.path] = await file.value.rename(
           target.path,
         );
       }
     }
-    await paths.verify();
+    await storage.paths.verify();
     for (final name in saves.keys) {
       final target = File(path.join(release.path, name));
-      await guardInstallPath(
-        root,
-        paths,
-        game,
-        target.path,
-        createParents: true,
-      );
+      await gameStorage.guard(target.path, createParents: true);
       final staged = File(path.join(stage.path, name));
-      await guardInstallPath(root, paths, stage, staged.path);
+      await storage.guardPath(stage, staged.path);
       if (await FileSystemEntity.type(target.path, followLinks: false) !=
           FileSystemEntityType.notFound) {
         throw const SaveRecoveryRequired();
@@ -180,8 +152,8 @@ Future<void> carrySaves(
     }
   } finally {
     if (rollback != null) {
-      await paths.verifyForCleanup();
-      await guardInstallPath(root, paths, game, stage.path);
+      await storage.paths.verifyForCleanup();
+      await gameStorage.guard(stage.path);
       await stage.delete(recursive: true);
     }
   }

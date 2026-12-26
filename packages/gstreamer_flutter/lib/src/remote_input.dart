@@ -5,15 +5,51 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
+@visibleForTesting
+int? mapGamepadButton(GamepadButton button) => switch (button) {
+  GamepadButton.a => 0,
+  GamepadButton.b => 1,
+  GamepadButton.x => 2,
+  GamepadButton.y => 3,
+  GamepadButton.leftBumper => 4,
+  GamepadButton.rightBumper => 5,
+  GamepadButton.leftTrigger => 6,
+  GamepadButton.rightTrigger => 7,
+  GamepadButton.back => 8,
+  GamepadButton.start => 9,
+  GamepadButton.home => 16,
+  GamepadButton.leftStick => 10,
+  GamepadButton.rightStick => 11,
+  GamepadButton.dpadUp => 12,
+  GamepadButton.dpadDown => 13,
+  GamepadButton.dpadLeft => 14,
+  GamepadButton.dpadRight => 15,
+  GamepadButton.touchpad => null,
+};
+
+@visibleForTesting
+({int index, double value, bool isAxis}) mapGamepadAxis(
+  GamepadAxis axis,
+  double value,
+) => switch (axis) {
+  GamepadAxis.leftStickX => (index: 0, value: value, isAxis: true),
+  // gamepads uses positive up, browser axes use positive down.
+  GamepadAxis.leftStickY => (index: 1, value: -value, isAxis: true),
+  GamepadAxis.rightStickX => (index: 2, value: value, isAxis: true),
+  GamepadAxis.rightStickY => (index: 3, value: -value, isAxis: true),
+  GamepadAxis.leftTrigger => (index: 6, value: value, isAxis: false),
+  GamepadAxis.rightTrigger => (index: 7, value: value, isAxis: false),
+};
+
 /// Capture input only while the video has keyboard focus.
 class RemoteInput extends StatefulWidget {
   const RemoteInput({
-    required this.session,
+    required this.controls,
     required this.child,
     this.reserveSelect = false,
     super.key,
   });
-  final SelkiesControls session;
+  final SelkiesControls controls;
   final Widget child;
   final bool reserveSelect;
 
@@ -31,30 +67,23 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   bool _active = true;
 
   void _pad(NormalizedGamepadEvent event) {
-    final session = widget.session;
-    if (!_active || !_focus.hasFocus || !session.hasInput) return;
+    final controls = widget.controls;
+    if (!_active || !_focus.hasFocus || !controls.hasInput) return;
     if (widget.reserveSelect && event.button == GamepadButton.back) return;
     _checkGeneration();
     if ((_device ??= event.gamepadId) != event.gamepadId) return;
     final value = event.value;
     final axis = event.axis;
     if (axis != null) {
-      if (axis == GamepadAxis.leftTrigger || axis == GamepadAxis.rightTrigger) {
-        session.gamepad(axis == GamepadAxis.leftTrigger ? 6 : 7, value);
-      } else {
-        // gamepads uses positive up, browser axes use positive down.
-        session.gamepad(
-          axis.index,
-          axis.index.isOdd ? -value : value,
-          axis: true,
-        );
-      }
+      final mapped = mapGamepadAxis(axis, value);
+      controls.gamepad(mapped.index, mapped.value, axis: mapped.isAxis);
       return;
     }
     final button = event.button;
-    if (button == null || button == GamepadButton.touchpad) return;
-    const mapping = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 10, 11, 12, 13, 14, 15];
-    session.gamepad(mapping[button.index], value);
+    if (button == null) return;
+    final index = mapGamepadButton(button);
+    if (index == null) return;
+    controls.gamepad(index, value);
   }
 
   static final _symbols = <LogicalKeyboardKey, int>{
@@ -93,7 +122,7 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
     _disconnects = Gamepads.onDisconnected.listen((event) {
       if (event.gamepadId == _device) {
         _device = null;
-        widget.session.unplug();
+        widget.controls.unplug();
       }
     }, onError: (Object _) => _release());
   }
@@ -101,8 +130,8 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(RemoteInput oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.session != oldWidget.session) {
-      _release(oldWidget.session);
+    if (widget.controls != oldWidget.controls) {
+      _release(oldWidget.controls);
     }
   }
 
@@ -115,12 +144,12 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
   void _release([SelkiesControls? previous]) {
     _device = null;
     _pointer = null;
-    (previous ?? widget.session).releaseInput();
+    (previous ?? widget.controls).releaseInput();
   }
 
   void _checkGeneration() {
-    if (_generation == widget.session.inputGeneration) return;
-    _generation = widget.session.inputGeneration;
+    if (_generation == widget.controls.inputGeneration) return;
+    _generation = widget.controls.inputGeneration;
     _pointer = null;
     _device = null;
   }
@@ -154,7 +183,7 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
     if (event is KeyRepeatEvent || event is KeyDownEvent && event.synthesized) {
       return KeyEventResult.handled;
     }
-    widget.session.key(symbol, down: event is! KeyUpEvent);
+    widget.controls.key(symbol, down: event is! KeyUpEvent);
     return KeyEventResult.handled;
   }
 
@@ -169,11 +198,11 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
     }
     final size = context.size!;
     if (size.isEmpty) return;
-    final stream = widget.session;
+    final controls = widget.controls;
     final buttons = event.buttons;
-    stream.pointer(
-      (event.localPosition.dx * stream.width / size.width).floor(),
-      (event.localPosition.dy * stream.height / size.height).floor(),
+    controls.pointer(
+      (event.localPosition.dx * controls.width / size.width).floor(),
+      (event.localPosition.dy * controls.height / size.height).floor(),
       (buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1),
     );
   }
@@ -189,7 +218,7 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
     child: Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: (event) {
-        if (!_active || !widget.session.hasInput) return;
+        if (!_active || !widget.controls.hasInput) return;
         _checkGeneration();
         _focus.requestFocus();
         _pointer ??= event.pointer;

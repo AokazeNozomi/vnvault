@@ -13,16 +13,47 @@
     return {store: 'Denpasoft', more: owned.length > page * 100};
   }
   const assertSession = body => {
-    const sample = String(body || '').slice(0, 4096).toLowerCase();
+    const sample = String(body || '').slice(0, 262144);
     if (!sample.trim() ||
-        sample.includes('captcha') ||
-        sample.includes('cf-challenge') ||
-        sample.includes('cloudflare') ||
-        sample.includes('woocommerce-form-login') ||
-        sample.includes('name="password"')) {
+        /(?:id=["']challenge-form["']|cf_chl_opt|\/cdn-cgi\/challenge-platform\/|<title>\s*just a moment\b|\bcf-browser-verification\b|class=["'][^"']*\bcf-challenge\b|id=["']cf-challenge["']|class=["'][^"']*\bwoocommerce-form-login\b|<input[^>]+(?:type=["']password["']|name=["']password["']))/i.test(sample)) {
       throw Error('Denpasoft session expired or challenged; re-import your session cookie or use purchase export JSON');
     }
   };
+  const stripTagBlocks = (raw, tags) => {
+    let out = String(raw || '');
+    for (const tag of tags) {
+      const openPrefix = '<' + tag;
+      const closeToken = '</' + tag + '>';
+      let result = '';
+      let cursor = 0;
+      const lower = out.toLowerCase();
+      while (cursor < out.length) {
+        const start = lower.indexOf(openPrefix, cursor);
+        if (start < 0) {
+          result += out.slice(cursor);
+          break;
+        }
+        const boundary = lower.charCodeAt(start + openPrefix.length);
+        const isBoundary = boundary === 62 || boundary === 47 || boundary <= 32;
+        if (!isBoundary) {
+          result += out.slice(cursor, start + openPrefix.length);
+          cursor = start + openPrefix.length;
+          continue;
+        }
+        const closeStart = lower.indexOf(closeToken, start + openPrefix.length);
+        if (closeStart < 0) {
+          result += out.slice(cursor);
+          break;
+        }
+        result += out.slice(cursor, start);
+        cursor = closeStart + closeToken.length;
+      }
+      out = result;
+    }
+    return out;
+  };
+  const contentLinks = html =>
+    api.html(stripTagBlocks(html, ['script', 'style', 'svg', 'noscript', 'nav', 'footer']), 'a');
   if (operation === 'download') {
     if (owned.length > 0) {
       if (!selected) throw Error('No approved file');
@@ -35,7 +66,7 @@
     const html = api.http('https://denpasoft.com/my-account/downloads/');
     assertSession(html);
     const allowedQuery = new Set(['download_file', 'order', 'email', 'key', 'uid', 'download_item', '_wpnonce']);
-    const links = api.html(html, 'a');
+    const links = contentLinks(html);
     const match = links.find(link => {
       if (typeof link.href !== 'string') return false;
       let rest;
@@ -70,7 +101,7 @@
   if (!['sync', 'catalog'].includes(operation)) throw Error('Unsupported operation');
   const html = api.http('https://denpasoft.com/my-account/downloads/');
   assertSession(html);
-  const links = api.html(html, 'a');
+  const links = contentLinks(html);
   const items = [];
   const seen = new Set();
   for (const link of links) {

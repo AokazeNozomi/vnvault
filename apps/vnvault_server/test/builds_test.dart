@@ -8,6 +8,7 @@ import 'package:vnvault_server/src/builds/archive_extractor.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
 import 'package:vnvault_server/src/builds/patch.dart';
+import 'package:vnvault_server/src/builds/paths.dart';
 import 'package:vnvault_server/src/builds/reviewed_patch.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 
@@ -233,24 +234,43 @@ void main() {
       },
     );
 
+    test('cache eviction prefers idle revisions before active ones', () async {
+      final pending = await get(ref);
+      for (var id = 10; id < 74; id++) {
+        await catalog.prepare(
+          LibraryEntry(
+            id: id,
+            folder: game.folder,
+            title: game.title,
+            executable: game.executable,
+          ),
+          '',
+        );
+      }
+      expect((await get(ref)).statusCode, 200);
+      expect(await pending.readAsString(), 'English');
+      expect(await workspace.exists(), isTrue);
+    });
+
     test(
-      'cache eviction stops new reads but lets a pending GET finish',
+      'cache eviction stops new reads when active revisions exceed limit',
       () async {
         final pending = await get(ref);
-        for (var id = 10; id < 74; id++) {
-          await catalog.prepare(
-            LibraryEntry(
-              id: id,
-              folder: game.folder,
-              title: game.title,
-              executable: game.executable,
-            ),
-            '',
-          );
+        final held = <Response>[];
+        for (var i = 0; i < 64; i++) {
+          final body = Archive()
+            ..addFile(ArchiveFile.string('data.txt', 'v$i'));
+          final archive = await write('Patches/Series/One/p$i.zip', '');
+          await archive.writeAsBytes(ZipEncoder().encode(body));
+          final rev = await catalog.prepare(game, 'p$i.zip');
+          held.add(await get('${rev.id}/0'));
         }
         expect((await get(ref)).statusCode, 403);
         expect(await pending.readAsString(), 'English');
         expect(await workspace.exists(), isFalse);
+        for (final response in held) {
+          await response.readAsString();
+        }
       },
     );
 
@@ -540,9 +560,9 @@ void main() {
           },
         ]);
         final entries = parseSevenZipListing(output, 20);
-        expect(entries.map((e) => (e.name, e.size, e.isDirectory)), [
-          ('sub/game.exe', 12, false),
-          ('readme.txt', 8, false),
+        expect(entries.map((e) => (e.name, e.size)), [
+          ('sub/game.exe', 12),
+          ('readme.txt', 8),
         ]);
 
         final winOutput = sevenZip([
@@ -940,10 +960,10 @@ void main() {
  - "app/readme.txt" (12 B)
 ''';
       final entries = parseInnoListing(valid, 1024 + 12);
-      expect(
-        entries.map((e) => (e.name, e.size, e.exactSize, e.sizeTolerance)),
-        [('app/game.exe', 1024, false, 1024), ('app/readme.txt', 12, true, 0)],
-      );
+      expect(entries.map((e) => (e.name, e.size, e.sizeTolerance)), [
+        ('app/game.exe', 1024, 1024),
+        ('app/readme.txt', 12, 0),
+      ]);
       expect(
         () => parseInnoListing(
           ' - "app/bomb.bin" (2 MiB)\n',
@@ -1019,12 +1039,34 @@ void main() {
       },
     );
 
-    final sevenZipBin = resolveArchiveTool(const ['7zz', '7z']);
+    test('isValidPatchDirectoryName rejects archive and recipe suffixes', () {
+      for (final valid in ['English-v1', 'Translation Patch', 'update.final']) {
+        expect(isValidPatchDirectoryName(valid), isTrue, reason: valid);
+      }
+      for (final invalid in [
+        'patch.zip',
+        'patch.ZIP',
+        'patch.7z',
+        'patch.rar',
+        'patch.exe',
+        'patch.vvpatch',
+        '../escape',
+        'COM1',
+      ]) {
+        expect(isValidPatchDirectoryName(invalid), isFalse, reason: invalid);
+      }
+    });
+
     test('live 7z extraction verifies entries, isolates ordinals and rejects encryption', () async {
+      final sevenZipBin = await resolveArchiveTool(const ['7zz', '7z']);
+      if (sevenZipBin == null) {
+        markTestSkipped('7zz/7z not installed');
+        return;
+      }
       final staging = await write('src/sub/hello.txt', 'hello-7z');
       final archive = File('${root.path}/Patches/Series/One/overlay.7z');
       await archive.parent.create(recursive: true);
-      final create = await Process.run(sevenZipBin!, [
+      final create = await Process.run(sevenZipBin, [
         'a',
         '-y',
         archive.path,
@@ -1054,6 +1096,6 @@ void main() {
         workspace.extract(encrypted.path),
         throwsFormatException,
       );
-    }, skip: sevenZipBin == null ? '7zz/7z not installed' : false);
+    });
   });
 }

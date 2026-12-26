@@ -1,0 +1,460 @@
+import 'dart:convert';
+
+import 'package:serverpod/serverpod.dart';
+import 'package:vnvault_client/validation.dart';
+
+import '../builds/paths.dart';
+import '../extensions/extensions.dart';
+import '../library/metadata.dart';
+
+sealed class AdminCommand {
+  const AdminCommand(this.action);
+  final String action;
+}
+
+final class OverviewCommand extends AdminCommand {
+  const OverviewCommand() : super('overview');
+}
+
+final class RescanCommand extends AdminCommand {
+  const RescanCommand() : super('rescan');
+}
+
+final class InboxCommand extends AdminCommand {
+  const InboxCommand({required this.page}) : super('inbox');
+  final int page;
+}
+
+final class DownloadCommand extends AdminCommand {
+  const DownloadCommand({
+    required this.id,
+    required this.snapshot,
+    required this.productId,
+  }) : super('download');
+  final String id;
+  final String snapshot;
+  final String productId;
+}
+
+final class QueueDownloadsCommand extends AdminCommand {
+  const QueueDownloadsCommand({
+    required this.id,
+    required this.snapshot,
+    required this.productIds,
+  }) : super('queueDownloads');
+  final String id;
+  final String snapshot;
+  final List<String> productIds;
+}
+
+final class CancelDownloadCommand extends AdminCommand {
+  const CancelDownloadCommand({required this.id}) : super('cancelDownload');
+  final String id;
+}
+
+final class RetryDownloadCommand extends AdminCommand {
+  const RetryDownloadCommand({required this.id}) : super('retryDownload');
+  final String id;
+}
+
+final class VerifyStagedCommand extends AdminCommand {
+  const VerifyStagedCommand({
+    required this.id,
+    required this.sha256,
+    required this.stamp,
+  }) : super('verifyStaged');
+  final String id;
+  final String sha256;
+  final String stamp;
+}
+
+final class RemoveStagedCommand extends AdminCommand {
+  const RemoveStagedCommand({
+    required this.id,
+    required this.sha256,
+    required this.stamp,
+  }) : super('removeStaged');
+  final String id;
+  final String sha256;
+  final String stamp;
+}
+
+final class PromoteStagedCommand extends AdminCommand {
+  const PromoteStagedCommand({
+    required this.id,
+    required this.sha256,
+    required this.stamp,
+    required this.destinationKind,
+    required this.targetName,
+    this.entryId,
+  }) : super('promoteStaged');
+  final String id;
+  final String sha256;
+  final String stamp;
+  final String destinationKind;
+  final String targetName;
+  final int? entryId;
+}
+
+final class PreviewCoverCommand extends AdminCommand {
+  const PreviewCoverCommand({
+    required this.id,
+    required this.game,
+    required this.index,
+  }) : super('previewCover');
+  final int id;
+  final String game;
+  final int index;
+}
+
+final class SaveCoverCommand extends AdminCommand {
+  const SaveCoverCommand({
+    required this.id,
+    required this.game,
+    required this.index,
+    required this.digest,
+    required this.sexual,
+    required this.violence,
+    required this.version,
+  }) : super('saveCover');
+  final int id;
+  final String game;
+  final int index;
+  final String digest;
+  final int sexual;
+  final int violence;
+  final String? version;
+}
+
+final class RemoveCoverCommand extends AdminCommand {
+  const RemoveCoverCommand({required this.id, required this.version})
+    : super('removeCover');
+  final int id;
+  final String? version;
+}
+
+final class PatchesCommand extends AdminCommand {
+  const PatchesCommand({required this.id}) : super('patches');
+  final int id;
+}
+
+final class ComposeCommand extends AdminCommand {
+  const ComposeCommand({required this.id, required this.patch})
+    : super('compose');
+  final int id;
+  final String patch;
+}
+
+final class MatchCommand extends AdminCommand {
+  const MatchCommand({required this.id, required this.vndbId}) : super('match');
+  final int id;
+  final String vndbId;
+}
+
+final class OverrideCommand extends AdminCommand {
+  const OverrideCommand({required this.id, required this.title})
+    : super('override');
+  final int id;
+  final String title;
+}
+
+final class ImportCommand extends AdminCommand {
+  const ImportCommand({required this.matches}) : super('import');
+  final List<Map<String, dynamic>> matches;
+}
+
+final class DetachCommand extends AdminCommand {
+  const DetachCommand({required this.id, required this.generation})
+    : super('detach');
+  final String id;
+  final String generation;
+}
+
+final class StopCommand extends AdminCommand {
+  const StopCommand({required this.id, required this.generation})
+    : super('stop');
+  final String id;
+  final String generation;
+}
+
+final class InstallApprovedCommand extends AdminCommand {
+  const InstallApprovedCommand({
+    required this.id,
+    required this.url,
+    required this.expectedDigest,
+    required this.expectedApproval,
+    required this.expectedRevision,
+  }) : super('installApproved');
+  final String id;
+  final String url;
+  final String expectedDigest;
+  final String expectedApproval;
+  final String? expectedRevision;
+}
+
+final class ConfigureApprovedCommand extends AdminCommand {
+  const ConfigureApprovedCommand({
+    required this.id,
+    required this.configAction,
+    required this.expectedApproval,
+    required this.expectedRevision,
+  }) : super('configureApproved');
+  final String id;
+  final String configAction;
+  final String expectedApproval;
+  final String expectedRevision;
+}
+
+final class CredentialApprovedCommand extends AdminCommand {
+  const CredentialApprovedCommand({
+    required this.id,
+    required this.credential,
+    required this.expectedApproval,
+    required this.expectedRevision,
+  }) : super('credentialApproved');
+  final String id;
+  final String credential;
+  final String expectedApproval;
+  final String expectedRevision;
+}
+
+bool _validReview(Object? value) => value is String && isSha256Hex(value);
+
+// Validate the RPC envelope before opening storage or assigning a job slot.
+// Never include the action or payload in an error. Both are client supplied.
+AdminCommand parseAdminCommand(String action, String payload) {
+  const reviewed = {
+    'credentialApproved',
+    'configureApproved',
+    'installApproved',
+  };
+  Never invalid() => throw InvalidParametersException(
+    reviewed.contains(action)
+        ? 'Invalid extension operation'
+        : 'Invalid admin operation',
+  );
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(payload);
+  } on FormatException {
+    // A JSON parser error can include the original credential.
+    invalid();
+  }
+  if (decoded is! Map<String, dynamic>) invalid();
+  if (reviewed.contains(action)) {
+    return _parseReviewed(action, decoded, invalid);
+  }
+  return _parseOperation(action, decoded, invalid);
+}
+
+AdminCommand _parseReviewed(
+  String action,
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  final install = action == 'installApproved';
+  final revision = request['expectedRevision'];
+  // Explicit null reviews the absence of a previous installation. Omitting
+  // the revision would let an older client skip this check entirely.
+  final validRevision =
+      request.containsKey('expectedRevision') &&
+      ((install && revision == null) || _validReview(revision));
+  if (!_validReview(request['expectedApproval']) ||
+      !validRevision ||
+      (install && !_validReview(request['expectedDigest']))) {
+    throw ExtensionReviewChanged();
+  }
+  final id = request['id'];
+  if (id is! String || id.trim().isEmpty) invalid();
+  final approval = request['expectedApproval'] as String;
+  if (install) {
+    final url = request['url'];
+    if (url is! String || url.trim().isEmpty) invalid();
+    return InstallApprovedCommand(
+      id: id,
+      url: url,
+      expectedDigest: request['expectedDigest'] as String,
+      expectedApproval: approval,
+      expectedRevision: revision as String?,
+    );
+  }
+  if (action == 'configureApproved') {
+    final configAction = request['action'];
+    if (!const {'enable', 'disable', 'remove'}.contains(configAction)) {
+      invalid();
+    }
+    return ConfigureApprovedCommand(
+      id: id,
+      configAction: configAction as String,
+      expectedApproval: approval,
+      expectedRevision: revision as String,
+    );
+  }
+  final credential = request['credential'];
+  if (credential is! String) invalid();
+  return CredentialApprovedCommand(
+    id: id,
+    credential: credential,
+    expectedApproval: approval,
+    expectedRevision: revision as String,
+  );
+}
+
+// Check wire types here. Domain services still own state-dependent checks
+// such as the reviewed snapshot, current host generation and inbox contents.
+AdminCommand _parseOperation(
+  String action,
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  final id = request['id'];
+  final entry = id is int && id > 0;
+  final reference = id is String && id.trim().isNotEmpty;
+  final page = request['page'] ?? 1;
+  final title = switch (request['title']) {
+    String value => value.trim(),
+    _ => '',
+  };
+  final matches = request['matches'];
+  final products = request['productIds'];
+  final cover = entry && request['game'] is String && request['index'] is int;
+  switch (action) {
+    case 'overview':
+      return const OverviewCommand();
+    case 'rescan':
+      return const RescanCommand();
+    case 'inbox':
+      if (page is! int || page < 1 || page > 100000) invalid();
+      return InboxCommand(page: page);
+    case 'download':
+      if (!reference ||
+          !_validReview(request['snapshot']) ||
+          request['productId'] is! String) {
+        invalid();
+      }
+      return DownloadCommand(
+        id: id,
+        snapshot: request['snapshot'] as String,
+        productId: request['productId'] as String,
+      );
+    case 'queueDownloads':
+      if (!reference ||
+          !_validReview(request['snapshot']) ||
+          products is! List<dynamic> ||
+          products.isEmpty ||
+          !products.every((product) => product is String)) {
+        invalid();
+      }
+      return QueueDownloadsCommand(
+        id: id,
+        snapshot: request['snapshot'] as String,
+        productIds: products.cast<String>(),
+      );
+    case 'cancelDownload':
+      if (!reference) invalid();
+      return CancelDownloadCommand(id: id);
+    case 'retryDownload':
+      if (!reference) invalid();
+      return RetryDownloadCommand(id: id);
+    case 'verifyStaged':
+    case 'removeStaged':
+      if (!reference ||
+          !_validReview(request['sha256']) ||
+          !_validReview(request['stamp'])) {
+        invalid();
+      }
+      return action == 'verifyStaged'
+          ? VerifyStagedCommand(
+              id: id,
+              sha256: request['sha256'] as String,
+              stamp: request['stamp'] as String,
+            )
+          : RemoveStagedCommand(
+              id: id,
+              sha256: request['sha256'] as String,
+              stamp: request['stamp'] as String,
+            );
+    case 'promoteStaged':
+      final kind = request['destinationKind'];
+      final targetName = request['targetName'];
+      final entryId = request['entryId'];
+      if (!reference ||
+          !_validReview(request['sha256']) ||
+          !_validReview(request['stamp']) ||
+          !const {'game', 'patch'}.contains(kind) ||
+          targetName is! String ||
+          !(kind == 'patch'
+              ? isValidPatchDirectoryName(targetName)
+              : portableName(targetName)) ||
+          (kind == 'patch' && (entryId is! int || entryId <= 0))) {
+        invalid();
+      }
+      return PromoteStagedCommand(
+        id: id,
+        sha256: request['sha256'] as String,
+        stamp: request['stamp'] as String,
+        destinationKind: kind as String,
+        targetName: targetName,
+        entryId: kind == 'patch' ? entryId as int : null,
+      );
+    case 'previewCover':
+      if (!cover) invalid();
+      return PreviewCoverCommand(
+        id: id,
+        game: request['game'] as String,
+        index: request['index'] as int,
+      );
+    case 'saveCover':
+      if (!cover ||
+          !_validReview(request['digest']) ||
+          request['sexual'] is! int ||
+          request['violence'] is! int ||
+          request['version'] is! String?) {
+        invalid();
+      }
+      return SaveCoverCommand(
+        id: id,
+        game: request['game'] as String,
+        index: request['index'] as int,
+        digest: request['digest'] as String,
+        sexual: request['sexual'] as int,
+        violence: request['violence'] as int,
+        version: request['version'] as String?,
+      );
+    case 'removeCover':
+      if (!entry || request['version'] is! String?) invalid();
+      return RemoveCoverCommand(id: id, version: request['version'] as String?);
+    case 'patches':
+      if (!entry) invalid();
+      return PatchesCommand(id: id);
+    case 'compose':
+      if (!entry || request['patch'] is! String) invalid();
+      return ComposeCommand(id: id, patch: request['patch'] as String);
+    case 'match':
+      if (!entry || !isValidVndbId(request['vndbId'])) invalid();
+      return MatchCommand(id: id, vndbId: request['vndbId'] as String);
+    case 'override':
+      if (!entry || title.isEmpty || title.length > 512) invalid();
+      return OverrideCommand(id: id, title: title);
+    case 'import':
+      if (matches is! List<dynamic> ||
+          matches.length > 2000 ||
+          !matches.every(
+            (row) =>
+                row is Map<String, dynamic> &&
+                row['folder'] is String &&
+                isValidVndbId(row['vndbId']),
+          )) {
+        invalid();
+      }
+      return ImportCommand(matches: matches.cast<Map<String, dynamic>>());
+    case 'detach':
+    case 'stop':
+      if (!reference || request['generation'] is! String) invalid();
+      return action == 'detach'
+          ? DetachCommand(id: id, generation: request['generation'] as String)
+          : StopCommand(id: id, generation: request['generation'] as String);
+    default:
+      invalid();
+  }
+}

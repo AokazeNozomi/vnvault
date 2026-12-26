@@ -1099,14 +1099,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.2.0"
-  serverpod_lints:
-    dependency: transitive
-    description:
-      name: serverpod_lints
-      sha256: "6e23633df1a0100a46a0fdfd3874a2cecea900f705a4f12d99c4dfb5baf098b7"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.0"
   serverpod_logging:
     dependency: transitive
     description:
@@ -1128,14 +1120,6 @@ packages:
     description:
       name: serverpod_shared
       sha256: f3c52d5dcf27ecff08b8ae6c3ca616a7a05dd295f142c5f16804f078722a1207
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.0"
-  serverpod_test:
-    dependency: transitive
-    description:
-      name: serverpod_test
-      sha256: "8b72fe76dbc4f1e2aa1f724c70db33d20e68ca091a7477fa711e4989ef593ca1"
       url: "https://pub.dev"
     source: hosted
     version: "4.2.0"

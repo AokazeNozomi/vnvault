@@ -104,4 +104,126 @@ void main() {
     });
     await expectLater(PacketPlayer.open(), throwsA(isA<PlatformException>()));
   });
+
+  test('serializes rapid close and reopen without hitting busy', () async {
+    final calls = <String>[];
+    final closeGate = Completer<void>();
+    var active = false;
+    var nextId = 1;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'open') {
+        if (active) throw PlatformException(code: 'busy');
+        active = true;
+        return {'id': nextId++, 'texture': 1, 'decoder': 'vah264dec'};
+      }
+      if (call.method == 'close') {
+        await closeGate.future;
+        active = false;
+        return null;
+      }
+      throw MissingPluginException();
+    });
+
+    final first = await PacketPlayer.open();
+    final closing = first.close();
+    final reopening = PacketPlayer.open();
+    await pumpEventQueue();
+    expect(calls, ['open', 'close']);
+    closeGate.complete();
+    await closing;
+    final second = await reopening;
+    expect(calls, ['open', 'close', 'open']);
+    await second.close();
+  });
+
+  test('reopen during pending open waits for the cancelled close', () async {
+    final calls = <String>[];
+    final firstOpen = Completer<Map<String, Object>>();
+    var active = false;
+    var nextId = 1;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'open') {
+        if (active) throw PlatformException(code: 'busy');
+        active = true;
+        if (nextId == 1) {
+          nextId++;
+          return firstOpen.future;
+        }
+        return {'id': nextId++, 'texture': 2, 'decoder': 'vah264dec'};
+      }
+      if (call.method == 'close') {
+        active = false;
+        return null;
+      }
+      throw MissingPluginException();
+    });
+
+    final pendingFirst = PacketPlayer.open().then((player) async {
+      await player.close();
+    });
+    final pendingSecond = PacketPlayer.open();
+    await pumpEventQueue();
+    expect(calls, ['open']);
+    firstOpen.complete({'id': 1, 'texture': 1, 'decoder': 'vah264dec'});
+    await pendingFirst;
+    final second = await pendingSecond;
+    expect(calls, ['open', 'close', 'open']);
+    await second.close();
+  });
+
+  test('a failed open does not poison subsequent opens', () async {
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') {
+        attempts++;
+        if (attempts == 1) throw PlatformException(code: 'gstreamer');
+        return {'id': 9, 'texture': 3, 'decoder': 'vah264dec'};
+      }
+      if (call.method == 'close') return null;
+      throw MissingPluginException();
+    });
+
+    await expectLater(PacketPlayer.open(), throwsA(isA<PlatformException>()));
+    final player = await PacketPlayer.open();
+    expect(player.textureId, 3);
+    await player.close();
+  });
+
+  testWidgets('didUpdateWidget asserts on key-replacement invariant', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') return Completer<Map<String, Object>>().future;
+      if (call.method == 'close') return null;
+      throw MissingPluginException();
+    });
+    final endpoint = Uri.parse('https://invalid.example');
+    await tester.pumpWidget(
+      SelkiesPlayer(
+        endpoint: endpoint,
+        auth: SelkiesTokenAuth('same-token'),
+        onDisconnected: (_) {},
+      ),
+    );
+    // Rebuilding with a new SelkiesTokenAuth holding the same token passes.
+    await tester.pumpWidget(
+      SelkiesPlayer(
+        endpoint: endpoint,
+        auth: SelkiesTokenAuth('same-token'),
+        onDisconnected: (_) {},
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    // Changing credentials without a new Key fails the debug assertion.
+    await tester.pumpWidget(
+      SelkiesPlayer(
+        endpoint: endpoint,
+        auth: SelkiesTokenAuth('other-token'),
+        onDisconnected: (_) {},
+      ),
+    );
+    expect(tester.takeException(), isA<AssertionError>());
+  });
 }

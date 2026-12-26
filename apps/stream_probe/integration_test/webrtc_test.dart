@@ -41,14 +41,19 @@ Future<void> _attach(
     frameRate: rate,
   );
   final samples = <PlaybackSample>[];
+  final user = Platform.environment['SELKIES_USER'] ?? '';
+  final password = Platform.environment['SELKIES_PASSWORD'] ?? '';
+  final auth = token.isNotEmpty
+      ? SelkiesTokenAuth(token)
+      : (user.isNotEmpty || password.isNotEmpty)
+      ? SelkiesBasicAuth(username: user, password: password)
+      : const SelkiesAnonymousAuth();
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
       child: SelkiesPlayer(
         endpoint: endpoint,
-        username: Platform.environment['SELKIES_USER'] ?? '',
-        password: Platform.environment['SELKIES_PASSWORD'] ?? '',
-        token: token,
+        auth: auth,
         webRtc: true,
         frameRate: rate,
         audio: audio,
@@ -74,12 +79,12 @@ Future<void> _attach(
   // Assert outside the periodic callback while no tester pump is active.
   expect(samples.length, greaterThanOrEqualTo(3));
   for (final sample in samples) {
-    expect(sample.webRtc, isTrue);
+    expect(sample, isA<WebRtcPlaybackSample>());
     expect(sample.width, greaterThan(0));
     expect(sample.height, greaterThan(0));
   }
   expect(find.byType(RemoteInput), findsOneWidget);
-  final session = tester.widget<RemoteInput>(find.byType(RemoteInput)).session;
+  final session = tester.widget<RemoteInput>(find.byType(RemoteInput)).controls;
   expect(session.hasInput, isTrue);
   final gesture = await tester.startGesture(
     tester.getCenter(find.byType(RemoteInput)),

@@ -1,5 +1,8 @@
 import 'dart:async';
-import 'dart:math';
+
+import 'package:vnvault_client/validation.dart';
+
+import '../random_token.dart';
 
 typedef Purchase = ({String store, String product, String snapshot});
 typedef Receipt = ({String digest, int bytes});
@@ -20,13 +23,7 @@ enum _State {
   retried,
 }
 
-String _newId() {
-  final random = Random.secure();
-  return List.generate(
-    16,
-    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
-}
+String _newId() => randomHexToken(16);
 
 class DownloadJob {
   DownloadJob._(this.purchase);
@@ -77,7 +74,6 @@ class DownloadQueue {
   bool _running = false;
   static const _limit = 100;
   static final _store = RegExp(r'^store-[a-z][a-z0-9-]{0,53}$');
-  static final _digest = RegExp(r'^[a-f0-9]{64}$');
 
   Iterable<Map<String, Object>> get jobs =>
       _jobs.reversed.map((j) => j.toJson());
@@ -92,7 +88,7 @@ class DownloadQueue {
   ) {
     final pending = _jobs.where((j) => !j._result.isCompleted);
     if (!_store.hasMatch(store) ||
-        !_digest.hasMatch(snapshot) ||
+        !isSha256Hex(snapshot) ||
         products.isEmpty ||
         products.length + pending.length > _limit ||
         products.toSet().length != products.length ||

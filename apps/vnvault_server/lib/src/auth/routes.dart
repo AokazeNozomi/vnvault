@@ -1,12 +1,18 @@
-part of '../access.dart';
+import 'dart:convert';
 
-class _AuthRoutes extends Route {
-  _AuthRoutes(this.access) : super(methods: const {Method.get, Method.post});
+import 'package:serverpod/serverpod.dart';
+
+import '../random_token.dart';
+import 'access.dart';
+import 'store.dart';
+
+class AuthRoutes extends Route {
+  AuthRoutes(this.access) : super(methods: const {Method.get, Method.post});
   final LibraryAccess access;
 
   String cookie(String name, String value, {int seconds = 43200}) =>
       '$name=$value; Path=/; Max-Age=$seconds; HttpOnly; SameSite=Lax'
-      '${access._secure ? '; Secure' : ''}';
+      '${access.isSecure ? '; Secure' : ''}';
 
   Response _json(
     Map<String, Object?> value, {
@@ -32,35 +38,35 @@ class _AuthRoutes extends Route {
   @override
   Future<Response> handleCall(Session session, Request request) async {
     try {
-      if (!access.browserEnabled || !access._ready) return Response(404);
-      if (access._machineToken(request) != null) {
+      if (!access.browserEnabled || !access.isReady) return Response(404);
+      if (access.machineToken(request) != null) {
         final valid = await access.authorize(session, request);
         return Response(valid == null ? 401 : 403);
       }
       final path = request.url.path;
-      final store = _Store(session, access.policyId);
-      final old = _cookie(request, access._sessionName);
-      final oidc = access._oidc;
+      final store = AuthStore(session, access.policyId);
+      final old = authCookie(request, access.sessionCookieName);
+      final oidc = access.oidc;
       if (request.method == Method.get && oidc != null) {
         if (path == '/auth/oidc/login') {
-          final binding = _random();
+          final binding = randomBase64UrlToken();
           final url = await oidc.start(store, binding);
           return _redirect(url, [
-            cookie(access._bindingName, binding, seconds: 300),
+            cookie(access.bindingCookieName, binding, seconds: 300),
           ]);
         }
         if (path == '/auth/oidc/callback') {
-          final binding = _cookie(request, access._bindingName);
+          final binding = authCookie(request, access.bindingCookieName);
           if (binding == null) return Response(401);
           final identity = await oidc.complete(
             store,
             binding,
             request.url.queryParametersAll,
           );
-          final granted = _identityScopes(
+          final granted = identityScopes(
             identity.groups,
-            access._allowed,
-            access._admins,
+            access.allowedGroups,
+            access.adminGroups,
           );
           await store.logout(old);
           final credential = await store.issue(
@@ -69,8 +75,8 @@ class _AuthRoutes extends Route {
             granted,
           );
           return _redirect(access.origin.resolve('/'), [
-            cookie(access._sessionName, credential.token),
-            cookie(access._bindingName, '', seconds: 0),
+            cookie(access.sessionCookieName, credential.token),
+            cookie(access.bindingCookieName, '', seconds: 0),
           ]);
         }
       }
@@ -103,7 +109,7 @@ class _AuthRoutes extends Route {
       if (data is! Map<String, dynamic>) return Response(400);
       String field(String key) {
         final value = data[key];
-        if (value is! String || value.isEmpty) throw const _Reject(400);
+        if (value is! String || value.isEmpty) throw const AuthReject(400);
         return value;
       }
 
@@ -112,7 +118,7 @@ class _AuthRoutes extends Route {
         final redirect = await oidc?.logout();
         return _json(
           {'ok': true, if (redirect != null) 'redirect': redirect.toString()},
-          cookies: [cookie(access._sessionName, '', seconds: 0)],
+          cookies: [cookie(access.sessionCookieName, '', seconds: 0)],
         );
       }
       if (access.mode == 'local' &&
@@ -145,12 +151,12 @@ class _AuthRoutes extends Route {
         final issued = await store.issue(
           owner,
           access.mode,
-          _adminScopes,
+          adminScopes,
           verifiedHash: hash,
         );
         return _json(
           {'ok': true},
-          cookies: [cookie(access._sessionName, issued.token)],
+          cookies: [cookie(access.sessionCookieName, issued.token)],
         );
       }
       if (identity == null || !admin) {
@@ -166,7 +172,7 @@ class _AuthRoutes extends Route {
             requested.any(
               (s) =>
                   s is! String ||
-                  !(s == 'host.agent' || _adminScopes.contains(s)),
+                  !(s == 'host.agent' || adminScopes.contains(s)),
             )) {
           return Response(400);
         }
@@ -177,7 +183,7 @@ class _AuthRoutes extends Route {
         final issued = await store.issue(
           identity.userIdentifier,
           access.mode,
-          scopes.contains('admin') ? _adminScopes : scopes,
+          scopes.contains('admin') ? adminScopes : scopes,
           name: label,
           parentSession: identity.authId,
         );
@@ -188,7 +194,7 @@ class _AuthRoutes extends Route {
         return _json({'ok': true});
       }
       return Response(404);
-    } on _Reject catch (e) {
+    } on AuthReject catch (e) {
       return Response(e.status);
     } on MaxBodySizeExceeded {
       return Response(413);

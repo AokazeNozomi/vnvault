@@ -14,21 +14,57 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'save_recovery.dart';
 import 'src/save_paths.dart';
+import 'src/save_recovery.dart';
 import 'src/saves/ludusavi_rules.dart';
 import 'src/saves/save_archive.dart';
+import 'src/saves/save_scanner.dart';
+import 'src/saves/save_transaction.dart';
 import 'src/storage_paths.dart';
+import 'validation.dart';
 import 'vnvault_client.dart';
 
-export 'save_recovery.dart' show SaveRecoveryRequired;
-export 'src/saves/ludusavi_rules.dart'
-    show LudusaviRules, ludusaviRules, ludusaviSaveDirectories;
+export 'src/save_recovery.dart' show SaveRecoveryRequired;
+export 'src/saves/ludusavi_rules.dart' show LudusaviRules;
 export 'src/saves/save_archive.dart' show SaveConflict, SaveSnapshot;
-export 'src/saves/windows_registry.dart' show SaveRegistry;
+export 'src/saves/save_registry.dart' show SaveRegistry;
+export 'src/saves/save_scanner.dart' show ludusaviRules;
 
 typedef SaveRequest = Future<String> Function(int id, String request);
 typedef _Version = ({String id, String digest});
+
+/// Configuration for a [SaveSync] session.
+final class SaveSyncConfig {
+  const SaveSyncConfig({
+    this.prefix,
+    this.windowsProfile,
+    this.title,
+    this.wineUser = 'steamuser',
+    this.stateDirectory,
+    this.trustedMount,
+    this.verifyStorage,
+    this.verifyCleanup,
+    this.profile,
+    this.extraDirectories = const [],
+    this.packagedFiles = const {},
+    this.locations = const {},
+    this.rules,
+  });
+
+  final String? prefix;
+  final String? windowsProfile;
+  final String? title;
+  final String wineUser;
+  final String? stateDirectory;
+  final Directory? trustedMount;
+  final Future<void> Function()? verifyStorage;
+  final Future<void> Function()? verifyCleanup;
+  final String? profile;
+  final List<String> extraDirectories;
+  final Set<String> packagedFiles;
+  final Map<String, String> locations;
+  final LudusaviRules? rules;
+}
 
 /// Create once per game session. Keep stateDirectory on the same side of the
 /// privacy boundary as the game. Use a distinct profile for each account.
@@ -39,91 +75,66 @@ final class SaveSync {
     Client client,
     int id,
     String gameDirectory, {
-    String? prefix,
-    String? windowsProfile,
-    String? title,
-    String wineUser = 'steamuser',
-    String? stateDirectory,
-    Directory? trustedMount,
-    Future<void> Function()? verifyStorage,
-    Future<void> Function()? verifyCleanup,
-    String? profile,
-    List<String> extraDirectories = const [],
-    Set<String> packagedFiles = const {},
-    Map<String, String> locations = const {},
-    LudusaviRules? rules,
+    SaveSyncConfig config = const SaveSyncConfig(),
   }) : this.withRequest(
          (game, body) => client.save.sync(game, body),
          id,
          gameDirectory,
-         stateDirectory: stateDirectory,
-         trustedMount: trustedMount,
-         verifyStorage: verifyStorage,
-         verifyCleanup: verifyCleanup,
-         profile: '${client.host}|${profile ?? "default"}',
-         extraDirectories: extraDirectories,
-         packagedFiles: packagedFiles,
-         locations: locations,
-         rules: rules,
-         prefix: prefix,
-         windowsProfile: windowsProfile,
-         title: title,
-         wineUser: wineUser,
+         config: SaveSyncConfig(
+           prefix: config.prefix,
+           windowsProfile: config.windowsProfile,
+           title: config.title,
+           wineUser: config.wineUser,
+           stateDirectory: config.stateDirectory,
+           trustedMount: config.trustedMount,
+           verifyStorage: config.verifyStorage,
+           verifyCleanup: config.verifyCleanup,
+           profile: '${client.host}|${config.profile ?? "default"}',
+           extraDirectories: config.extraDirectories,
+           packagedFiles: config.packagedFiles,
+           locations: config.locations,
+           rules: config.rules,
+         ),
        );
 
   SaveSync.withRequest(
     this._send,
     this.id,
     String gameDirectory, {
-    String? prefix,
-    String? windowsProfile,
-    String? title,
-    String wineUser = 'steamuser',
-    String? stateDirectory,
-    Directory? trustedMount,
-    Future<void> Function()? verifyStorage,
-    Future<void> Function()? verifyCleanup,
-    String profile = 'default',
-    List<String> extraDirectories = const [],
-    Set<String> packagedFiles = const {},
-    Map<String, String> locations = const {},
-    LudusaviRules? rules,
+    SaveSyncConfig config = const SaveSyncConfig(),
   }) : _paths = StoragePaths(
-         trustedMount,
-         verifyStorage: verifyStorage,
-         verifyCleanup: verifyCleanup,
+         config.trustedMount,
+         verifyStorage: config.verifyStorage,
+         verifyCleanup: config.verifyCleanup,
        ),
-       _windowsProfile =
-           windowsProfile ??
-           (rules == null ? null : ludusaviRuleWindowsProfile(rules)),
+       _windowsProfile = config.windowsProfile ?? config.rules?.windowsProfile,
        _game = p.normalize(p.absolute(gameDirectory)),
-       _packaged = PackagedFiles(gameDirectory, packagedFiles),
-       _rules = rules,
+       _packaged = PackagedFiles(gameDirectory, config.packagedFiles),
+       _rules = config.rules,
        _state = File(
          p.join(
-           p.absolute(stateDirectory ?? p.join(gameDirectory, '.vnvault-sync')),
-           '${sha256.convert(utf8.encode(jsonEncode([profile, id])))}.json',
+           p.absolute(
+             config.stateDirectory ?? p.join(gameDirectory, '.vnvault-sync'),
+           ),
+           '${sha256.convert(utf8.encode(jsonEncode([config.profile ?? 'default', id])))}.json',
          ),
        ),
-       _extra = Map.of(locations) {
+       _extra = Map.of(config.locations) {
     if (id < 1) throw ArgumentError('Invalid game ID');
     final redirected = _windowsProfile;
-    final ruleProfile = rules == null
-        ? null
-        : ludusaviRuleWindowsProfile(rules);
+    final rules = _rules;
+    final ruleProfile = rules?.windowsProfile;
     if (redirected != null &&
         (!_paths.mounted ||
-            prefix != null ||
+            config.prefix != null ||
             !_paths.contains(redirected) ||
             ruleProfile != null && !p.equals(ruleProfile, redirected))) {
       throw ArgumentError('Expected a private Windows profile on the mount');
     }
-    if (_paths.mounted &&
-        rules != null &&
-        ludusaviRuleRegistry(rules).isNotEmpty) {
+    if (_paths.mounted && rules != null && rules.registry.isNotEmpty) {
       throw UnsupportedError('Private saves cannot access the registry');
     }
-    for (final directory in extraDirectories) {
+    for (final directory in config.extraDirectories) {
       final parts = p.split(directory);
       if (parts.isEmpty || p.isAbsolute(directory)) {
         throw ArgumentError('Expected a game-relative directory');
@@ -136,16 +147,21 @@ final class SaveSync {
         directory,
       );
     }
-    if (rules != null && !p.equals(_game, ludusaviRuleGame(rules))) {
+    if (rules != null && !p.equals(_game, rules.game)) {
       throw ArgumentError('Ludusavi rules belong to another installation');
     }
+    final title = config.title;
     if (rules == null &&
         title != null &&
         isValidSaveSegment(title) &&
-        (prefix != null ||
+        (config.prefix != null ||
             redirected != null ||
             Platform.isWindows && !_paths.mounted)) {
-      final roots = windowsSaveRoots(prefix, wineUser, redirected);
+      final roots = windowsSaveRoots(
+        config.prefix,
+        config.wineUser,
+        redirected,
+      );
       for (final entry in roots.entries) {
         _extra.putIfAbsent(
           'win-${entry.key}',
@@ -166,6 +182,17 @@ final class SaveSync {
   final LudusaviRules? _rules;
   _Version? _launched;
   bool _started = false;
+  bool _busy = false;
+
+  Future<T> _runExclusive<T>(Future<T> Function() action) async {
+    if (_busy) throw StateError('Save operation already in progress');
+    _busy = true;
+    try {
+      return await action();
+    } finally {
+      _busy = false;
+    }
+  }
 
   Future<Map<String, dynamic>> _request(Map<String, Object?> input) async {
     final result =
@@ -207,8 +234,7 @@ final class SaveSync {
       id: marker['id'] as String,
       digest: marker['digest'] as String,
     );
-    if (!saveHashPattern.hasMatch(version.id) ||
-        !saveHashPattern.hasMatch(version.digest)) {
+    if (!isSha256Hex(version.id) || !isSha256Hex(version.digest)) {
       throw const FormatException('Invalid local save marker');
     }
     return version;
@@ -261,7 +287,7 @@ final class SaveSync {
       'parent': parent,
     });
     final revision = start['id'] as String;
-    if (!saveHashPattern.hasMatch(revision)) {
+    if (!isSha256Hex(revision)) {
       throw const FormatException('Invalid save revision');
     }
     for (var at = 0; at < archive.data.length; at += saveChunkSize) {
@@ -308,13 +334,13 @@ final class SaveSync {
     return SaveArchive.unpack(data, snapshot.files);
   }
 
-  Future<SaveSnapshot?> beforeLaunch() async {
+  Future<SaveSnapshot?> beforeLaunch() => _runExclusive(() async {
     if (_started) throw StateError('A game session is already open');
     final base = await _base();
     final snapshots = await history();
     final remote = snapshots.where((s) => s.current).firstOrNull;
     final roots = await _locations();
-    final local = await SaveArchive.read(roots);
+    final local = await readSaveArchive(roots);
     SaveSnapshot? selected;
     if (remote == null) {
       if (local != null) selected = await _mark(await _upload(local, null));
@@ -322,7 +348,7 @@ final class SaveSync {
       selected = await _mark(remote);
     } else if (local == null || local.digest == base?.digest) {
       final incoming = await _download(remote);
-      await replaceSaves(roots, local, incoming);
+      await SaveTransaction(roots, local, incoming).execute();
       selected = await _mark(remote);
     } else {
       // Retrying the same unresolved conflict must not consume more quota.
@@ -339,43 +365,49 @@ final class SaveSync {
         : (id: selected.id, digest: selected.digest);
     _started = true;
     return selected;
-  }
+  });
 
   /// Keep the starting revision even if another process updates the marker.
-  Future<SaveSnapshot?> afterExit() async {
+  Future<SaveSnapshot?> afterExit() => _runExclusive(() async {
     if (!_started) {
       throw StateError('Call beforeLaunch before recording a save');
     }
     _started = false;
-    final local = await SaveArchive.read(await _locations());
+    final local = await readSaveArchive(await _locations());
     if (local == null || local.digest == _launched?.digest) return null;
     return _mark(await _upload(local, _launched?.id));
-  }
+  });
 
-  Future<SaveSnapshot> keepLocal({List<SaveSnapshot>? reviewedHistory}) async {
-    if (_started) throw StateError('Close the game before resolving a save');
-    final all = await _checkedHistory(reviewedHistory);
-    final remote = all.where((s) => s.current).firstOrNull;
-    final local = await SaveArchive.read(await _locations());
-    if (local == null) throw StateError('No local saves');
-    if (remote != null && local.digest == remote.digest) return _mark(remote);
-    return _mark(await _upload(local, remote?.id));
-  }
+  Future<SaveSnapshot> keepLocal({List<SaveSnapshot>? reviewedHistory}) =>
+      _runExclusive(() async {
+        if (_started) {
+          throw StateError('Close the game before resolving a save');
+        }
+        final all = await _checkedHistory(reviewedHistory);
+        final remote = all.where((s) => s.current).firstOrNull;
+        final local = await readSaveArchive(await _locations());
+        if (local == null) throw StateError('No local saves');
+        if (remote != null && local.digest == remote.digest) {
+          return _mark(remote);
+        }
+        return _mark(await _upload(local, remote?.id));
+      });
 
   /// Promote a prior snapshot as a new version. Preserve divergent local
   /// data as a separate branch before replacing any files on disk.
   Future<SaveSnapshot> restore(
     String revision, {
     List<SaveSnapshot>? reviewedHistory,
-  }) async {
+  }) => _runExclusive(() async {
     if (_started) throw StateError('Close the game before restoring a save');
     final all = await _checkedHistory(reviewedHistory);
     final head = all.singleWhere((s) => s.current);
     final source = all.singleWhere((s) => s.id == revision);
     final roots = await _locations();
     final incoming = await _download(source);
-    incoming.validate(roots);
-    final local = await SaveArchive.read(roots);
+    await roots.resolveExactKinds();
+    roots.validateArchive(incoming);
+    final local = await readSaveArchive(roots);
     if (local != null && !all.any((s) => s.digest == local.digest)) {
       await _upload(local, null);
     }
@@ -384,9 +416,9 @@ final class SaveSync {
     if (source.current) await _checkedHistory(all);
     final selected = source.current ? head : await _upload(incoming, head.id);
     if (!selected.current) throw SaveConflict(preserved: selected);
-    await replaceSaves(roots, local, incoming);
+    await SaveTransaction(roots, local, incoming).execute();
     return _mark(selected);
-  }
+  });
 
   /// Check only the state location for a pending restore. Safe for offline
   /// launch and updates even when automatic synchronization is disabled.
@@ -460,7 +492,7 @@ final class SaveSync {
     };
     final rules = _rules;
     if (rules != null) {
-      for (final rule in ludusaviRuleFiles(rules).entries) {
+      for (final rule in rules.files.entries) {
         if (embeddedOnly &&
             !p.equals(_game, rule.value.path) &&
             !p.isWithin(_game, rule.value.path)) {
@@ -475,8 +507,8 @@ final class SaveSync {
     }
     return SaveLocations(
       files,
-      rules == null ? const {} : ludusaviRuleRegistry(rules),
-      rules == null ? null : ludusaviRuleStore(rules),
+      rules?.registry ?? const {},
+      rules?.store,
       _state.path,
       _packaged,
       _paths,

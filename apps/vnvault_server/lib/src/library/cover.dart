@@ -4,8 +4,10 @@ import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 
 import '../extensions/extensions.dart';
+import '../extensions/manifest.dart';
 import '../extensions/transport.dart';
 import '../generated/protocol.dart';
+import '../random_token.dart';
 
 typedef CoverFields = Map<String, dynamic>;
 typedef CoverLookup = Future<Map<String, dynamic>> Function(String id);
@@ -66,7 +68,7 @@ class CoverReview {
   ) async {
     if (item['sexual'] != 0) throw StateError('Unrated artwork');
     final source = Uri.parse(item['thumbnail'] as String);
-    ProviderTransport.allow(source, _hosts);
+    validateAllowedHttpsOrigin(source, _hosts);
     if (source.hasQuery ||
         source.path.length > 512 ||
         !source.path.startsWith('/thumb/')) {
@@ -131,19 +133,29 @@ String combineCover(String payload, CoverFields? cover) {
 Future<CoverFields> reviewCover(
   Session session,
   String action,
-  CoverFields request,
-) async {
+  CoverFields request, {
+  Future<LibraryEntry?> Function(Session session, int id)? findEntry,
+  Future<CoverFields?> Function(Session session, int id)? readOldCover,
+  CoverReview? coverReview,
+  bool? standardOnlyOverride,
+}) async {
   final id = request['id'] as int;
-  if (await LibraryEntry.db.findById(session, id) == null) {
+  final lookupEntry =
+      findEntry ?? ((s, entryId) => LibraryEntry.db.findById(s, entryId));
+  final readExisting = readOldCover ?? ((s, entryId) => readCover(s, entryId));
+  if (await lookupEntry(session, id) == null) {
     throw StateError('Title unavailable');
   }
-  final registry = Extensions.instance;
-  final review = CoverReview(
-    lookup: (game) =>
-        registry.invoke('metadata-steamgriddb', 'details', {'id': game}),
-    transport: ProviderTransport(),
-    standardOnly: registry.standardOnly,
-  );
+  final registry = coverReview == null ? Extensions.instance : null;
+  final standardOnly = standardOnlyOverride ?? registry!.standardOnly;
+  final review =
+      coverReview ??
+      CoverReview(
+        lookup: (game) =>
+            registry!.invoke('metadata-steamgriddb', 'details', {'id': game}),
+        transport: ProviderTransport(),
+        standardOnly: standardOnly,
+      );
   CoverFields? selection;
   if (action != 'removeCover') {
     final preview = await review.preview(
@@ -153,7 +165,12 @@ Future<CoverFields> reviewCover(
       allowSkip: action == 'previewCover',
     );
     if (action == 'previewCover') {
-      return {...preview, 'standardOnly': registry.standardOnly};
+      final old = await readExisting(session, id);
+      return {
+        ...preview,
+        'standardOnly': standardOnly,
+        'version': old?['version'],
+      };
     }
     if (action != 'saveCover') throw ArgumentError('Invalid cover action');
     selection = review.approve(preview, request);
@@ -178,7 +195,7 @@ Future<CoverFields> reviewCover(
       );
     } else {
       final now = DateTime.now().toUtc();
-      final version = now.toIso8601String();
+      final version = randomHexToken(16);
       await MetadataRecord.db.upsert(
         session,
         [

@@ -1,0 +1,19 @@
+{
+  "subtitle": "Only enable permissions this device needs. Revoking a key removes its access.",
+  "newKey": "Create key",
+  "empty": "No API keys issued.",
+  "revoke": "Revoke",
+  "revokeTitle": "Revoke key",
+  "revokeWarning": "Revoke access for $name? This cannot be undone.",
+  "saveKey": "Save your key",
+  "nameLabel": "Device or integration name",
+  "secretHelp": "Store this credential securely. It will disappear when you close this window.",
+  "copy": "Copy to clipboard",
+  "copied": "Copied",
+  "permRead": "Browse titles",
+  "permDownload": "Download files",
+  "permSaves": "Manage saves",
+  "permSessions": "Control sessions",
+  "permAdmin": "Administer server (all user permissions)",
+  "permHost": "Run streaming host (exclusive)"
+}

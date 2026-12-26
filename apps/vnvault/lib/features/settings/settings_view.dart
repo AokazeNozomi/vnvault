@@ -1,21 +1,61 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/glass_controls.dart';
+import '../../core/preferences.dart';
 import '../../i18n/strings.g.dart';
+import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
 import 'settings_controller.dart';
 
-class SettingsView extends ConsumerWidget {
+class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({super.key, required this.onDisconnect});
   final Future<void> Function() onDisconnect;
   static const _revision = String.fromEnvironment('VNV_REVISION');
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends ConsumerState<SettingsView> {
+  static const _protonDebounceDuration = Duration(milliseconds: 400);
+  Timer? _protonTimer;
+  String? _pendingProtonPath;
+  Future<void> Function(Preferences Function(Preferences current))?
+  _pendingUpdate;
+
+  void _scheduleProtonPath(String raw) {
+    final path = raw.trim();
+    final update = ref.read(settingsProvider.notifier).update;
+    _pendingProtonPath = path;
+    _pendingUpdate = update;
+    _protonTimer?.cancel();
+    _protonTimer = Timer(_protonDebounceDuration, _flushProtonPath);
+  }
+
+  void _flushProtonPath() {
+    _protonTimer?.cancel();
+    _protonTimer = null;
+    final path = _pendingProtonPath;
+    final update = _pendingUpdate;
+    _pendingProtonPath = null;
+    _pendingUpdate = null;
+    if (path != null && update != null) {
+      unawaited(update((current) => current.copyWith(protonPath: path)));
+    }
+  }
+
+  @override
+  void dispose() {
+    _flushProtonPath();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final p = ref.watch(settingsProvider);
     final update = ref.read(settingsProvider.notifier).update;
     final server = ref.read(connectionProvider);
@@ -56,11 +96,11 @@ class SettingsView extends ConsumerWidget {
                 context.t.settings,
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
-              if (RegExp(r'^[0-9a-f]{40}$').hasMatch(_revision))
+              if (RegExp(r'^[0-9a-f]{40}$').hasMatch(SettingsView._revision))
                 Tooltip(
-                  message: _revision,
+                  message: SettingsView._revision,
                   child: Text(
-                    'VNVault · ${_revision.substring(0, 12)}',
+                    'VNVault · ${SettingsView._revision.substring(0, 12)}',
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
                 ),
@@ -81,7 +121,7 @@ class SettingsView extends ConsumerWidget {
                 surfaceStyle: GlassSurfaceStyle.solid,
                 height: 36,
                 label: context.t.disconnect,
-                onPressed: onDisconnect,
+                onPressed: widget.onDisconnect,
               ),
             ),
           ],
@@ -192,9 +232,7 @@ class SettingsView extends ConsumerWidget {
                       decoration: InputDecoration(
                         labelText: context.t.protonPath,
                       ),
-                      onChanged: (path) => update(
-                        (current) => current.copyWith(protonPath: path.trim()),
-                      ),
+                      onChanged: _scheduleProtonPath,
                     ),
                   ),
               ],

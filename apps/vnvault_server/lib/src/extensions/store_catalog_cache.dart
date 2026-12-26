@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 
 import 'runner.dart';
 import 'secret_store.dart';
+import 'store_policy.dart';
 
 class StoreCatalogCache {
   StoreCatalogCache({required this.secrets, required this.standardOnly});
@@ -27,7 +28,7 @@ class StoreCatalogCache {
   Future<Json> loadOrRefresh(
     Json data,
     bool refresh,
-    Object page, {
+    Object? page, {
     required Future<Json> Function(String operation, Json input) run,
     String? requireProduct,
   }) async {
@@ -72,10 +73,10 @@ class StoreCatalogCache {
         if (response['more'] == false) break;
         // itch.io permits multiple keys per game and paginates until an
         // empty page. A short or duplicate-only page can precede new keys.
-        final ownedKeys = data['repository'] == 'bundled' && id == 'store-itch';
+        final policy = BundledStorePolicy.of(data);
+        final ownedKeys = policy?.allowsEmptyDuplicatePages ?? false;
         final filteredPage =
-            data['repository'] == 'bundled' &&
-            id == 'store-gog' &&
+            (policy?.allowsEmptyFilteredPages ?? false) &&
             standardOnly &&
             batch.isEmpty;
         if (response['more'] != true ||

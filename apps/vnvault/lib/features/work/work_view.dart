@@ -54,7 +54,11 @@ class WorkView extends ConsumerWidget {
                                 IconButton(
                                   tooltip: context.t.retry,
                                   icon: const Icon(Icons.replay),
-                                  onPressed: () => transfers.enqueue(task),
+                                  onPressed: () => transfers.enqueue(
+                                    entry: task.entry,
+                                    title: task.title,
+                                    patch: task.patch,
+                                  ),
                                 ),
                               IconButton(
                                 tooltip: context.t.cancel,

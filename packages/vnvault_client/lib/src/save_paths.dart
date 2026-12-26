@@ -5,7 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import '../save_recovery.dart';
+import 'save_recovery.dart';
 import 'storage_paths.dart';
 
 /// Shared policy for imported snapshots and player files carried into a build.

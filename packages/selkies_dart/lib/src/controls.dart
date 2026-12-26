@@ -1,4 +1,4 @@
-part of '../selkies_dart.dart';
+import 'dart:convert';
 
 /// Shared keyboard, mouse and standard controller wire protocol.
 final class SelkiesControls {

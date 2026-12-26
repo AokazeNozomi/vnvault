@@ -47,9 +47,9 @@ class _RemoteViewState extends State<RemoteView> {
       _player = SelkiesPlayer(
         key: UniqueKey(),
         endpoint: uri,
-        username: _token ? '' : user,
-        password: _token ? '' : password,
-        token: _token ? password : '',
+        auth: _token
+            ? SelkiesTokenAuth(password)
+            : SelkiesBasicAuth(username: user, password: password),
         audio: _audio,
         webRtc: _webRtc,
         frameRate: widget.frameRate,
@@ -157,7 +157,6 @@ class _RemoteViewState extends State<RemoteView> {
               children: [
                 TextField(
                   controller: _url,
-                  enabled: !_busy,
                   autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: 'WebSocket endpoint',
@@ -168,23 +167,19 @@ class _RemoteViewState extends State<RemoteView> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Use session token'),
                   value: _token,
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() {
-                          _secret.clear();
-                          _token = value;
-                        }),
+                  onChanged: (value) => setState(() {
+                    _secret.clear();
+                    _token = value;
+                  }),
                 ),
                 if (!_token)
                   TextField(
                     controller: _username,
-                    enabled: !_busy,
                     autocorrect: false,
                     decoration: const InputDecoration(labelText: 'Username'),
                   ),
                 TextField(
                   controller: _secret,
-                  enabled: !_busy,
                   obscureText: true,
                   autocorrect: false,
                   enableSuggestions: false,
@@ -198,9 +193,7 @@ class _RemoteViewState extends State<RemoteView> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Audio'),
                   value: _audio,
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() => _audio = value!),
+                  onChanged: (value) => setState(() => _audio = value!),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -214,9 +207,7 @@ class _RemoteViewState extends State<RemoteView> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Use software decoding'),
                     value: _software,
-                    onChanged: _busy
-                        ? null
-                        : (value) => setState(() => _software = value!),
+                    onChanged: (value) => setState(() => _software = value!),
                   ),
                 if (_status.isNotEmpty)
                   Padding(
@@ -226,10 +217,7 @@ class _RemoteViewState extends State<RemoteView> {
                       key: const ValueKey('playback-status'),
                     ),
                   ),
-                FilledButton(
-                  onPressed: _busy ? null : _connect,
-                  child: const Text('Connect'),
-                ),
+                FilledButton(onPressed: _connect, child: const Text('Connect')),
               ],
             ),
           ),

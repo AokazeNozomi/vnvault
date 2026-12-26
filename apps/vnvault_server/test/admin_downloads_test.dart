@@ -4,9 +4,20 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:serverpod/serverpod.dart' show Session;
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/admin/downloads.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
+import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/builds/safe_fs.dart';
+import 'package:vnvault_server/src/extensions/extensions.dart';
+import 'package:vnvault_server/src/extensions/runner.dart';
+import 'package:vnvault_server/src/play/broker.dart';
+
+class _FakeSession implements Session {
+  @override
+  Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
+}
 
 void main() {
   final snapshot = 'a' * 64;
@@ -450,5 +461,111 @@ void main() {
         );
       },
     );
+
+    test(
+      'rejects archive and recipe suffixes on patch directory promotion',
+      () async {
+        final staged = await stageBytes(id, makeZip({'game.exe': 'patched'}));
+        for (final badName in [
+          'patch.zip',
+          'patch.7z',
+          'patch.rar',
+          'patch.exe',
+          'patch.vvpatch',
+          'PATCH.ZIP',
+        ]) {
+          await expectLater(
+            inbox.promote(
+              id,
+              staged.sha,
+              staged.stamp,
+              destinationKind: 'patch',
+              targetName: badName,
+              entryFolder: 'Series/One',
+            ),
+            throwsFormatException,
+            reason: badName,
+          );
+        }
+      },
+    );
+
+    test(
+      'checkedPath throws PathNotFoundException for missing entries',
+      () async {
+        await expectLater(
+          checkedPath(root.path, 'does-not-exist', FileSystemEntityType.file),
+          throwsA(isA<PathNotFoundException>()),
+        );
+      },
+    );
+
+    test('AdminService guards STORE_INBOX without LIBRARY_ROOT and coordinates scans', () async {
+      expect(
+        () => AdminService.fromEnvironment({'STORE_INBOX': destination.path}),
+        throwsStateError,
+      );
+
+      final staged = await stageBytes(id, makeZip({'game.exe': 'MZ-game'}));
+      final scanStarted = Completer<void>();
+      final releaseScan = Completer<void>();
+      var scanCalls = 0;
+      var overlapping = 0;
+      var running = 0;
+
+      final service = AdminService(
+        libraryRoot: library,
+        inbox: inbox,
+        extensions: Extensions(
+          root: await Directory('${root.path}/ext').create(),
+          bundled: await Directory('${root.path}/bundled').create(),
+          worker: ExtensionWorker(''),
+        ),
+        broker: HostBroker('[]'),
+        storageFn: (_) async => {'bytes': 100, 'freeBytes': 50},
+        importLibraryFn: (_, _) async {
+          scanCalls++;
+          running++;
+          if (running > 1) overlapping++;
+          if (scanCalls == 1) {
+            scanStarted.complete();
+            await releaseScan.future;
+          }
+          running--;
+          return scanCalls;
+        },
+      );
+
+      final firstScan = service.execute(_FakeSession(), 'rescan', '{}');
+      await scanStarted.future;
+      await expectLater(
+        service.execute(_FakeSession(), 'rescan', '{}'),
+        throwsStateError,
+      );
+      final promoteFuture = service.execute(
+        _FakeSession(),
+        'promoteStaged',
+        jsonEncode({
+          'id': id,
+          'sha256': staged.sha,
+          'stamp': staged.stamp,
+          'destinationKind': 'game',
+          'targetName': 'PromotedGame',
+        }),
+      );
+      releaseScan.complete();
+      await firstScan;
+      final promoted = jsonDecode(await promoteFuture) as Map<String, dynamic>;
+      expect(promoted['ok'], isTrue);
+      expect(promoted['destination'], 'managed/PromotedGame');
+      expect(promoted['indexed'], 2);
+      expect(scanCalls, 2);
+      expect(overlapping, 0);
+
+      final overview = jsonDecode(
+        await service.execute(_FakeSession(), 'overview', '{}'),
+      ) as Map<String, dynamic>;
+      expect(overview['storage'], {'bytes': 100, 'freeBytes': 50});
+    });
   });
 }

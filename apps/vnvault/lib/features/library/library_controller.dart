@@ -12,6 +12,25 @@ part 'library_controller.g.dart';
 
 typedef Catalog = ({List<Novel> novels, bool refreshing, bool stale});
 
+bool _deepEquals(Object? a, Object? b) {
+  if (identical(a, b) || a == b) return true;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_deepEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      if (!b.containsKey(key) || !_deepEquals(a[key], b[key])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 @Riverpod(keepAlive: true)
 class Library extends _$Library {
   bool _running = false;
@@ -20,7 +39,8 @@ class Library extends _$Library {
   @override
   Future<Catalog> build() async {
     final server = ref.watch(connectionProvider);
-    final novels = await server.track(() => _read(server));
+    final database = ref.watch(libraryDatabaseProvider);
+    final novels = await server.track(() => _read(server, database));
     if (server.online) {
       Timer.run(() {
         if (ref.mounted) unawaited(refresh());
@@ -29,16 +49,44 @@ class Library extends _$Library {
     return (novels: novels, refreshing: false, stale: !server.online);
   }
 
-  Future<List<Novel>> _read(LibraryConnection server) async {
-    final titles = await server.database.all();
+  Future<List<Novel>> _read(
+    LibraryConnection server,
+    LibraryDatabase database, {
+    List<Novel> existing = const [],
+  }) async {
+    final byId = {for (final n in existing) n.id: n};
+    final titles = await database.all();
     final result = <Novel>[];
     for (final t in titles) {
       if (server.closed) break;
       final installed =
           GameRuntime.supported &&
           await server.installer.executable(t.entry) != null;
+      final decoded = Novel.decode(t.metadata);
+      final prior = byId[t.entry];
+      if (prior != null &&
+          prior.title == t.name &&
+          prior.folder == t.folder &&
+          prior.installed == installed &&
+          _deepEquals(prior.metadata, decoded)) {
+        result.add(prior);
+        continue;
+      }
+      final sameCover =
+          prior != null &&
+          _deepEquals(
+            prior.metadata['reviewedCover'],
+            decoded['reviewedCover'],
+          );
       result.add(
-        Novel(t.entry, t.name, t.folder, installed, Novel.decode(t.metadata)),
+        Novel(
+          t.entry,
+          t.name,
+          t.folder,
+          installed,
+          decoded,
+          cachedCover: sameCover ? prior.cachedCover : null,
+        ),
       );
     }
     return result;
@@ -49,6 +97,7 @@ class Library extends _$Library {
     bool metadataRefresh = false,
   }) async {
     final server = ref.read(connectionProvider);
+    final database = ref.read(libraryDatabaseProvider);
     final previous = state.asData?.value;
     if (previous == null || server.closed) return;
     if (_running) {
@@ -69,9 +118,7 @@ class Library extends _$Library {
           // Invalidate work started for the old match before taking a cache
           // snapshot. A late response must not overwrite a new catalog.
           _revision++;
-          final cached = {
-            for (final t in await server.database.all()) t.entry: t,
-          };
+          final cached = {for (final t in await database.all()) t.entry: t};
           final titles = <Title>[];
           while (!server.closed) {
             final page = await server.client.library.list(
@@ -114,10 +161,10 @@ class Library extends _$Library {
           }
           if (server.closed) return;
           _revision++;
-          await server.database.replaceTitles(titles);
+          await database.replaceTitles(titles);
           stale = false;
         }
-        final novels = await _read(server);
+        final novels = await _read(server, database, existing: previous.novels);
         if (!local && ref.mounted && server.online) {
           unawaited(
             _hydrate(novels.where((n) => missing.contains(n.id)), _revision),
@@ -165,6 +212,7 @@ class Library extends _$Library {
 
   Future<Fields> details(Novel novel) async {
     final server = ref.read(connectionProvider);
+    final database = ref.read(libraryDatabaseProvider);
     final revision = _revision;
     if (!server.online) return novel.metadata;
     return server.track(() async {
@@ -179,14 +227,28 @@ class Library extends _$Library {
       if (listed?.folder == novel.folder &&
           listed?.metadata['id'] == novel.metadata['id'] &&
           details['id'] == novel.metadata['id']) {
-        await server.database.updateMetadata(novel.id, json);
+        if (_deepEquals(listed!.metadata, details)) {
+          return listed.metadata;
+        }
+        await database.updateMetadata(novel.id, json);
         if (!ref.mounted || revision != _revision) return details;
         final catalog = state.asData?.value;
         if (catalog != null && ref.mounted) {
+          final sameCover = _deepEquals(
+            listed.metadata['reviewedCover'],
+            details['reviewedCover'],
+          );
           final titles = [
             for (final n in catalog.novels)
               if (n.id == novel.id)
-                Novel(n.id, n.title, n.folder, n.installed, details)
+                Novel(
+                  n.id,
+                  n.title,
+                  n.folder,
+                  n.installed,
+                  details,
+                  cachedCover: sameCover ? n.cachedCover : null,
+                )
               else
                 n,
           ];

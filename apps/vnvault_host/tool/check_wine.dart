@@ -2,29 +2,17 @@ import 'dart:io';
 
 import 'package:vnvault_client/linux_profile.dart';
 import 'package:vnvault_host/linux_game.dart';
-
-({int parent, String state})? _task(int id) {
-  try {
-    final stat = File('/proc/$id/stat').readAsStringSync();
-    final fields = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
-    return (parent: int.parse(fields[1]), state: fields[0]);
-  } on FileSystemException catch (error) {
-    if (error.osError?.errorCode == 2 || error.osError?.errorCode == 3) {
-      return null;
-    }
-    rethrow;
-  }
-}
+import 'package:vnvault_host/src/linux_proc.dart';
 
 /// Inspect the stopped tree independently of the supervisor's signal logic.
 Set<int> _verifyPaused(int leader) {
-  final worker = _task(leader)!.parent;
-  final tasks = <int, ({int parent, String state})>{};
+  final worker = readProcessStat('/proc/$leader')!.parent;
+  final tasks = <int, ProcessStat>{};
   for (final item in Directory('/proc').listSync(followLinks: false)) {
     final id = int.tryParse(item.path.split('/').last);
     if (id == null) continue;
-    final task = _task(id);
-    if (task != null && task.state != 'Z') tasks[id] = task;
+    final task = readProcessStat('/proc/$id');
+    if (task != null && !isProcessDead(task)) tasks[id] = task;
   }
   final tree = {worker};
   var size = 0;
@@ -96,7 +84,7 @@ Future<void> main(List<String> args) async {
         throw StateError('Editor process did not stop');
       }
       await game.resume();
-      if (_task(game.id)?.state == 'T') {
+      if (readProcessStat('/proc/${game.id}')?.state == 'T') {
         throw StateError('Wine editor did not resume');
       }
     } finally {
@@ -104,8 +92,8 @@ Future<void> main(List<String> args) async {
       await game.exitCode.timeout(const Duration(seconds: 5));
     }
     for (final id in paused) {
-      final task = _task(id);
-      if (task != null && task.state != 'Z') {
+      final task = readProcessStat('/proc/$id');
+      if (task != null && !isProcessDead(task)) {
         throw StateError('A Wine helper survived game shutdown');
       }
     }

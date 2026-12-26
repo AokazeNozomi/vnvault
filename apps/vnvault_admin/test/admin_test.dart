@@ -7,9 +7,19 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_admin/app/admin_app.dart';
-import 'package:vnvault_admin/core/admin.dart';
-import 'package:vnvault_admin/features/console/console_controller.dart';
-import 'package:vnvault_admin/features/console/library.dart';
+import 'package:vnvault_admin/app/admin_client.dart';
+import 'package:vnvault_admin/app/ui/admin_dialogs.dart';
+import 'package:vnvault_admin/core/admin_models.dart';
+import 'package:vnvault_admin/core/translations.g.dart';
+import 'package:vnvault_admin/features/auth/auth_controller.dart';
+import 'package:vnvault_admin/features/library/library_controller.dart';
+import 'package:vnvault_admin/features/overview/overview_controller.dart';
+import 'package:vnvault_admin/features/storage/storage_controller.dart';
+import 'package:vnvault_admin/features/stores/stores_controller.dart';
+import 'package:vnvault_client/validation.dart';
+import 'package:vnvault_client/vnvault_client.dart';
+
+import 'support/cover_test_helpers.dart';
 
 final origin = Uri.parse('https://console.example');
 
@@ -46,6 +56,7 @@ class Harness {
   bool matchingRecord = true;
   bool damaged = false;
   bool rejectQueue = false;
+  bool rejectPatches = false;
   final jobs = <Json>[];
   final operations = <(String, Json)>[];
   final staged = <Json>[];
@@ -53,6 +64,7 @@ class Harness {
   final downloads = <Json>[];
   String? reject;
   Completer<void>? pending;
+  Completer<void>? pendingAction;
   late final api = Admin(
     origin,
     httpClient: MockClient(handle),
@@ -95,6 +107,7 @@ class Harness {
           'keys': [?issued],
         });
       case '/auth/api-keys/revoke':
+        await pendingAction?.future;
         issued = null;
         return response({'ok': true});
       case '/api/rpc/admin/execute':
@@ -108,7 +121,7 @@ class Harness {
             'count': 2,
             'digest': 'selection-${payload['index']}',
             'standardOnly': true,
-            'bytes': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            'bytes': oneByOnePngBase64,
           });
         }
         if (action == 'saveCover') return rpc({'saved': true});
@@ -191,6 +204,7 @@ class Harness {
           if (action == 'stop') includeSessions = false;
         }
         if (action == 'patches') {
+          if (rejectPatches) return http.Response('', 403);
           return rpc({
             'patches': ['Example overlay'],
           });
@@ -370,7 +384,7 @@ class Harness {
     await tester.pumpWidget(
       ProviderScope(
         retry: (_, _) => null,
-        overrides: [backendProvider.overrideWithValue(api)],
+        overrides: [adminClientProvider.overrideWithValue(api)],
         child: AdminApp(navigate: redirects.add),
       ),
     );
@@ -385,11 +399,9 @@ Future<void> tap(WidgetTester tester, Finder target) async {
 }
 
 Future<void> openDialog(WidgetTester tester, Finder target) async {
-  // The initiating button's busy indicator stays active under the modal.
   await tester.ensureVisible(target);
   await tester.tap(target);
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 450));
+  await tester.pumpAndSettle();
 }
 
 Future<Harness> purchases(
@@ -419,6 +431,147 @@ Finder inDialog(Finder target) =>
     find.descendant(of: find.byType(AlertDialog), matching: target);
 
 void main() {
+  test(
+    'errorReason maps AdminError and real RPC HTTP error statuses',
+    () async {
+      expect(errorReason(const AdminError(401)), t.common.expired);
+      expect(errorReason(const AdminError(403)), t.common.forbidden);
+      expect(errorReason(const AdminError(429)), t.common.tooManyRequests);
+      expect(errorReason(const AdminError(503)), t.common.unavailable);
+      expect(errorReason(const AdminError(400)), t.common.badRequest);
+      expect(
+        errorReason(ServerpodClientBadRequest('stale_extension_review')),
+        t.common.staleExtensionReview,
+      );
+      expect(
+        errorReason(ServerpodClientBadRequest('other')),
+        t.common.badRequest,
+      );
+
+      for (final (code, expected) in [
+        (401, t.common.expired),
+        (403, t.common.forbidden),
+        (429, t.common.tooManyRequests),
+        (503, t.common.unavailable),
+        (400, t.common.badRequest),
+      ]) {
+        final api = Admin(
+          origin,
+          onExpired: () {},
+          httpClient: MockClient((_) async => http.Response('err', code)),
+        );
+        addTearDown(api.close);
+        Object? caught;
+        try {
+          await api.execute(Operation.overview);
+        } on Object catch (error) {
+          caught = error;
+        }
+        expect(caught, isA<ServerpodClientHttpException>());
+        expect(errorReason(caught!), expected);
+      }
+    },
+  );
+
+  test('Admin.close works cleanly before any RPC call', () {
+    final server = Harness();
+    expect(server.api.close, returnsNormally);
+    expect(server.requests, isEmpty);
+  });
+
+  test(
+    'download and promoteStaged invalidate the matching providers',
+    () async {
+      final server = Harness()..includeTitle = true;
+      var overviewLoads = 0;
+      var inboxLoads = 0;
+      var gamesLoads = 0;
+      final container = ProviderContainer(
+        overrides: [
+          adminClientProvider.overrideWithValue(server.api),
+          overviewProvider.overrideWith((ref) async {
+            overviewLoads++;
+            return const AdminOverview(
+              storage: StorageInfo(),
+              hosts: [],
+              sessions: [],
+              jobs: [],
+              storeCount: 0,
+            );
+          }),
+          inboxProvider(1).overrideWith((ref) async {
+            inboxLoads++;
+            return const StoreInbox(
+              configured: true,
+              items: [],
+              count: '0',
+              more: false,
+            );
+          }),
+          gamesProvider(0).overrideWith((ref) async {
+            gamesLoads++;
+            return const [];
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      addTearDown(server.api.close);
+
+      await container.read(overviewProvider.future);
+      await container.read(inboxProvider(1).future);
+      await container.read(gamesProvider(0).future);
+      expect((overviewLoads, inboxLoads, gamesLoads), (1, 1, 1));
+
+      await container
+          .read(storesControllerProvider.notifier)
+          .download(
+            storeId: 'store-test',
+            productId: 'product-1',
+            snapshot: 'snapshot',
+          );
+      await container.read(overviewProvider.future);
+      await container.read(inboxProvider(1).future);
+      await container.read(gamesProvider(0).future);
+      expect((overviewLoads, inboxLoads, gamesLoads), (2, 2, 1));
+
+      const file = StagedFile(
+        id: 'abc',
+        sha256:
+            'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+        stamp: 'stamp',
+        modified: '2026-01-01T00:00:00Z',
+      );
+      await container
+          .read(storageControllerProvider.notifier)
+          .promoteStaged(
+            const PromotionRequest(
+              file: file,
+              patch: true,
+              targetName: 'PatchOne',
+              entryId: 5,
+            ),
+          );
+      await container.read(overviewProvider.future);
+      await container.read(inboxProvider(1).future);
+      await container.read(gamesProvider(0).future);
+      expect((overviewLoads, inboxLoads, gamesLoads), (3, 3, 1));
+
+      await container
+          .read(storageControllerProvider.notifier)
+          .promoteStaged(
+            const PromotionRequest(
+              file: file,
+              patch: false,
+              targetName: 'GameOne',
+            ),
+          );
+      await container.read(overviewProvider.future);
+      await container.read(inboxProvider(1).future);
+      await container.read(gamesProvider(0).future);
+      expect((overviewLoads, inboxLoads, gamesLoads), (4, 4, 2));
+    },
+  );
+
   testWidgets('reviewed cover requires both ratings on the exact preview', (
     tester,
   ) async {
@@ -431,29 +584,19 @@ void main() {
     await openDialog(tester, find.text('Choose SteamGridDB cover'));
     await openDialog(tester, find.byTooltip('Search'));
     await openDialog(tester, find.byTooltip('Details'));
-    await openDialog(tester, find.text('Review cover'));
-    Future<void> waitForPreview() async {
-      for (
-        var attempt = 0;
-        attempt < 40 && find.byType(ChoiceChip).evaluate().isEmpty;
-        attempt++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      expect(find.byType(ChoiceChip), findsNWidgets(4));
-    }
-
-    await waitForPreview();
+    await tester.ensureVisible(find.text('Review cover'));
+    await tester.tap(find.text('Review cover'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await waitForPreview(tester);
     final save = find.widgetWithText(FilledButton, 'Save cover');
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await openDialog(tester, find.byType(ChoiceChip).first);
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await openDialog(tester, find.byType(ChoiceChip).last);
-    await openDialog(tester, find.byIcon(Icons.chevron_right).last);
-    await waitForPreview();
+    await tester.tap(find.byIcon(Icons.chevron_right).last);
+    await tester.pump();
+    await waitForPreview(tester);
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await openDialog(tester, find.byType(ChoiceChip).first);
     await openDialog(tester, find.byType(ChoiceChip).last);
@@ -470,9 +613,29 @@ void main() {
     expect(find.text('Cover updated.'), findsOneWidget);
   });
 
+  testWidgets('errors inside TitleDetailsDialog render visibly in the dialog', (
+    tester,
+  ) async {
+    final server = Harness()
+      ..includeTitle = true
+      ..rejectPatches = true;
+    await server.open(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Library'));
+    await tap(tester, find.text('Manage'));
+    await tap(tester, inDialog(find.text('Patches')));
+    expect(
+      inDialog(
+        find.text('This account or browser origin does not have access.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   test('Playnite import validates each mapping and strips extra fields', () {
     expect(
-      parseMatches('[{"folder":"JP/Title","vndbId":"v42","private":true}]'),
+      parsePlayniteMatches(
+        '[{"folder":"JP/Title","vndbId":"v42","private":true}]',
+      ),
       [
         {'folder': 'JP/Title', 'vndbId': 'v42'},
       ],
@@ -484,7 +647,7 @@ void main() {
       '[{"folder":"","vndbId":"v42"}]',
       '[{"folder":"Title","vndbId":"v0"}]',
     ]) {
-      expect(() => parseMatches(invalid), throwsFormatException);
+      expect(() => parsePlayniteMatches(invalid), throwsFormatException);
     }
   });
 
@@ -516,7 +679,6 @@ void main() {
         expect(req.headers['content-type'], startsWith('application/json'));
       }
     }
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('non-admin accounts cannot open the console', (tester) async {
@@ -757,7 +919,6 @@ void main() {
       server.operations.where((op) => op.$1 == 'cancelDownload').single.$2,
       {'id': 'job-product-2'},
     );
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('unknown queue result never automatically resubmits a batch', (
@@ -870,7 +1031,7 @@ void main() {
   );
 
   testWidgets(
-    'storage verification and explicit removal refer to the reviewed stamp',
+    'storage verification, removal and inboxHelp refer to the reviewed stamp',
     (tester) async {
       final server = Harness();
       final item = {'id': 'abc', 'sha256': 'f' * 64, 'stamp': 'stamp'};
@@ -881,6 +1042,10 @@ void main() {
       });
       await server.open(tester);
       await tap(tester, find.widgetWithText(ListTile, 'Storage'));
+      expect(
+        find.textContaining('leaves the staged archive in the inbox'),
+        findsOneWidget,
+      );
       await tap(tester, find.text('Verify checksum'));
       expect(server.operations.last.$2, item);
       expect(
@@ -1119,11 +1284,10 @@ void main() {
       'generation': 'generation-2',
     });
     expect(find.text('No open sessions.'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
-    'key creation defaults to read-only and displays the secret once',
+    'key creation defaults to read-only, displays secret once, and only spins after confirmation',
     (tester) async {
       final server = Harness();
       await server.open(tester);
@@ -1136,11 +1300,16 @@ void main() {
       expect(find.text('one-time-key'), findsOneWidget);
       await tap(tester, find.text('Close'));
       expect(find.text('one-time-key'), findsNothing);
-      // The revoke button stays busy until the confirmation completes.
-      await tester.tap(find.text('Revoke'));
+
+      // Revoke does not spin while the confirmation dialog is open.
+      final pendingRevoke = server.pendingAction = Completer<void>();
+      await openDialog(tester, find.text('Revoke'));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.tap(find.text('Revoke key').last);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 450));
-      await tap(tester, find.text('Revoke key').last);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      pendingRevoke.complete();
+      await tester.pumpAndSettle();
       expect(server.issued, isNull);
       expect(find.text('No API keys issued.'), findsOneWidget);
     },

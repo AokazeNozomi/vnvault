@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
-import 'package:path/path.dart' as p;
+import 'package:path/path.dart' as path;
 
+import '../random_token.dart';
 import 'manifest.dart';
 import 'runner.dart';
 
@@ -23,13 +23,13 @@ class ExtensionSecretStore {
     if (!extensionIdPattern.hasMatch(id)) {
       throw const FormatException('Invalid extension ID');
     }
-    return File(p.join(root.path, '$id.$suffix'));
+    return File(path.join(root.path, '$id.$suffix'));
   }
 
   Future<void> persistJson(File file, Json data) async {
     await root.create(recursive: true);
     final temp = await root.createTemp('write-');
-    final staged = File(p.join(temp.path, 'metadata'));
+    final staged = File(path.join(temp.path, 'metadata'));
     try {
       await staged.writeAsString(jsonEncode(data), flush: true);
       await staged.rename(file.path);
@@ -39,15 +39,10 @@ class ExtensionSecretStore {
     }
   }
 
-  Future<void> saveInstallation(File file, Json data) {
-    final random = Random.secure();
-    return persistJson(file, {
-      ...data,
-      'generation': base64Url.encode(
-        List.generate(24, (_) => random.nextInt(256)),
-      ),
-    });
-  }
+  Future<void> saveInstallation(File file, Json data) => persistJson(file, {
+    ...data,
+    'generation': randomBase64UrlToken(24, false),
+  });
 
   // A reviewed manifest alone cannot distinguish two installs of the same
   // release. Include the server-generated generation and encrypted credential

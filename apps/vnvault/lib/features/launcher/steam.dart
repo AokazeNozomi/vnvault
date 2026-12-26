@@ -1,4 +1,10 @@
-part of 'runtime.dart';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+import 'package:path/path.dart' as p;
+import 'package:win32/win32.dart' as win;
 
 /// Standard-library entry. A game from another store cannot pass arbitrary
 /// arguments to Steam. Only the validated numeric ID reaches the client.
@@ -8,31 +14,63 @@ final class SteamGame {
   final String name;
 }
 
-Future<List<Directory>> _steamRoots() async {
+String? _readWindowsSteamPath() => using((arena) {
+  final subKey = win.PCWSTR(
+    r'Software\Valve\Steam'.toNativeUtf16(allocator: arena),
+  );
+  final valueName = win.PCWSTR('SteamPath'.toNativeUtf16(allocator: arena));
+  final size = arena<Uint32>();
+  final probe = win.RegGetValue(
+    win.HKEY_CURRENT_USER,
+    subKey,
+    valueName,
+    win.RRF_RT_REG_SZ,
+    null,
+    null,
+    size,
+  );
+  if (probe != win.ERROR_SUCCESS ||
+      size.value < 2 ||
+      size.value.isOdd ||
+      size.value > 65536) {
+    return null;
+  }
+  final buffer = arena<Uint8>(size.value);
+  final read = win.RegGetValue(
+    win.HKEY_CURRENT_USER,
+    subKey,
+    valueName,
+    win.RRF_RT_REG_SZ,
+    null,
+    buffer,
+    size,
+  );
+  if (read != win.ERROR_SUCCESS || size.value < 2 || size.value.isOdd) {
+    return null;
+  }
+  final units = Uint16List.sublistView(buffer.asTypedList(size.value));
+  var length = units.length;
+  while (length > 0 && units[length - 1] == 0) {
+    length--;
+  }
+  if (length == 0) return null;
+  return String.fromCharCodes(units, 0, length).trim();
+});
+
+Future<List<Directory>> steamRoots() async {
   if (Platform.isWindows) {
-    final system = Platform.environment['SystemRoot']!;
-    final result = await Process.run(p.join(system, 'System32', 'reg.exe'), [
-      'query',
-      r'HKCU\Software\Valve\Steam',
-      '/v',
-      'SteamPath',
-    ]);
-    final path = RegExp(
-      r'REG_SZ\s+(.+)$',
-      multiLine: true,
-    ).firstMatch(result.stdout as String)?.group(1)?.trim();
+    final path = _readWindowsSteamPath();
+    final programFiles =
+        Platform.environment['ProgramFiles(x86)'] ??
+        Platform.environment['ProgramFiles'];
     return [
       if (path != null && _localPath(path)) Directory(p.normalize(path)),
-      Directory(
-        p.join(
-          Platform.environment['ProgramFiles(x86)'] ??
-              Platform.environment['ProgramFiles']!,
-          'Steam',
-        ),
-      ),
+      if (programFiles != null && programFiles.isNotEmpty)
+        Directory(p.join(programFiles, 'Steam')),
     ];
   }
-  final home = Platform.environment['HOME']!;
+  final home = Platform.environment['HOME'];
+  if (home == null || home.isEmpty) return const [];
   return [
     Directory(p.join(home, '.local', 'share', 'Steam')),
     Directory(p.join(home, '.steam', 'steam')),
@@ -72,7 +110,7 @@ Future<List<(String, String)>> _steamFields(File file) async {
   }
 }
 
-Future<List<SteamGame>> _discoverSteam(Iterable<Directory> roots) async {
+Future<List<SteamGame>> discoverSteamGames(Iterable<Directory> roots) async {
   final paths = <String>{};
   for (final root in roots) {
     try {

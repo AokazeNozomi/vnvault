@@ -14,8 +14,7 @@ dependencies:
   cryptography: ^2.9.0
   crypto: ^3.0.6
   path: ^1.9.1
+  vnvault_client: ^0.1.0
 
 dev_dependencies:
-  serverpod_test: 4.2.0
-  lints: ^6.0.0
   test: ^1.26.0

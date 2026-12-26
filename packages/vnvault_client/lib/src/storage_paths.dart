@@ -2,19 +2,18 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-/// Only the previously verified mount may be a redirect. Pin its target
-/// across asynchronous work and inspect each child without following links.
-/// Directories addressed by Windows short names are legitimate.
+/// Only the previously verified mount may be a redirect. Lazily resolve and
+/// pin its target on first async check, then inspect each child without
+/// following links. Directories addressed by Windows short names are allowed.
 final class StoragePaths {
   StoragePaths(
     Directory? trustedMount, {
     this.verifyStorage,
     this.verifyCleanup,
-  }) : _mount = trustedMount?.absolute,
-       _destination = trustedMount?.resolveSymbolicLinksSync();
+  }) : _mount = trustedMount?.absolute;
 
   final Directory? _mount;
-  final String? _destination;
+  String? _destination;
   final Future<void> Function()? verifyStorage;
   final Future<void> Function()? verifyCleanup;
 
@@ -49,8 +48,12 @@ final class StoragePaths {
     final mount = _mount;
     var cursor = p.rootPrefix(target);
     if (mount != null) {
-      if (!await mount.exists() ||
-          !p.equals(await mount.resolveSymbolicLinks(), _destination!)) {
+      if (!await mount.exists()) {
+        throw const FormatException('Storage mount changed');
+      }
+      final resolved = await mount.resolveSymbolicLinks();
+      final pinned = _destination ??= resolved;
+      if (!p.equals(resolved, pinned)) {
         throw const FormatException('Storage mount changed');
       }
       cursor = mount.path;

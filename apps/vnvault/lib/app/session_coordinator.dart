@@ -7,18 +7,90 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/origins.dart';
 import '../features/connections/connection_controller.dart';
-import '../features/connections/connection_view.dart' show UnlockAction;
+import '../features/connections/connection_model.dart';
 import '../features/launcher/runtime.dart';
-import '../features/vault/storage.dart' show DesktopVaultStorage;
-import '../features/vault/vault.dart';
+import '../features/library/library_repository.dart';
+import '../features/vault/vault_controller.dart';
+import '../features/vault/vault_storage.dart' show DesktopVaultStorage;
+import '../features/work/work_repository.dart';
 
 enum StartupStatus { checking, blocked, ready }
 
+final class LibrarySession {
+  const LibrarySession({
+    required this.connection,
+    required this.database,
+    required this.jobs,
+  });
+
+  final LibraryConnection connection;
+  final LibraryDatabase database;
+  final WorkDatabase jobs;
+}
+
+Future<LibrarySession> openLibrarySession({
+  required Uri origin,
+  required Directory root,
+  required String key,
+  required GameRuntime runtime,
+  bool private = false,
+  bool inMemory = false,
+  String account = 'Player',
+  ConnectionAttempt? attempt,
+  Future<void> Function()? verifyStorage,
+  Future<void> Function()? verifyCleanup,
+}) async {
+  LibraryDatabase? database;
+  WorkDatabase? jobs;
+  final connection = await LibraryConnection.open(
+    origin: origin,
+    root: root,
+    key: key,
+    runtime: runtime,
+    private: private,
+    inMemory: inMemory,
+    account: account,
+    attempt: attempt,
+    verifyStorage: verifyStorage,
+    verifyCleanup: verifyCleanup,
+    prepareStores:
+        (
+          home, {
+          required private,
+          required inMemory,
+          required registerCleanup,
+        }) async {
+          final libraryDb = database = LibraryDatabase.forHome(
+            home,
+            private: private,
+            inMemory: inMemory,
+          );
+          registerCleanup(libraryDb.close);
+          final workDb = jobs = WorkDatabase.forHome(home, inMemory: inMemory);
+          registerCleanup(workDb.close);
+          return libraryDb.preferences();
+        },
+  );
+  return LibrarySession(
+    connection: connection,
+    database: database!,
+    jobs: jobs!,
+  );
+}
+
 class SessionCoordinator extends ChangeNotifier {
-  SessionCoordinator({required this.support, this.storage, this.startupCheck}) {
+  SessionCoordinator({
+    required this.support,
+    this.storage,
+    this.startupCheck,
+    bool? isIOS,
+  }) : _isIOS = isIOS ?? Platform.isIOS {
     vault.addListener(_changed);
-    if (GameRuntime.supported &&
+    unawaited(_restoreLastServer());
+    if (!_isIOS &&
+        GameRuntime.supported &&
         (vault.usesDesktopStorage || startupCheck != null)) {
       _startup = StartupStatus.checking;
       unawaited(checkStartup());
@@ -28,13 +100,14 @@ class SessionCoordinator extends ChangeNotifier {
   final Directory support;
   final VaultStorage? storage;
   final Future<bool> Function()? startupCheck;
+  final bool _isIOS;
 
   final _privateRuntime = GameRuntime(private: true);
-  LibraryConnection? _standard;
+  LibrarySession? _standard;
   ConnectionAttempt? _standardAttempt;
   Future<void>? _standardOpening;
   bool _exiting = false;
-  LibraryConnection? _unlocked;
+  LibrarySession? _unlocked;
   late final VaultController vault = VaultController(
     runtime: _privateRuntime,
     onBeforeUnmount: _closePrivate,
@@ -48,15 +121,34 @@ class SessionCoordinator extends ChangeNotifier {
   int _taps = 0;
   Duration _lastTap = Duration.zero;
   Uri? _iosOrigin;
+  String? _initialServer;
+  String? _initialProfile;
   StartupStatus _startup = StartupStatus.ready;
   bool _disposed = false;
 
-  LibraryConnection? get standard => _standard;
-  LibraryConnection? get unlocked => _unlocked;
+  LibrarySession? get standardSession => _standard;
+  LibrarySession? get unlockedSession => _unlocked;
+  LibraryConnection? get standard => _standard?.connection;
+  LibraryConnection? get unlocked => _unlocked?.connection;
+  String? get initialServer => _initialServer;
+  String? get initialProfile => _initialProfile;
   StartupStatus get startup => _startup;
   bool get showUnlock => _showUnlock;
   bool get cleanupRequired => vault.cleanupRequired;
   File get lastServerFile => File(p.join(support.path, 'last-server'));
+
+  Future<void> _restoreLastServer() async {
+    try {
+      final lines = await lastServerFile.readAsLines();
+      if (!_disposed && _initialServer == null && lines.isNotEmpty) {
+        _initialServer = lines.first;
+        if (lines.length > 1) _initialProfile = lines[1];
+        _notify();
+      }
+    } on FileSystemException {
+      // First use.
+    }
+  }
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -98,7 +190,7 @@ class SessionCoordinator extends ChangeNotifier {
       }
     }
     // Retain the handle on failure so a retry must finish closing it.
-    await _unlocked?.close();
+    await _unlocked?.connection.close();
     _unlocked = null;
   }
 
@@ -132,11 +224,11 @@ class SessionCoordinator extends ChangeNotifier {
     final previous = _standardOpening;
     final done = Completer<void>();
     _standardOpening = done.future;
-    LibraryConnection? pending;
+    LibrarySession? pending;
     try {
       if (previous != null) await previous;
       if (_standardAttempt != attempt) return;
-      pending = await LibraryConnection.open(
+      pending = await openLibrarySession(
         origin: origin,
         root: support,
         key: key,
@@ -147,19 +239,21 @@ class SessionCoordinator extends ChangeNotifier {
       if (_disposed || _standardAttempt != attempt) return;
       // There must be no await between checking the form, adopting the
       // connection and handing responsibility for close() to the app.
-      final connection = pending;
-      _standard = connection;
+      final session = pending;
+      _standard = session;
       pending = null;
       _notify();
       try {
         await lastServerFile.writeAsString('$origin\n$profile');
+        _initialServer = '$origin';
+        _initialProfile = profile;
       } on FileSystemException {
         // Read-only profiles may still stream.
       }
     } finally {
       if (_standardAttempt == attempt) _standardAttempt = null;
       try {
-        await pending?.close();
+        await pending?.connection.close();
       } finally {
         if (_standardOpening == done.future) _standardOpening = null;
         done.complete();
@@ -169,7 +263,10 @@ class SessionCoordinator extends ChangeNotifier {
 
   Future<void> _closeStandard() async {
     _cancelStandard();
-    await Future.wait<void>([?_standardOpening, ?_standard?.close()]);
+    await Future.wait<void>([
+      ?_standardOpening,
+      ?_standard?.connection.close(),
+    ]);
   }
 
   Future<void> exit() async {
@@ -189,7 +286,7 @@ class SessionCoordinator extends ChangeNotifier {
     String passphrase,
   ) async {
     final attempt = _attempt = ConnectionAttempt();
-    if (Platform.isIOS) {
+    if (_isIOS) {
       if (token.isEmpty ||
           action == UnlockAction.offline ||
           action == UnlockAction.changeServer) {
@@ -200,7 +297,7 @@ class SessionCoordinator extends ChangeNotifier {
       if (address == null || address.scheme != 'https') {
         throw const FormatException();
       }
-      final connection = await LibraryConnection.open(
+      final session = await openLibrarySession(
         origin: address,
         root: support,
         key: token,
@@ -218,12 +315,12 @@ class SessionCoordinator extends ChangeNotifier {
           );
         }
         if (!_showUnlock || epoch != _epoch || _disposed) return;
-        _unlocked = connection;
+        _unlocked = session;
         _showUnlock = false;
         _iosOrigin = null;
         _notify();
       } finally {
-        if (_unlocked != connection) await connection.close();
+        if (_unlocked != session) await session.connection.close();
       }
       return;
     }
@@ -244,7 +341,7 @@ class SessionCoordinator extends ChangeNotifier {
     if (vault.session != session) return;
     try {
       await (_opening =
-          LibraryConnection.open(
+          openLibrarySession(
             origin: session.server,
             root: session.root,
             key: session.token,
@@ -253,8 +350,8 @@ class SessionCoordinator extends ChangeNotifier {
             attempt: attempt,
             verifyStorage: () => vault.requireStorage(session),
             verifyCleanup: () => vault.requireCleanupStorage(session),
-          ).then((connection) async {
-            _unlocked = connection;
+          ).then((librarySession) async {
+            _unlocked = librarySession;
             if (action == UnlockAction.initialize ||
                 action == UnlockAction.changeServer) {
               await vault.saveServer(session);
@@ -274,7 +371,7 @@ class SessionCoordinator extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    if (Platform.isIOS && _unlocked != null) {
+    if (_isIOS && _unlocked != null) {
       conceal();
     } else if (vault.session != null) {
       await lock();
@@ -297,13 +394,13 @@ class SessionCoordinator extends ChangeNotifier {
   }
 
   Future<bool> configured() async {
-    if (!Platform.isIOS) return vault.configured();
+    if (!_isIOS) return vault.configured();
     final epoch = _epoch;
     final address = await _profileChannel.invokeMethod<String>('read');
     if (_disposed || epoch != _epoch || !_showUnlock) {
       throw StateError('Cancelled');
     }
-    _iosOrigin = address == null ? null : serverOrigin(address);
+    _iosOrigin = address == null ? null : parseServerOrigin(address);
     return _iosOrigin != null;
   }
 
@@ -312,15 +409,15 @@ class SessionCoordinator extends ChangeNotifier {
     _taps = 0;
     _attempt?.cancel();
     _iosOrigin = null;
-    if (Platform.isIOS && _unlocked != null) {
+    if (_isIOS && _unlocked != null) {
       final previous = _unlocked!;
       _unlocked = null;
-      unawaited(previous.close());
+      unawaited(previous.connection.close());
       PaintingBinding.instance.imageCache
         ..clear()
         ..clearLiveImages();
     }
-    if (!_disposed && (_showUnlock || Platform.isIOS)) {
+    if (!_disposed && (_showUnlock || _isIOS)) {
       _showUnlock = false;
       _notify();
     }
@@ -348,9 +445,9 @@ class SessionCoordinator extends ChangeNotifier {
     _disposed = true;
     ++_epoch;
     _attempt?.cancel();
-    if (Platform.isIOS) unawaited(_unlocked?.close());
+    if (_isIOS) unawaited(_unlocked?.connection.close());
     vault.removeListener(_changed);
-    unawaited(exit());
+    unawaited(exit().catchError((Object _) {}));
     unawaited(
       vault.lock().catchError((Object _) {}).whenComplete(vault.dispose),
     );

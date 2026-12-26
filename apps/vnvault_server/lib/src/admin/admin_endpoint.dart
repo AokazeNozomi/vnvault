@@ -12,7 +12,7 @@ class AdminEndpoint extends Endpoint {
 
   Future<String> execute(Session session, String action, String payload) async {
     try {
-      return await executeAdmin(session, action, payload);
+      return await AdminService.instance.execute(session, action, payload);
     } on ExtensionReviewChanged {
       // The reviewed revision is no longer a valid RPC parameter. Use a
       // fixed, non-sensitive value that clients can localize.

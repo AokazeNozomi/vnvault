@@ -4,7 +4,7 @@ import 'dart:ui' show FrameTiming;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vnvault/core/foreground_cover.dart';
+import 'package:vnvault/app/foreground_cover.dart';
 
 void main() {
   const codec = StandardMethodCodec();

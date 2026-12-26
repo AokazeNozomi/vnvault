@@ -8,10 +8,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:vnvault/features/launcher/runtime.dart';
-import 'package:vnvault/features/vault/storage.dart';
+import 'package:vnvault/features/vault/vault_storage.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 import 'package:win32/win32.dart' as win;
+
+import 'support/fakes.dart';
+import 'support/shortcuts.dart';
 
 Directory _shortDirectory(Directory original) => using((arena) {
   final input = win.PCWSTR(original.path.toNativeUtf16(allocator: arena));
@@ -56,31 +59,8 @@ Future<void> _junction(Directory point, Directory target) async {
   );
 }
 
-class _UnusedStorage extends Fake implements VaultStorage {
-  int calls = 0;
-
-  @override
-  Future<bool> configured() async {
-    calls++;
-    return false;
-  }
-
-  @override
-  Future<Directory> mount(String passphrase, {required bool initialize}) async {
-    calls++;
-    throw StateError('Unexpected mount');
-  }
-
-  @override
-  Future<void> unmount() async => calls++;
-}
-
 Future<void> _attemptUnlock(WidgetTester tester) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.f9);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await sendCtrlShiftShortcut(tester, LogicalKeyboardKey.f9);
   await tester.pump();
 }
 
@@ -339,7 +319,7 @@ void main() {
     addTearDown(tester.view.reset);
     final standard = Directory.systemTemp.createTempSync('vnvault-startup-');
     addTearDown(() => standard.deleteSync(recursive: true));
-    final storage = _UnusedStorage();
+    final storage = UnusedVaultStorage();
     final slow = Completer<bool>();
     final retry = Completer<bool>();
     var checks = 0;

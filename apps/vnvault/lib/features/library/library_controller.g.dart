@@ -32,7 +32,7 @@ final class LibraryProvider extends $AsyncNotifierProvider<Library, Catalog> {
   Library create() => Library();
 }
 
-String _$libraryHash() => r'534af83ed8e26ae644e75268472c1d4ba1402db2';
+String _$libraryHash() => r'1d3ea4ad358b354bb296edc904d316d0684524d9';
 
 abstract class _$Library extends $AsyncNotifier<Catalog> {
   FutureOr<Catalog> build();

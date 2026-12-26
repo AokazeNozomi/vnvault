@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:vnvault_client/validation.dart';
+
 import 'manifest.dart';
 import 'runner.dart';
-import 'transport.dart';
+import 'store_policy.dart';
 
 /// An approved export may be the entire catalog, or it may supplement a
 /// linked account. In the latter case it does not grant ownership.
@@ -15,21 +17,12 @@ final class StoreAccount {
 
   bool get hasSession => token != null || cookie != null;
 
-  static const _linkedStores = {
-    'store-itch',
-    'store-gog',
-    'store-jast',
-    'store-dlsite',
-    'store-mangagamer',
-    'store-denpasoft',
-  };
-
   static bool supported(Json data) =>
       data['repository'] == 'bundled' &&
       data['kind'] == 'store' &&
-      (data['authHost'] == null || _linkedStores.contains(data['id']));
+      (data['authHost'] == null ||
+          BundledStorePolicy.isLinkedStoreId(data['id']));
 
-  static final _hash = RegExp(r'^[a-f0-9]{64}$');
   static final _number = RegExp(r'^[1-9]\d{0,15}$');
   static final _token = RegExp(r'^[\x21-\x7e]{1,4096}$');
 
@@ -98,7 +91,7 @@ final class StoreAccount {
             title.trim().isEmpty ||
             title.length > 1024 ||
             row['isAdult'] is! bool ||
-            !_hash.hasMatch(row['sha256'] as String)) {
+            !isSha256Hex(row['sha256'] as String)) {
           throw const FormatException();
         }
         if (row.containsKey('uploadId')) {
@@ -109,7 +102,7 @@ final class StoreAccount {
             throw const FormatException();
           }
         } else {
-          ProviderTransport.allow(
+          validateAllowedHttpsOrigin(
             Uri.parse(row['url'] as String),
             allowedHosts,
           );

@@ -2,12 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gamepads/gamepads.dart';
-import 'package:gstreamer_flutter/selkies_player.dart';
+import 'package:gstreamer_flutter/src/remote_input.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
-Widget _video(SelkiesControls session) => Directionality(
+Widget _video(SelkiesControls controls) => Directionality(
   textDirection: TextDirection.ltr,
-  child: RemoteInput(session: session, child: const SizedBox.expand()),
+  child: RemoteInput(controls: controls, child: const SizedBox.expand()),
 );
 
 void main() {
@@ -151,5 +151,45 @@ void main() {
       'js,a,0,1,-1.0',
       'js,d,0',
     ]);
+  });
+
+  test('maps every GamepadButton and GamepadAxis exhaustively', () {
+    expect(
+      {
+        for (final button in GamepadButton.values)
+          button: mapGamepadButton(button),
+      },
+      {
+        GamepadButton.a: 0,
+        GamepadButton.b: 1,
+        GamepadButton.x: 2,
+        GamepadButton.y: 3,
+        GamepadButton.leftBumper: 4,
+        GamepadButton.rightBumper: 5,
+        GamepadButton.leftTrigger: 6,
+        GamepadButton.rightTrigger: 7,
+        GamepadButton.back: 8,
+        GamepadButton.start: 9,
+        GamepadButton.home: 16,
+        GamepadButton.leftStick: 10,
+        GamepadButton.rightStick: 11,
+        GamepadButton.dpadUp: 12,
+        GamepadButton.dpadDown: 13,
+        GamepadButton.dpadLeft: 14,
+        GamepadButton.dpadRight: 15,
+        GamepadButton.touchpad: null,
+      },
+    );
+    expect(
+      {for (final axis in GamepadAxis.values) axis: mapGamepadAxis(axis, 0.75)},
+      {
+        GamepadAxis.leftStickX: (index: 0, value: 0.75, isAxis: true),
+        GamepadAxis.leftStickY: (index: 1, value: -0.75, isAxis: true),
+        GamepadAxis.rightStickX: (index: 2, value: 0.75, isAxis: true),
+        GamepadAxis.rightStickY: (index: 3, value: -0.75, isAxis: true),
+        GamepadAxis.leftTrigger: (index: 6, value: 0.75, isAxis: false),
+        GamepadAxis.rightTrigger: (index: 7, value: 0.75, isAxis: false),
+      },
+    );
   });
 }

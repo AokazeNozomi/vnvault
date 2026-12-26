@@ -78,9 +78,6 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Stop'
 	String get stop => 'Stop';
 
-	/// en: 'Check for updates'
-	String get updates => 'Check for updates';
-
 	/// en: 'Saves'
 	String get saves => 'Saves';
 
@@ -113,9 +110,6 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 
 	/// en: 'Details'
 	String get details => 'Details';
-
-	/// en: 'Copy'
-	String get copy => 'Copy';
 
 	/// en: 'Operation failed. Check your connection, permissions and available space.'
 	String get error => 'Operation failed. Check your connection, permissions and available space.';
@@ -489,7 +483,6 @@ extension on Translations {
 			'resume' => 'Resume',
 			'install' => 'Install',
 			'stop' => 'Stop',
-			'updates' => 'Check for updates',
 			'saves' => 'Saves',
 			'patches' => 'Patches',
 			'connect' => 'Connect',
@@ -501,7 +494,6 @@ extension on Translations {
 			'retry' => 'Retry',
 			'downloaded' => 'Available offline',
 			'details' => 'Details',
-			'copy' => 'Copy',
 			'error' => 'Operation failed. Check your connection, permissions and available space.',
 			'conflict' => 'Saves differ. Open Saves to choose which version to keep.',
 			'profileRequired' => 'Enter a profile and access token, or open offline.',
@@ -603,8 +595,8 @@ extension on Translations {
 			'protonPath' => 'Proton directory',
 			'currentSave' => 'Current · ',
 			'conflictingSave' => 'Conflict · ',
-			'saveFileCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} file', other: '${n} files', ),
-			'saveByteCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} byte', other: '${n} bytes', ),
+			'saveFileCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} file', other: '${n} files', ), 
+			'saveByteCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('en'))(n, one: '${n} byte', other: '${n} bytes', ), 
 			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} · ${bytes}',
 			'durationMinutes' => ({required Object length}) => '${length} min',
 			'numberedScreenshot' => ({required Object number}) => 'Screenshot ${number}',

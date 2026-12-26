@@ -44,6 +44,28 @@ void main() {
       ),
       ('verifyStaged', '{"id":"file","sha256":false}'),
       ('removeStaged', '{"id":"file","stamp":3}'),
+      (
+        'promoteStaged',
+        jsonEncode({
+          'id': 'a' * 32,
+          'sha256': 'b' * 64,
+          'stamp': 'c' * 64,
+          'destinationKind': 'patch',
+          'targetName': 'bad.zip',
+          'entryId': 1,
+        }),
+      ),
+      (
+        'promoteStaged',
+        jsonEncode({
+          'id': 'a' * 32,
+          'sha256': 'b' * 64,
+          'stamp': 'c' * 64,
+          'destinationKind': 'patch',
+          'targetName': 'bad.vvpatch',
+          'entryId': 1,
+        }),
+      ),
     ]) {
       await expectLater(
         AdminEndpoint().execute(_Session(), action, payload),
@@ -195,6 +217,22 @@ void main() {
             contains('configureApproved'),
           ),
         ),
+      );
+    }
+  });
+
+  test('ExtensionEndpoint.invoke rejects malformed or non-object JSON without echoing input', () async {
+    for (final raw in ['{"secret":"marker"', 'null', '[]', '"str"', '42']) {
+      await expectLater(
+        ExtensionEndpoint().invoke(_Session(), 'metadata-vndb', 'search', raw),
+        throwsA(
+          isA<InvalidParametersException>().having(
+            (e) => e.message,
+            'sanitized',
+            'Invalid extension input',
+          ),
+        ),
+        reason: raw,
       );
     }
   });

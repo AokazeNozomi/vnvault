@@ -4,39 +4,42 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/art.dart';
+import '../../core/origins.dart';
 import '../../i18n/strings.g.dart';
-import 'connection_controller.dart';
+import '../../ui/art.dart';
+import 'connection_model.dart';
 
 class ConnectForm extends StatefulWidget {
-  const ConnectForm({required this.last, required this.onConnect, super.key});
-  final File last;
+  const ConnectForm({
+    required this.onConnect,
+    this.initialServer,
+    this.initialProfile,
+    super.key,
+  });
+  final String? initialServer;
+  final String? initialProfile;
   final Future<void> Function(Uri, String, String) onConnect;
   @override
   State<ConnectForm> createState() => _ConnectFormState();
 }
 
 class _ConnectFormState extends State<ConnectForm> {
-  final _server = TextEditingController(),
+  late final _server = TextEditingController(text: widget.initialServer ?? ''),
       _token = TextEditingController(),
-      _profile = TextEditingController(text: 'Player');
+      _profile = TextEditingController(text: widget.initialProfile ?? 'Player');
   String? _error;
   bool _busy = false;
-  @override
-  void initState() {
-    super.initState();
-    _restore();
-  }
 
-  Future<void> _restore() async {
-    try {
-      final lines = await widget.last.readAsLines();
-      if (mounted && _server.text.isEmpty && lines.isNotEmpty) {
-        _server.text = lines.first;
-        if (lines.length > 1) _profile.text = lines[1];
+  @override
+  void didUpdateWidget(ConnectForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_server.text.isEmpty &&
+        widget.initialServer != null &&
+        widget.initialServer != oldWidget.initialServer) {
+      _server.text = widget.initialServer!;
+      if (widget.initialProfile != null) {
+        _profile.text = widget.initialProfile!;
       }
-    } on FileSystemException {
-      // First use.
     }
   }
 
@@ -60,7 +63,7 @@ class _ConnectFormState extends State<ConnectForm> {
       _error = null;
     });
     try {
-      final uri = serverOrigin(_server.text);
+      final uri = parseServerOrigin(_server.text);
       final token = offline ? '' : _token.text.trim();
       _token.clear();
       await widget.onConnect(uri, token, _profile.text.trim());
@@ -221,8 +224,6 @@ class _ConnectFormState extends State<ConnectForm> {
   }
 }
 
-enum UnlockAction { initialize, connect, offline, changeServer }
-
 class UnlockForm extends StatefulWidget {
   const UnlockForm({
     required this.configured,
@@ -285,7 +286,7 @@ class _UnlockFormState extends State<UnlockForm> {
           : UnlockAction.connect;
       final address = _configured! && !_changeServer
           ? null
-          : serverOrigin(_server.text);
+          : parseServerOrigin(_server.text);
       final pass = _pass.text, token = offline ? '' : _token.text.trim();
       _pass.clear();
       _token.clear();

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as path;
 import '../generated/protocol.dart';
 import 'patch.dart';
 import 'paths.dart';
+import 'safe_fs.dart';
 
 typedef _Stamp = ({int length, DateTime modified, DateTime changed});
 
@@ -118,6 +119,18 @@ class BuildCatalog {
       _temporaryBytes -= workspace.bytes;
       await workspace.dispose();
     }
+  }
+
+  String? _nextEvictionKey(String keepId) {
+    String? oldestOther;
+    for (final entry in _revisions.entries) {
+      if (entry.key == keepId) continue;
+      oldestOther ??= entry.key;
+      if (!_readers.containsKey(entry.value._workspace)) {
+        return entry.key;
+      }
+    }
+    return oldestOther;
   }
 
   void _retire(String id, List<PatchWorkspace> cleanup) {
@@ -256,26 +269,10 @@ class BuildCatalog {
         }
       }
       final names = paths.keys.toList()..sort();
-      final canonical = <String>{};
-      final parents = <String>{};
+      validateNoCaseCollisions(names);
       final files = <BuildFile>[];
       var total = 0;
       for (final name in names) {
-        final lower = name.toLowerCase();
-        if (!canonical.add(lower) || parents.contains(lower)) {
-          throw const FormatException('Ambiguous file');
-        }
-        for (
-          var i = lower.indexOf('/');
-          i >= 0;
-          i = lower.indexOf('/', i + 1)
-        ) {
-          final prefix = lower.substring(0, i);
-          if (canonical.contains(prefix)) {
-            throw const FormatException('Ambiguous directory');
-          }
-          parents.add(prefix);
-        }
         final source = paths[name]!;
         final parent = path.isWithin(root, source.path)
             ? root
@@ -347,7 +344,9 @@ class BuildCatalog {
       while (_revisions.length > 64 ||
           _retainedFiles > maxFiles * 2 ||
           _temporaryBytes > maxPatchBytes * 2) {
-        _retire(_revisions.keys.first, cleanup);
+        final victim = _nextEvictionKey(revision);
+        if (victim == null) break;
+        _retire(victim, cleanup);
       }
       for (final old in cleanup) {
         await old.dispose();

@@ -1,7 +1,19 @@
-part of '../access.dart';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:jose/jose.dart' show JsonWebKey;
+
+import '../random_token.dart';
+import 'policy.dart';
+import 'store.dart';
+
+typedef OidcJsonFetcher = Future<Map<String, dynamic>> Function(
+  Uri url, {
+  Map<String, String>? form,
+});
 
 String _url64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
-String _challenge(String text) => _url64(_digest(text).bytes);
+String _challenge(String text) => _url64(authDigest(text).bytes);
 
 /// Validate claims only after verifying the signature against the issuer's
 /// configured keys. Exposed separately for deterministic regression tests.
@@ -35,14 +47,17 @@ String _challenge(String text) => _url64(_digest(text).bytes);
       exp <= iat ||
       (nbf != null && (nbf is! int || nbf > now + 30)) ||
       state is! String ||
-      !_matches(state, nonce)) {
+      !authMatches(state, nonce)) {
     throw const FormatException('Invalid identity');
   }
   if (claims.containsKey('at_hash')) {
     final hash = claims['at_hash'];
     if (accessToken.isEmpty ||
         hash is! String ||
-        !_matches(hash, _url64(_digest(accessToken).bytes.take(16).toList()))) {
+        !authMatches(
+          hash,
+          _url64(authDigest(accessToken).bytes.take(16).toList()),
+        )) {
       throw const FormatException('Invalid access token');
     }
   }
@@ -51,13 +66,13 @@ String _challenge(String text) => _url64(_digest(text).bytes);
       ? values.whereType<String>().toSet()
       : <String>{};
   return (
-    owner: 'oidc:${_digest(jsonEncode([issuer, subject]))}',
+    owner: 'oidc:${authDigest(jsonEncode([issuer, subject]))}',
     groups: groups,
   );
 }
 
-class _Oidc {
-  _Oidc(Map<String, String> env, this.origin)
+class Oidc {
+  Oidc(Map<String, String> env, this.origin, {this._fetchJson})
     : issuer = env['OIDC_ISSUER'] ?? '',
       client = env['OIDC_CLIENT_ID'] ?? '',
       secret = env['OIDC_CLIENT_SECRET'] ?? '',
@@ -70,9 +85,11 @@ class _Oidc {
       throw StateError('Invalid OIDC configuration');
     }
   }
+
   final String issuer, client, secret, method;
   final bool autoLogin;
   final Uri origin;
+  final OidcJsonFetcher? _fetchJson;
   final _discoveryAge = Stopwatch();
   final _keysAge = Stopwatch();
   final _attempt = Stopwatch();
@@ -81,9 +98,9 @@ class _Oidc {
   Uri get _callback => origin.resolve('/auth/oidc/callback');
 
   Uri _endpoint(Object? value) {
-    if (value is! String) throw const _Reject(502);
+    if (value is! String) throw const AuthReject(502);
     final uri = canonicalOrigin(value, allowPath: true);
-    if (uri.origin != Uri.parse(issuer).origin) throw const _Reject(502);
+    if (uri.origin != Uri.parse(issuer).origin) throw const AuthReject(502);
     return uri;
   }
 
@@ -91,6 +108,9 @@ class _Oidc {
     Uri url, {
     Map<String, String>? form,
   }) async {
+    if (_fetchJson != null) {
+      return _fetchJson(url, form: form);
+    }
     final http = io.HttpClient()
       ..connectionTimeout = const Duration(seconds: 5);
     Future<Map<String, dynamic>> send() async {
@@ -115,10 +135,12 @@ class _Oidc {
         request.write(Uri(queryParameters: form).query);
       }
       final response = await request.close();
-      if (response.statusCode != 200) throw const _Reject(502);
+      if (response.statusCode != 200) throw const AuthReject(502);
       final bytes = <int>[];
       await for (final chunk in response) {
-        if (bytes.length + chunk.length > 512 * 1024) throw const _Reject(502);
+        if (bytes.length + chunk.length > 512 * 1024) {
+          throw const AuthReject(502);
+        }
         bytes.addAll(chunk);
       }
       return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
@@ -127,7 +149,7 @@ class _Oidc {
     try {
       return await send().timeout(const Duration(seconds: 10));
     } on Object {
-      throw const _Reject(502);
+      throw const AuthReject(502);
     } finally {
       http.close(force: true);
     }
@@ -141,7 +163,7 @@ class _Oidc {
     final discovery = await _json(
       _endpoint('$base.well-known/openid-configuration'),
     );
-    if (discovery['issuer'] != issuer) throw const _Reject(502);
+    if (discovery['issuer'] != issuer) throw const AuthReject(502);
     for (final field in [
       'token_endpoint',
       'authorization_endpoint',
@@ -157,9 +179,11 @@ class _Oidc {
     return discovery;
   }
 
-  Future<Uri> start(_Store store, String binding) async {
+  Future<Uri> start(AuthStore store, String binding) async {
     final discovery = await _discover();
-    final nonce = _random(), state = _random(), verifier = _random();
+    final nonce = randomBase64UrlToken();
+    final state = randomBase64UrlToken();
+    final verifier = randomBase64UrlToken();
     await store.saveState(state, binding, verifier, nonce);
     return _endpoint(discovery['authorization_endpoint']).replace(
       queryParameters: {
@@ -175,19 +199,35 @@ class _Oidc {
     );
   }
 
-  Future<Uri?> logout() async {
-    final endpoint = _discovery?['end_session_endpoint'];
+  Future<Uri?> logout({
+    Duration discoveryTimeout = const Duration(seconds: 5),
+  }) async {
+    Map<String, dynamic>? discovery = _discovery;
+    if (discovery == null) {
+      try {
+        discovery = await _discover().timeout(discoveryTimeout);
+      } on Object {
+        // Still allow callers to clear the local session cookie when IdP
+        // discovery is unreachable or slow after a restart.
+        return null;
+      }
+    }
+    final endpoint = discovery['end_session_endpoint'];
     if (endpoint == null) return null;
-    return _endpoint(endpoint).replace(
-      queryParameters: {
-        'client_id': client,
-        'post_logout_redirect_uri': origin.resolve('/').toString(),
-      },
-    );
+    try {
+      return _endpoint(endpoint).replace(
+        queryParameters: {
+          'client_id': client,
+          'post_logout_redirect_uri': origin.resolve('/').toString(),
+        },
+      );
+    } on Object {
+      return null;
+    }
   }
 
   Future<JsonWebKey> _key(Uri url, String kid) async {
-    List<_Row> candidates() => _keys.where((key) {
+    List<AuthRow> candidates() => _keys.where((key) {
       final ops = key['key_ops'];
       return key['kid'] == kid &&
           key['kty'] == 'RSA' &&
@@ -209,13 +249,13 @@ class _Oidc {
     }
     final found = candidates();
     if (found.length != 1 || _keysAge.elapsed.inMinutes >= 30) {
-      throw const _Reject(401);
+      throw const AuthReject(401);
     }
     return JsonWebKey.fromJson(found.single);
   }
 
   Future<({String owner, Set<String> groups})> complete(
-    _Store store,
+    AuthStore store,
     String binding,
     Map<String, List<String>> params,
   ) async {
@@ -225,7 +265,7 @@ class _Oidc {
         codes == null ||
         codes.length != 1 ||
         codes.single.isEmpty) {
-      throw const _Reject(401);
+      throw const AuthReject(401);
     }
     final state = await store.takeState(states.single, binding);
     final discovery = await _discover();
@@ -244,7 +284,7 @@ class _Oidc {
       Map<String, dynamic> decode(String s) =>
           jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(s))))
               as Map<String, dynamic>;
-      if (parts.length != 3) throw const _Reject(401);
+      if (parts.length != 3) throw const AuthReject(401);
       final header = decode(parts.first);
       final kid = header['kid'];
       if (header['alg'] != 'RS256' ||
@@ -252,7 +292,7 @@ class _Oidc {
           kid.isEmpty ||
           header.containsKey('crit') ||
           header.containsKey('b64')) {
-        throw const _Reject(401);
+        throw const AuthReject(401);
       }
       final key = await _key(_endpoint(discovery['jwks_uri']), kid);
       if (!key.verify(
@@ -260,7 +300,7 @@ class _Oidc {
         base64Url.decode(base64Url.normalize(parts.last)),
         algorithm: 'RS256',
       )) {
-        throw const _Reject(401);
+        throw const AuthReject(401);
       }
       return validateClaims(
         decode(parts[1]),
@@ -271,7 +311,7 @@ class _Oidc {
         now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
     } on Object {
-      throw const _Reject(401);
+      throw const AuthReject(401);
     }
   }
 }

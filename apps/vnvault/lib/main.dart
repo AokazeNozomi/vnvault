@@ -6,14 +6,17 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app/foreground_cover.dart';
 import 'app/home.dart';
 import 'app/session_coordinator.dart';
-import 'core/art.dart';
-import 'core/foreground_cover.dart';
 import 'features/connections/connection_controller.dart';
 import 'features/connections/connection_view.dart';
-import 'features/vault/vault.dart';
+import 'features/library/library_repository.dart';
+import 'features/settings/settings_controller.dart';
+import 'features/vault/vault_controller.dart';
+import 'features/work/work_repository.dart';
 import 'i18n/strings.g.dart';
+import 'ui/art.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -79,10 +82,10 @@ class _VNVaultState extends State<VNVault> {
         final current = cleanup
             ? null
             : Platform.isIOS
-            ? (coordinator.unlocked ?? coordinator.standard)
+            ? (coordinator.unlockedSession ?? coordinator.standardSession)
             : (coordinator.vault.session != null
-                  ? coordinator.unlocked
-                  : coordinator.standard);
+                  ? coordinator.unlockedSession
+                  : coordinator.standardSession);
         final unlock = coordinator.showUnlock && coordinator.unlocked == null;
         final body = coordinator.startup != StartupStatus.ready
             ? _SessionNotice(
@@ -108,7 +111,8 @@ class _VNVaultState extends State<VNVault> {
               )
             : current == null
             ? ConnectForm(
-                last: coordinator.lastServerFile,
+                initialServer: coordinator.initialServer,
+                initialProfile: coordinator.initialProfile,
                 onConnect: coordinator.connectStandard,
               )
             : Home(onDisconnect: coordinator.disconnect);
@@ -118,7 +122,7 @@ class _VNVaultState extends State<VNVault> {
                 ? coordinator.vault
                 : unlock
                 ? coordinator
-                : current,
+                : current?.connection,
           ),
           title: 'VNVault',
           shortcuts: VNVault.shortcuts,
@@ -144,17 +148,38 @@ class _VNVaultState extends State<VNVault> {
               ),
             ),
           ),
-          builder: (context, child) => GlassTheme(
-            data: const GlassThemeData(accentColor: accent),
-            child: child!,
-          ),
+          builder: (context, child) {
+            final themed = GlassTheme(
+              data: const GlassThemeData(accentColor: accent),
+              child: child!,
+            );
+            if (current == null || unlock) return themed;
+            return Consumer(
+              builder: (context, ref, inner) {
+                final solid = ref.watch(
+                  settingsProvider.select((p) => p.solid),
+                );
+                return InheritedGlassSurfaceStyle(
+                  surfaceStyle: solid
+                      ? GlassSurfaceStyle.solid
+                      : GlassSurfaceStyle.glass,
+                  child: inner!,
+                );
+              },
+              child: themed,
+            );
+          },
           home: RouteGlass(child: body),
         );
         final scoped = current == null || unlock
             ? nav
             : ProviderScope(
-                key: ObjectKey(current),
-                overrides: [connectionProvider.overrideWithValue(current)],
+                key: ObjectKey(current.connection),
+                overrides: [
+                  connectionProvider.overrideWithValue(current.connection),
+                  libraryDatabaseProvider.overrideWithValue(current.database),
+                  workDatabaseProvider.overrideWithValue(current.jobs),
+                ],
                 child: nav,
               );
         return VaultGuard(

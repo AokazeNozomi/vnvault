@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault/core/artwork_controls.dart';
+import 'package:vnvault/features/library/artwork_controls.dart';
 
 void main() {
   testWidgets('cover tint stays local and resets when the cover is hidden', (

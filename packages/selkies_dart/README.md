@@ -8,7 +8,7 @@ Pass `frameRate: SelkiesFrameRate.fps60` to `SelkiesSession.connect` to request 
 
 Use `SelkiesSession.connect` with the full `wss://host/api/websockets` endpoint, a session token or Basic credentials and a synchronous `accept` callback. For local tests only, plain WebSockets are accepted on numeric loopback addresses. Redirects, query parameters, URL credentials and fragments are rejected. Never use a server master token as a session token.
 
-Return false from the callback if the decoder cannot accept a packet. A refused video frame requests a new keyframe and skips dependent frames. The client acknowledges received frames, including during still scenes. Use `key` and `pointer` for X11 input and `releaseInput` on focus loss. The server enforces actual control privileges. Legacy mode assumes a controller until told otherwise.
+Return false from the callback if the decoder cannot accept a packet. A refused video frame requests a new keyframe and skips dependent frames. The client acknowledges received frames, including during still scenes. Use `controls.key` and `controls.pointer` for X11 input and `controls.releaseInput` on focus loss. The server enforces actual control privileges. Legacy mode assumes a controller until told otherwise.
 
 Pass a fresh `SelkiesConnectionAttempt` as `attempt` to either WebSocket or WebRTC signaling `connect`. Call `attempt.cancel()` if the user locks or leaves while the upgrade is pending. Close the returned session on disconnect and observe `SelkiesSession.done` for termination. Use a fresh connection and decoder for each attachment. See the [Flutter probe](../../apps/stream_probe/lib/remote_view.dart) for an example.
 

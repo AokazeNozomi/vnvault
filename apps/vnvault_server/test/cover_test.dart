@@ -1,8 +1,15 @@
 import 'dart:convert';
 
+import 'package:serverpod/serverpod.dart' show Session;
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
+import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/library/cover.dart';
+
+class _FakeSession implements Session {
+  @override
+  Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
+}
 
 class _Images extends ProviderTransport {
   final requests = <Uri>[];
@@ -142,6 +149,29 @@ void main() {
         images.bytes = List.filled(size, 1);
         await expectLater(review.preview(1, '11', 0), throwsStateError);
       }
+    },
+  );
+
+  test(
+    'previewCover returns existing cover version for optimistic locking',
+    () async {
+      final result = await reviewCover(
+        _FakeSession(),
+        'previewCover',
+        {'id': 1, 'game': '11', 'index': 0},
+        findEntry: (_, id) async => LibraryEntry(
+          id: id,
+          folder: 'Game',
+          executable: 'game.exe',
+          title: 'Game',
+        ),
+        readOldCover: (_, _) async => {'version': 'nonce-abc123'},
+        coverReview: review,
+        standardOnlyOverride: true,
+      );
+      expect(result['version'], 'nonce-abc123');
+      expect(result['standardOnly'], isTrue);
+      expect(result['bytes'], 'BwgJ');
     },
   );
 }

@@ -6,11 +6,7 @@ import 'package:test/test.dart';
 import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
-class _Reader implements ClientAuthKeyProvider {
-  @override
-  Future<String?> get authHeaderValue async =>
-      'Bearer ${Platform.environment['API_KEY']!}';
-}
+import 'support/api_key_provider.dart';
 
 /// Only run in the isolated smoke environment with a disposable game 1.
 void main() {
@@ -20,7 +16,7 @@ void main() {
       final temp = await Directory.systemTemp.createTemp('save-rpc-');
       addTearDown(() => temp.delete(recursive: true));
       final client = Client('http://127.0.0.1:8080/')
-        ..authKeyProvider = _Reader();
+        ..authKeyProvider = const EnvApiKeyProvider();
       addTearDown(client.close);
       final gameA = await Directory(p.join(temp.path, 'a')).create();
       final gameB = await Directory(p.join(temp.path, 'b')).create();

@@ -4,17 +4,19 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/launcher_view.dart';
-import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_model.dart';
+import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/library/library_view.dart';
 import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault_client/vnvault_client.dart';
+
+import 'support/fakes.dart';
 
 Fields _host(String name, String state, {int? entry = 1, bool online = true}) =>
     {
@@ -45,32 +47,19 @@ class _Play extends Fake implements EndpointPlay {
   }
 }
 
-class _Client extends Fake implements Client {
-  @override
-  final _Play play = _Play();
-}
+class _Connection extends FakeLibraryConnection {
+  _Connection()
+    : super(
+        online: true,
+        client: FakeClient(play: _Play()),
+        controlClient: FakeClient(play: _Play()),
+      );
 
-class _Connection extends Fake implements LibraryConnection {
-  @override
-  final _Client client = _Client();
-  @override
-  final _Client controlClient = _Client();
-  @override
-  final runtime = GameRuntime();
-  @override
-  bool online = true;
+  _Play get play => client.play as _Play;
+  _Play get controlPlay => controlClient.play as _Play;
+
   @override
   bool get closed => !online;
-  final leases = <String>[];
-  @override
-  void rememberLease(String lease, int entry, String host) {
-    leases.add('attach:$host/$entry/$lease');
-  }
-
-  @override
-  Future<void> detach(String lease) async {
-    leases.add('detach:$lease');
-  }
 }
 
 Future<void> _mount(
@@ -86,6 +75,7 @@ Future<void> _mount(
         key: ObjectKey(session),
         overrides: [
           connectionProvider.overrideWithValue(session),
+          libraryDatabaseProvider.overrideWithValue(FakeLibraryDatabase()),
           settingsProvider.overrideWithBuild(
             (ref, controller) => const Preferences(),
           ),
@@ -102,7 +92,14 @@ Future<void> _mount(
           home: Scaffold(
             body: picker
                 ? LauncherView(novel: novel)
-                : LibraryView(installed: installed),
+                : LibraryView(
+                    installed: installed,
+                    topBanner: (_, novels, revision) => ResumeStrip(
+                      key: ObjectKey(session),
+                      novels: novels,
+                      revision: revision,
+                    ),
+                  ),
           ),
         ),
       ),
@@ -121,11 +118,11 @@ void main() {
       expect(find.text('Desk'), findsOneWidget);
       expect(find.text('Juniper'), findsNWidgets(2));
       await tester.pump(const Duration(minutes: 2));
-      expect(session.client.play.reads, 1);
+      expect(session.play.reads, 1);
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
-      expect(session.controlClient.play.actions, ['Desk/1/resume:reviewed']);
-      expect(session.client.play.actions, isEmpty);
+      expect(session.controlPlay.actions, ['Desk/1/resume:reviewed']);
+      expect(session.play.actions, isEmpty);
       expect(session.leases, [
         'attach:Desk/1/this-attempt',
         'detach:this-attempt',
@@ -138,7 +135,7 @@ void main() {
     'Unavailable, active, mismatched and missing sessions never appear as quick resume',
     (tester) async {
       final session = _Connection();
-      session.client.play.data = [
+      session.play.data = [
         _host('Other', 'suspended', entry: 5),
         _host('Away', 'suspended', online: false),
         _host('Busy', 'running'),
@@ -149,11 +146,11 @@ void main() {
       await _mount(tester, session);
       expect(find.text('Resume'), findsNothing);
       expect(find.text('Juniper'), findsOneWidget);
-      session.client.play.data = [_host('Ready', 'suspended')];
+      session.play.data = [_host('Ready', 'suspended')];
       await tester.tap(find.byTooltip('Refresh'));
       await tester.pumpAndSettle();
       expect(find.text('Resume'), findsOneWidget);
-      expect(session.client.play.reads, 2);
+      expect(session.play.reads, 2);
     },
   );
 
@@ -162,14 +159,14 @@ void main() {
     (tester) async {
       final session = _Connection();
       await _mount(tester, session);
-      session.client.play.data = [_host('Desk', 'running')];
+      session.play.data = [_host('Desk', 'running')];
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, 'Take over'), findsOneWidget);
-      expect(session.controlClient.play.actions, isEmpty);
+      expect(session.controlPlay.actions, isEmpty);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(session.controlClient.play.actions, isEmpty);
+      expect(session.controlPlay.actions, isEmpty);
       expect(find.text('Resume'), findsNothing);
     },
   );
@@ -179,13 +176,13 @@ void main() {
     (tester) async {
       final session = _Connection();
       await _mount(tester, session);
-      session.client.play.data = [_host('Desk', 'waiting')];
+      session.play.data = [_host('Desk', 'waiting')];
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
-      expect(session.controlClient.play.actions, isEmpty);
+      expect(session.controlPlay.actions, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'Take over'));
       await tester.pumpAndSettle();
-      expect(session.controlClient.play.actions, ['Desk/1/takeover:reviewed']);
+      expect(session.controlPlay.actions, ['Desk/1/takeover:reviewed']);
     },
   );
 
@@ -194,10 +191,10 @@ void main() {
     (tester) async {
       final session = _Connection();
       await _mount(tester, session);
-      session.client.play.data = [_host('Desk', 'suspended', entry: 2)];
+      session.play.data = [_host('Desk', 'suspended', entry: 2)];
       await tester.tap(find.text('Resume'));
       await tester.pumpAndSettle();
-      expect(session.controlClient.play.actions, isEmpty);
+      expect(session.controlPlay.actions, isEmpty);
       expect(find.text('Resume'), findsNothing);
       expect(find.textContaining('session has changed'), findsOneWidget);
     },
@@ -207,7 +204,7 @@ void main() {
     'The picker distinguishes states and confirms before interrupting a player',
     (tester) async {
       final session = _Connection();
-      session.client.play.data = [
+      session.play.data = [
         _host('Desk', 'running'),
         _host('Work', 'waiting'),
         _host('Deck', 'suspended'),
@@ -228,10 +225,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(session.controlClient.play.actions, isEmpty);
+      expect(session.controlPlay.actions, isEmpty);
       await tester.tap(find.widgetWithText(FilledButton, 'Take over'));
       await tester.pumpAndSettle();
-      expect(session.controlClient.play.actions, ['Desk/1/takeover:reviewed']);
+      expect(session.controlPlay.actions, ['Desk/1/takeover:reviewed']);
     },
   );
 
@@ -239,7 +236,7 @@ void main() {
     'A late response cannot cross the lock boundary, offline and installed views skip discovery',
     (tester) async {
       final previous = _Connection();
-      final pending = previous.client.play.pending = Completer<String>();
+      final pending = previous.play.pending = Completer<String>();
       await _mount(tester, previous);
       previous.online = false;
       final current = _Connection()..online = false;
@@ -248,10 +245,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Restricted'), findsNothing);
       expect(find.text('Resume'), findsNothing);
-      expect(current.client.play.reads, 0);
+      expect(current.play.reads, 0);
       final installed = _Connection();
       await _mount(tester, installed, installed: true);
-      expect(installed.client.play.reads, 0);
+      expect(installed.play.reads, 0);
     },
   );
 }

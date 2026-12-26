@@ -1,41 +1,26 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:path/path.dart' as path;
 
-import '../save_paths.dart';
-import '../storage_paths.dart';
+import '../../validation.dart';
 
-final buildHashPattern = RegExp(r'^[0-9a-f]{64}$');
-final _reserved = RegExp(
-  r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
-  caseSensitive: false,
-);
 const _saveDirNames = {'save', 'saves', 'savedata'};
+final _releaseFolderPattern = RegExp(r'^release-[a-zA-Z0-9_-]+$');
 
 bool isSavePath(String relative) {
   final lower = relative.toLowerCase();
   return lower.endsWith('.sav') || lower.split('/').any(_saveDirNames.contains);
 }
 
-bool isValidBuildName(String name) =>
-    name.isNotEmpty &&
-    name.length <= 255 &&
-    !name.startsWith('.') &&
-    !name.endsWith('.') &&
-    !name.endsWith(' ') &&
-    !RegExp(r'[\x00-\x1f\\/:*?"<>|]').hasMatch(name) &&
-    !_reserved.hasMatch(name);
-
 class BuildPart {
-  BuildPart(this.name, this.size, this.hash);
-  final String name, hash;
+  const BuildPart(this.name, this.size, this.hash);
+  final String name;
   final int size;
+  final String hash;
 }
 
 class BuildManifest {
-  BuildManifest(
+  const BuildManifest(
     this.id,
     this.version,
     this.patch,
@@ -43,8 +28,11 @@ class BuildManifest {
     this.files,
     this.total,
   );
-  final int id, total;
-  final String version, patch, executable;
+  final int id;
+  final int total;
+  final String version;
+  final String patch;
+  final String executable;
   final List<BuildPart> files;
 
   factory BuildManifest.parse(String raw) {
@@ -61,22 +49,21 @@ class BuildManifest {
         executable = data['executable'],
         rows = data['files'];
     if (version is! String ||
-        !buildHashPattern.hasMatch(version) ||
+        !isSha256Hex(version) ||
         version != sha256.convert(utf8.encode(jsonEncode(data))).toString() ||
         id is! int ||
         id <= 0 ||
         patch is! String ||
-        patch.isNotEmpty && !isValidBuildName(patch) ||
+        patch.isNotEmpty && !isPortableName(patch) ||
         executable is! String ||
-        !isValidBuildName(executable) ||
+        !isPortableName(executable) ||
         !executable.toLowerCase().endsWith('.exe') ||
         rows is! List<dynamic> ||
         rows.length > 100000) {
       throw const FormatException('Invalid build');
     }
     final files = <BuildPart>[];
-    final paths = <String>{};
-    final parents = <String>{};
+    final names = <String>[];
     var total = 0;
     for (final row in rows) {
       if (row is! Map<String, dynamic>) {
@@ -85,28 +72,21 @@ class BuildManifest {
       final name = row['path'], size = row['size'], hash = row['sha256'];
       if (name is! String ||
           name.length > 2048 ||
-          !name.split('/').every(isValidBuildName) ||
+          !name.split('/').every(isPortableName) ||
           isSavePath(name) ||
           size is! int ||
           size < 0 ||
           size > 1024 * 1024 * 1024 * 1024 - total ||
           hash is! String ||
-          !buildHashPattern.hasMatch(hash)) {
+          !isSha256Hex(hash)) {
         throw const FormatException('Unsafe file or invalid size');
       }
-      final key = name.toLowerCase();
-      if (!paths.add(key) || parents.contains(key)) {
-        throw const FormatException('Duplicate path');
-      }
-      for (var i = key.indexOf('/'); i >= 0; i = key.indexOf('/', i + 1)) {
-        final prefix = key.substring(0, i);
-        if (paths.contains(prefix)) {
-          throw const FormatException('Ambiguous directory');
-        }
-        parents.add(prefix);
-      }
+      names.add(name);
       files.add(BuildPart(name, size, hash));
       total += size;
+    }
+    if (hasCaseInsensitivePathCollision(names)) {
+      throw const FormatException('Duplicate or ambiguous path');
     }
     if (!files.any((file) => file.name == executable)) {
       throw const FormatException('Missing executable');
@@ -116,8 +96,11 @@ class BuildManifest {
 }
 
 class InstalledRevision {
-  InstalledRevision(this.folder, this.version, this.executable);
-  final String folder, version, executable;
+  const InstalledRevision(this.folder, this.version, this.executable);
+  final String folder;
+  final String version;
+  final String executable;
+
   factory InstalledRevision.parse(Object? json) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('Invalid install record');
@@ -126,101 +109,20 @@ class InstalledRevision {
         version = json['build'],
         exe = json['executable'];
     if (folder is! String ||
-        !RegExp(r'^release-[a-zA-Z0-9_-]+$').hasMatch(folder) ||
+        !_releaseFolderPattern.hasMatch(folder) ||
         version is! String ||
-        !buildHashPattern.hasMatch(version) ||
+        !isSha256Hex(version) ||
         exe is! String ||
-        !isValidBuildName(exe) ||
+        !isPortableName(exe) ||
         !exe.toLowerCase().endsWith('.exe')) {
       throw const FormatException('Unsafe install record');
     }
     return InstalledRevision(folder, version, exe);
   }
+
   Map<String, String> toJson() => {
     'folder': folder,
     'build': version,
     'executable': executable,
   };
-}
-
-class InstallRollback {
-  final files = SaveFileChanges();
-  Directory? backup;
-}
-
-Stream<List<int>> readCheckedFile(File file, void Function() check) =>
-    file.openRead().map((chunk) {
-      check();
-      return chunk;
-    });
-
-Future<bool> isVerifiedPart(
-  File file,
-  BuildPart part,
-  void Function() check,
-) async {
-  if (!await file.exists() || await file.length() != part.size) return false;
-  return (await sha256.bind(readCheckedFile(file, check)).single).toString() ==
-      part.hash;
-}
-
-Future<void> copyInstallFile(
-  Directory root,
-  StoragePaths paths,
-  File file,
-  File target,
-  void Function() check,
-) async {
-  await guardInstallPath(root, paths, file.parent, file.path);
-  await guardInstallPath(root, paths, target.parent, target.path);
-  final output = target.openWrite();
-  try {
-    await output.addStream(readCheckedFile(file, check));
-  } finally {
-    await output.close();
-  }
-}
-
-Future<bool> guardInstallPath(
-  Directory root,
-  StoragePaths paths,
-  Directory base,
-  String target, {
-  bool reuse = false,
-  bool createParents = false,
-}) async {
-  if (!paths.contains(root.path) ||
-      !path.isWithin(root.path, target) ||
-      !path.isWithin(base.path, target)) {
-    throw const FormatException('Unsafe install path');
-  }
-  return paths.check(
-    target,
-    reuseBelow: reuse ? base.path : null,
-    createParents: createParents,
-  );
-}
-
-File receiptFileFor(Directory game, InstalledRevision revision) =>
-    File(path.join(game.path, revision.folder, '.vnvault-manifest.json'));
-
-Future<BuildManifest> readInstallReceipt(
-  Directory root,
-  StoragePaths paths,
-  Directory game,
-  InstalledRevision revision,
-  int id,
-) async {
-  final receipt = receiptFileFor(game, revision);
-  await guardInstallPath(root, paths, game, receipt.path);
-  if (await receipt.length() > 32 * 1024 * 1024) {
-    throw const FormatException('Invalid install receipt');
-  }
-  final manifest = BuildManifest.parse(await receipt.readAsString());
-  if (manifest.id != id ||
-      revision.version != manifest.version ||
-      revision.executable != manifest.executable) {
-    throw const FormatException('Receipt does not match installation');
-  }
-  return manifest;
 }

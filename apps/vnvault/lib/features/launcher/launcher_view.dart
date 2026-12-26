@@ -5,18 +5,45 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/saves.dart';
 
-import '../../core/gamepad.dart';
-import '../../core/glass_controls.dart';
 import '../../i18n/strings.g.dart';
+import '../../ui/gamepad.dart';
+import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
 import '../library/library_controller.dart';
 import '../library/library_model.dart';
+import '../library/library_repository.dart';
 import '../settings/settings_controller.dart';
 import '../work/work_controller.dart';
-import '../work/work_repository.dart';
 import 'launcher_controller.dart';
 import 'runtime.dart';
 import 'save_locations_view.dart';
+
+sealed class _HostChoice {
+  const _HostChoice();
+}
+
+final class _PlayHost extends _HostChoice {
+  const _PlayHost(this.host);
+  final StreamHost host;
+}
+
+final class _StopHost extends _HostChoice {
+  const _StopHost(this.host);
+  final StreamHost host;
+}
+
+sealed class _SaveChoice {
+  const _SaveChoice();
+}
+
+final class _KeepLocalSave extends _SaveChoice {
+  const _KeepLocalSave();
+}
+
+final class _RestoreSave extends _SaveChoice {
+  const _RestoreSave(this.snapshotId);
+  final String snapshotId;
+}
 
 /// A read-only snapshot refreshed on entry, user refresh and player return.
 /// Never persist session information in the library or a global provider.
@@ -56,7 +83,13 @@ class _ResumeStripState extends ConsumerState<ResumeStrip> {
       _notice = null;
     });
     final server = ref.read(connectionProvider);
-    final launcher = Launcher(server, novel, ref.read(settingsProvider));
+    final database = ref.read(libraryDatabaseProvider);
+    final launcher = Launcher(
+      server,
+      database,
+      novel,
+      ref.read(settingsProvider),
+    );
     try {
       _notice = await _playRemote(context, launcher, host);
     } on Object {
@@ -116,9 +149,6 @@ class _ResumeStripState extends ConsumerState<ResumeStrip> {
                     const SizedBox(width: 10),
                     FocusableGlassButton(
                       style: GlassButtonStyle.prominent,
-                      surfaceStyle: ref.watch(settingsProvider).solid
-                          ? GlassSurfaceStyle.solid
-                          : GlassSurfaceStyle.glass,
                       height: 40,
                       enabled: !_busy,
                       onPressed: _busy ? null : () => _resume(novel, host),
@@ -150,6 +180,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
   String? _status;
   Launcher get launcher => Launcher(
     ref.read(connectionProvider),
+    ref.read(libraryDatabaseProvider),
     widget.novel,
     ref.read(settingsProvider),
   );
@@ -193,23 +224,25 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     }
   }
 
-  Future<String?> _choose(String title, Map<String, String> options) async {
-    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return null;
-    return showDialog<String>(
+  Future<T?> _choose<T>(String title, List<(T value, String label)> options) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) {
+      return Future.value();
+    }
+    return showDialog<T>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(title),
         children: [
-          for (final (index, option) in options.entries.indexed)
+          for (final (index, option) in options.indexed)
             InkWell(
               autofocus: index == 0,
-              onTap: () => Navigator.pop(context, option.key),
+              onTap: () => Navigator.pop(context, option.$1),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   vertical: 16,
                   horizontal: 24,
                 ),
-                child: Text(option.value),
+                child: Text(option.$2),
               ),
             ),
           TextButton(
@@ -224,25 +257,17 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
   Future<void> _install(Launcher l, [String patch = '']) async {
     await ref
         .read(transfersControllerProvider.notifier)
-        .enqueue(
-          Download(
-            entry: l.id,
-            title: l.novel.title,
-            patch: patch,
-            paused: false,
-            saveRecovery: false,
-          ),
-        );
+        .enqueue(entry: l.id, title: l.novel.title, patch: patch);
     if (mounted) _status = context.t.addedToDownloads;
   }
 
   Future<void> _patch(Launcher l) async {
     final options = await l.server.client.build.patches(l.id);
     if (!mounted) return;
-    final patch = await _choose(context.t.patches, {
-      '': context.t.originalBuild,
-      for (final option in options) option: option,
-    });
+    final patch = await _choose<String>(context.t.patches, [
+      ('', context.t.originalBuild),
+      for (final option in options) (option, option),
+    ]);
     if (patch != null && mounted) await _install(l, patch);
   }
 
@@ -258,8 +283,13 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       l.id,
       () => l.server.installer.rollback(
         l.id,
-        extraSaveFiles: (release, executable) =>
-            Launcher.extraSaveFiles(l.server, l.id, release, executable),
+        extraSaveFiles: (release, executable) => Launcher.extraSaveFiles(
+          l.server,
+          l.database,
+          l.id,
+          release,
+          executable,
+        ),
       ),
     );
     if (mounted) await ref.read(libraryProvider.notifier).refresh(local: true);
@@ -288,22 +318,25 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       () async => (await l.saves()).history(),
     );
     if (!mounted) return;
-    final selected = await _choose(context.t.saves, {
-      'local': context.t.keepAndUpload,
+    final selected = await _choose<_SaveChoice>(context.t.saves, [
+      (const _KeepLocalSave(), context.t.keepAndUpload),
       for (final item in history)
-        item.id: context.t.saveDescription(
-          heading: item.current
-              ? context.t.currentSave
-              : item.conflict
-              ? context.t.conflictingSave
-              : '',
-          date: item.createdAt.toLocal(),
-          files: context.t.saveFileCount(n: item.files),
-          bytes: context.t.saveByteCount(n: item.bytes),
+        (
+          _RestoreSave(item.id),
+          context.t.saveDescription(
+            heading: item.current
+                ? context.t.currentSave
+                : item.conflict
+                ? context.t.conflictingSave
+                : '',
+            date: item.createdAt.toLocal(),
+            files: context.t.saveFileCount(n: item.files),
+            bytes: context.t.saveByteCount(n: item.bytes),
+          ),
         ),
-    });
+    ]);
     if (selected == null || !mounted) return;
-    final upload = selected == 'local';
+    final upload = selected is _KeepLocalSave;
     if (!await _confirm(
       context,
       upload ? context.t.keepLocal : context.t.restoreSaves,
@@ -313,10 +346,11 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     }
     await l.server.exclusive(l.id, () async {
       final sync = await l.saves();
-      if (upload) {
-        await sync.keepLocal(reviewedHistory: history);
-      } else {
-        await sync.restore(selected, reviewedHistory: history);
+      switch (selected) {
+        case _KeepLocalSave():
+          await sync.keepLocal(reviewedHistory: history);
+        case _RestoreSave(:final snapshotId):
+          await sync.restore(snapshotId, reviewedHistory: history);
       }
     });
     if (mounted) _status = context.t.savesSynced;
@@ -325,47 +359,46 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
   Future<void> _remote(Launcher l) async {
     final hosts = await l.hosts();
     if (!mounted) return;
-    final options = <String, String>{};
+    final options = <(_HostChoice, String)>[];
 
     for (final host in hosts) {
-      final id = host.id;
       if (host.entry == l.id) {
         final status = switch (host.state) {
           HostState.running => context.t.sessionRunning,
           HostState.waiting => context.t.sessionWaiting,
           HostState.suspended => context.t.sessionSuspended,
-          HostState.idle => throw StateError("Idle host has a game"),
+          HostState.idle => throw StateError('Idle host has a game'),
         };
         final action = host.needsTakeover
             ? context.t.takeOver
             : context.t.resume;
-        options['resume/$id'] = '$action · ${host.name} · $status';
-        options['stop/$id'] = '${context.t.stop} · ${host.name}';
+        options.add((_PlayHost(host), '$action · ${host.name} · $status'));
+        options.add((_StopHost(host), '${context.t.stop} · ${host.name}'));
       } else if (host.state == HostState.idle) {
-        options['start/$id'] = '${context.t.stream} · ${host.name}';
+        options.add((_PlayHost(host), '${context.t.stream} · ${host.name}'));
       }
     }
     if (options.isEmpty) {
       _status = context.t.noHosts;
       return;
     }
-    final command = await _choose(context.t.stream, options);
-    if (command == null || !mounted) return;
-    final split = command.indexOf('/');
-    final action = command.substring(0, split);
-    final host = command.substring(split + 1);
-    final selected = hosts.firstWhere((item) => item.id == host);
-    if (action == 'stop') {
-      if (await _confirm(context, context.t.stop, context.t.stopPrompt) &&
-          mounted &&
-          StreamHost.connected(l.server)) {
-        await l.control(host, action, generation: selected.generation);
-      }
-      return;
+    final choice = await _choose<_HostChoice>(context.t.stream, options);
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case _StopHost(:final host):
+        if (await _confirm(context, context.t.stop, context.t.stopPrompt) &&
+            mounted &&
+            StreamHost.connected(l.server)) {
+          await l.control(
+            host.id,
+            StreamAction.stop,
+            generation: host.generation,
+          );
+        }
+      case _PlayHost(:final host):
+        final status = await _playRemote(context, l, host);
+        if (mounted) _status = status;
     }
-
-    final status = await _playRemote(context, l, selected);
-    if (mounted) _status = status;
   }
 
   @override
@@ -373,8 +406,15 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
     final t = context.t;
     final n = widget.novel;
     final online = ref.watch(connectionProvider).online;
-    final downloads = ref.watch(transfersControllerProvider);
-    final queued = downloads.queue.any((d) => d.entry == n.id);
+    final downloadState = ref.watch(
+      transfersControllerProvider.select(
+        (s) => (
+          queued: s.queue.any((d) => d.entry == n.id),
+          progress: s.active == n.id ? s.progress : null,
+        ),
+      ),
+    );
+    final queued = downloadState.queued;
     final desktop = GameRuntime.supported;
     final disabled = queued || _busy;
     return Column(
@@ -459,9 +499,7 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
         if (queued || _busy)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: LinearProgressIndicator(
-              value: downloads.active == n.id ? downloads.progress : null,
-            ),
+            child: LinearProgressIndicator(value: downloadState.progress),
           ),
         if (_status != null)
           Padding(
@@ -503,68 +541,61 @@ Future<String?> _playRemote(
   Launcher l,
   StreamHost selected,
 ) async {
-  if (!StreamHost.connected(l.server)) return null;
-  final host = selected.id;
-  var generation = selected.generation;
-  var action = selected.state == HostState.idle ? 'start' : 'resume';
-  if (action == 'resume') {
-    final refreshed = (await l.hosts())
-        .where((h) => h.id == host && h.entry == l.id)
-        .firstOrNull;
-    if (!context.mounted || !StreamHost.connected(l.server)) return null;
-    if (refreshed == null) return context.t.sessionChanged;
-    generation = refreshed.generation;
-    if (refreshed.needsTakeover) {
-      final confirmed = await _confirm(
-        context,
-        context.t.takeOver,
-        context.t.takeOverPrompt(host: refreshed.name),
-      );
-      if (!confirmed || !context.mounted || !StreamHost.connected(l.server)) {
-        return null;
-      }
-      action = 'takeover';
-    }
+  var preparation = await l.prepareStream(selected);
+  if (!context.mounted) {
+    if (preparation is StreamReady) await l.server.detach(preparation.lease);
+    return null;
   }
-  final result = await l.control(host, action, generation: generation);
-  final lease = label(result['lease']);
-  if (lease.isEmpty) throw const FormatException();
-  l.server.rememberLease(lease, l.id, host);
-  try {
-    if (!context.mounted ||
-        ModalRoute.of(context)?.isCurrent == false ||
-        l.server.closed ||
-        (GameRuntime.supported && l.server.runtime.locked)) {
+  if (preparation is StreamTakeoverRequired) {
+    final confirmed = await _confirm(
+      context,
+      context.t.takeOver,
+      context.t.takeOverPrompt(host: preparation.host.name),
+    );
+    if (!confirmed || !context.mounted) return null;
+    preparation = await l.prepareStream(
+      preparation.host,
+      confirmedTakeover: true,
+    );
+    if (!context.mounted) {
+      if (preparation is StreamReady) await l.server.detach(preparation.lease);
       return null;
     }
-    final endpoint = Uri.parse(label(result['endpoint']));
-    if (endpoint.host.isEmpty ||
-        endpoint.userInfo.isNotEmpty ||
-        !(endpoint.scheme == 'wss' ||
-            endpoint.scheme == 'ws' &&
-                {'localhost', '127.0.0.1', '::1'}.contains(endpoint.host))) {
-      throw const FormatException();
-    }
-    final lost = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        // The outgoing surface must clear as soon as playback stops.
-        allowSnapshotting: false,
-        builder: (context) => GamepadPlayback(
-          child: _Player(
-            endpoint: endpoint,
-            token: label(result['token']),
-            webRtc: l.prefs.webRtc,
-            software: l.prefs.software,
-            frameRate: l.prefs.highFrameRate
-                ? SelkiesFrameRate.fps60
-                : SelkiesFrameRate.fps30,
+  }
+  switch (preparation) {
+    case StreamCancelled():
+    case StreamTakeoverRequired():
+      return null;
+    case StreamChanged():
+      return context.t.sessionChanged;
+    case StreamReady(:final endpoint, :final token, :final lease):
+      try {
+        if (ModalRoute.of(context)?.isCurrent == false ||
+            l.server.closed ||
+            (GameRuntime.supported && l.server.runtime.locked)) {
+          return null;
+        }
+        final lost = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            // The outgoing surface must clear as soon as playback stops.
+            allowSnapshotting: false,
+            builder: (context) => GamepadPlayback(
+              child: _Player(
+                endpoint: endpoint,
+                token: token,
+                webRtc: l.prefs.webRtc,
+                software: l.prefs.software,
+                frameRate: l.prefs.highFrameRate
+                    ? SelkiesFrameRate.fps60
+                    : SelkiesFrameRate.fps30,
+              ),
+            ),
           ),
-        ),
-      ),
-    );
-    return lost == true && context.mounted ? context.t.streamLost : null;
-  } finally {
-    await l.server.detach(lease);
+        );
+        return lost == true && context.mounted ? context.t.streamLost : null;
+      } finally {
+        await l.server.detach(lease);
+      }
   }
 }
 
@@ -605,7 +636,9 @@ class _Player extends StatelessWidget {
               SelkiesPlayer(
                 reserveSelect: useNativeGamepad,
                 endpoint: endpoint,
-                token: token,
+                auth: token.isEmpty
+                    ? const SelkiesAnonymousAuth()
+                    : SelkiesTokenAuth(token),
                 webRtc: webRtc,
                 software: software,
                 frameRate: frameRate,

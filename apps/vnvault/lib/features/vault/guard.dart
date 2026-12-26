@@ -4,8 +4,8 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../core/gamepad.dart';
-import 'vault.dart';
+import '../../ui/gamepad.dart';
+import 'vault_controller.dart';
 
 /// No lock affordances or private navigation are built in the standard UI.
 class VaultGuard extends StatefulWidget {

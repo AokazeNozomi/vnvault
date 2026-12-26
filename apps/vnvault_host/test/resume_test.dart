@@ -52,7 +52,7 @@ void main() {
         final received = Completer<void>();
         final session = await SelkiesSession.connect(
           endpoint,
-          token: token,
+          auth: SelkiesTokenAuth(token),
           audio: false,
           accept: (packet) {
             if (packet is H264Frame && !received.isCompleted) {
@@ -70,7 +70,7 @@ void main() {
             throw StateError('Viewer disconnected before the first frame');
           }),
         ]).timeout(const Duration(seconds: 20));
-        expect(session.hasInput, isTrue);
+        expect(session.controls.hasInput, isTrue);
         if (i == 0) {
           session.close();
         } else {
@@ -82,7 +82,7 @@ void main() {
         // A token from the previous attachment must never resume the game.
         final stale = await SelkiesSession.connect(
           endpoint,
-          token: token,
+          auth: SelkiesTokenAuth(token),
           audio: false,
           accept: (_) => true,
         );

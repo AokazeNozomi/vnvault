@@ -570,3 +570,51 @@ class $WorkDatabaseManager {
   $$DownloadsTableTableManager get downloads =>
       $$DownloadsTableTableManager(_db, _db.downloads);
 }
+
+// **************************************************************************
+// RiverpodGenerator
+// **************************************************************************
+
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// ignore_for_file: type=lint, type=warning
+
+@ProviderFor(workDatabase)
+final workDatabaseProvider = WorkDatabaseProvider._();
+
+final class WorkDatabaseProvider
+    extends $FunctionalProvider<WorkDatabase, WorkDatabase, WorkDatabase>
+    with $Provider<WorkDatabase> {
+  WorkDatabaseProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'workDatabaseProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$workDatabaseHash();
+
+  @$internal
+  @override
+  $ProviderElement<WorkDatabase> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  WorkDatabase create(Ref ref) {
+    return workDatabase(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(WorkDatabase value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<WorkDatabase>(value),
+    );
+  }
+}
+
+String _$workDatabaseHash() => r'44757de207a92fbdc3b3d7c244df28561fecf2ce';

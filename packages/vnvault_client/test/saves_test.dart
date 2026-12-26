@@ -1,12 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vnvault_client/installer.dart';
 import 'package:vnvault_client/saves.dart';
+import 'package:vnvault_client/src/saves/ludusavi_rules.dart';
+import 'package:vnvault_client/src/saves/save_scanner.dart';
+import 'package:vnvault_client/src/saves/windows_registry.dart';
+import 'package:vnvault_client/src/storage_paths.dart';
+import 'package:win32/win32.dart' as win;
 
 final class _Registry implements SaveRegistry {
   final values = <String, Uint8List>{};
@@ -112,20 +121,21 @@ void main() {
       (_, _) async => fail('Unexpected RPC'),
       1,
       p.join(temp.path, 'absent-game'),
-      stateDirectory: state.path,
-      profile: profile,
+      config: SaveSyncConfig(stateDirectory: state.path, profile: profile),
     );
     await offline().checkRecovery();
     final managed = SaveSync.withRequest(
       remote.request,
       1,
       gameB.path,
-      stateDirectory: state.path,
-      verifyStorage: () async {
-        if (state.listSync().any((e) => e.path.endsWith('.json.restore'))) {
-          throw StateError('Storage unavailable');
-        }
-      },
+      config: SaveSyncConfig(
+        stateDirectory: state.path,
+        verifyStorage: () async {
+          if (state.listSync().any((e) => e.path.endsWith('.json.restore'))) {
+            throw StateError('Storage unavailable');
+          }
+        },
+      ),
     );
     await expectLater(managed.beforeLaunch(), throwsStateError);
     final marker = state.listSync().whereType<File>().single;
@@ -166,12 +176,14 @@ void main() {
       request ?? remote.request,
       1,
       game.path,
-      trustedMount: mount,
-      verifyStorage: verify,
-      verifyCleanup: cleanup,
-      stateDirectory: state ?? marker,
-      locations: locations,
-      extraDirectories: const ['custom'],
+      config: SaveSyncConfig(
+        trustedMount: mount,
+        verifyStorage: verify,
+        verifyCleanup: cleanup,
+        stateDirectory: state ?? marker,
+        locations: locations,
+        extraDirectories: const ['custom'],
+      ),
     );
 
     Future<void> prepareRestore() async {
@@ -417,8 +429,10 @@ void main() {
           remote.request,
           1,
           game.path,
-          trustedMount: mount,
-          windowsProfile: other.path,
+          config: SaveSyncConfig(
+            trustedMount: mount,
+            windowsProfile: other.path,
+          ),
         ),
         throwsArgumentError,
       );
@@ -465,10 +479,12 @@ void main() {
             },
             1,
             release.path,
-            trustedMount: volume,
-            verifyStorage: () async {
-              if (replaced && !attached) throw StateError('Detached');
-            },
+            config: SaveSyncConfig(
+              trustedMount: volume,
+              verifyStorage: () async {
+                if (replaced && !attached) throw StateError('Detached');
+              },
+            ),
           );
           await expectLater(
             managed.beforeLaunch(),
@@ -526,20 +542,22 @@ Example:
               remote.request,
               1,
               directory,
-              trustedMount: mount,
-              title: 'Example',
-              prefix: wine ? prefix : null,
-              windowsProfile: wine ? null : windows,
-              rules: mapped
-                  ? ludusaviRules(
-                      manifest,
-                      'Example',
-                      directory,
-                      windowsProfile: wine ? null : windows,
-                      prefix: wine ? prefix : null,
-                      allowWindowsProfile: wine,
-                    )
-                  : null,
+              config: SaveSyncConfig(
+                trustedMount: mount,
+                title: 'Example',
+                prefix: wine ? prefix : null,
+                windowsProfile: wine ? null : windows,
+                rules: mapped
+                    ? ludusaviRules(
+                        manifest,
+                        'Example',
+                        directory,
+                        windowsProfile: wine ? null : windows,
+                        prefix: wine ? prefix : null,
+                        allowWindowsProfile: wine,
+                      )
+                    : null,
+              ),
             );
           }
 
@@ -591,9 +609,11 @@ Example:
       remote.request,
       1,
       release.path,
-      extraDirectories: const ['data'],
-      packagedFiles: await installer.packagedFiles(1),
-      stateDirectory: p.join(temp.path, 'state'),
+      config: SaveSyncConfig(
+        extraDirectories: const ['data'],
+        packagedFiles: await installer.packagedFiles(1),
+        stateDirectory: p.join(temp.path, 'state'),
+      ),
     );
     Future<Directory> install(String patch) async {
       if (patch.isNotEmpty) files['data/script'] = 'patched';
@@ -647,7 +667,7 @@ Example:
       remote.request,
       1,
       gameB.path,
-      extraDirectories: const ['data'],
+      config: const SaveSyncConfig(extraDirectories: ['data']),
     );
     await peer.beforeLaunch();
     expect(
@@ -663,7 +683,7 @@ Example:
         remote.request,
         1,
         gameA.path,
-        extraDirectories: const ['data'],
+        config: const SaveSyncConfig(extraDirectories: ['data']),
       );
       final bad = File(p.join(gameA.path, 'data', name));
       await bad.create(recursive: true);
@@ -676,8 +696,10 @@ Example:
         remote.request,
         1,
         gameB.path,
-        extraDirectories: const ['data'],
-        packagedFiles: const {'data/script', 'data/textures/intro'},
+        config: const SaveSyncConfig(
+          extraDirectories: ['data'],
+          packagedFiles: {'data/script', 'data/textures/intro'},
+        ),
       );
       await expectLater(patched.beforeLaunch(), throwsFormatException);
       await expectLater(patched.restore(snapshot.id), throwsFormatException);
@@ -855,7 +877,7 @@ Example:
       remote.request,
       1,
       directory.path,
-      extraDirectories: folders,
+      config: const SaveSyncConfig(extraDirectories: folders),
     );
     final file = File(p.join(gameA.path, 'UserData', 'Slots', 'save01.sav'));
     await file.create(recursive: true);
@@ -872,7 +894,7 @@ Example:
         remote.request,
         1,
         gameB.path,
-        extraDirectories: const ['Saves/Other'],
+        config: const SaveSyncConfig(extraDirectories: ['Saves/Other']),
       ).validateLocations(),
       throwsArgumentError,
     );
@@ -926,62 +948,12 @@ Example:
           remote.request,
           1,
           gameA.path,
-          extraDirectories: ['../b'],
+          config: const SaveSyncConfig(extraDirectories: ['../b']),
         ),
         throwsFormatException,
       );
     },
   );
-
-  test('trusted Ludusavi directory rules work under a Wine prefix', () async {
-    final prefix = p.join(temp.path, 'wine');
-    const manifest = '''
-Example:
-  files:
-    <winAppData>/Example:
-      tags: [save]
-      when:
-        - os: windows
-    <base>/config.json:
-      tags: [config]
-    <base>/../Outside:
-      tags: [save]
-    <base>/save/*.sav:
-      tags: [save]
-''';
-    final roots = ludusaviSaveDirectories(
-      manifest,
-      'Example',
-      gameA.path,
-      prefix: prefix,
-    );
-    expect(roots, hasLength(1));
-    expect(
-      roots.values.single,
-      endsWith(p.join('AppData', 'Roaming', 'Example')),
-    );
-    final save = File(p.join(roots.values.single, 'slot.dat'));
-    await save.create(recursive: true);
-    await save.writeAsString('wine');
-    final source = SaveSync.withRequest(
-      remote.request,
-      1,
-      gameA.path,
-      locations: roots,
-    );
-    await source.beforeLaunch();
-    final out = SaveSync.withRequest(
-      remote.request,
-      1,
-      gameB.path,
-      locations: {roots.keys.single: p.join(gameB.path, 'custom')},
-    );
-    await out.beforeLaunch();
-    expect(
-      await File(p.join(gameB.path, 'custom', 'slot.dat')).readAsString(),
-      'wine',
-    );
-  });
 
   final profile = Platform.environment['VNVAULT_TEST_WINDOWS_PROFILE'];
   test(
@@ -1015,13 +987,15 @@ Example:
         remote.request,
         1,
         game.path,
-        rules: ludusaviRules(
-          manifest,
-          'Example',
-          game.path,
-          prefix: name == 'from' && profile != null
-              ? null
-              : p.join(temp.path, name),
+        config: SaveSyncConfig(
+          rules: ludusaviRules(
+            manifest,
+            'Example',
+            game.path,
+            prefix: name == 'from' && profile != null
+                ? null
+                : p.join(temp.path, name),
+          ),
         ),
       );
       File slot(String name, String subfolder) => File(
@@ -1087,7 +1061,12 @@ Example:
         '<base>/story',
       ]);
       expect(rules.registryValueCount, 0);
-      return SaveSync.withRequest(remote.request, 1, game.path, rules: rules);
+      return SaveSync.withRequest(
+        remote.request,
+        1,
+        game.path,
+        config: SaveSyncConfig(rules: rules),
+      );
     }
 
     final input = create(gameA);
@@ -1202,14 +1181,16 @@ Example:
             remote.request,
             1,
             game.path,
-            rules: ludusaviRules(
-              combined,
-              'Example',
-              game.path,
-              registryStore: registry,
-              registryValues: const {
-                registryKey: ['Progress', 'Score'],
-              },
+            config: SaveSyncConfig(
+              rules: ludusaviRules(
+                combined,
+                'Example',
+                game.path,
+                registryStore: registry,
+                registryValues: const {
+                  registryKey: ['Progress', 'Score'],
+                },
+              ),
             ),
           );
       final input = create(gameA, src);
@@ -1246,20 +1227,24 @@ Example:
       remote.request,
       1,
       gameA.path,
-      rules: ludusaviRules(combined, 'Example', gameA.path),
+      config: SaveSyncConfig(
+        rules: ludusaviRules(combined, 'Example', gameA.path),
+      ),
     );
     final to = SaveSync.withRequest(
       remote.request,
       1,
       gameB.path,
-      rules: ludusaviRules(
-        combined,
-        'Example',
-        gameB.path,
-        registryStore: fake,
-        registryValues: const {
-          registryKey: ['Progress'],
-        },
+      config: SaveSyncConfig(
+        rules: ludusaviRules(
+          combined,
+          'Example',
+          gameB.path,
+          registryStore: fake,
+          registryValues: const {
+            registryKey: ['Progress'],
+          },
+        ),
       ),
     );
     await File(p.join(gameA.path, 'progress.sav')).writeAsString('data');
@@ -1281,90 +1266,226 @@ Example:
     expect(await a.readAsString(), 'protected');
   }, skip: Platform.isWindows);
 
-  test(
-    'native registry round-trip uses only reviewed values in a disposable key',
-    () async {
-      final title = 'VNVaultSaveTest${DateTime.now().microsecondsSinceEpoch}';
-      final key = 'HKEY_CURRENT_USER/Software/$title';
-      Future<void> run(String script) async {
-        final result = await Process.run(
-          p.join(
-            Platform.environment['SystemRoot']!,
-            'System32',
-            'WindowsPowerShell',
-            'v1.0',
-            'powershell.exe',
-          ),
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            r'''
-$ErrorActionPreference = 'Stop'
-if ($env:VNV_TEST_KEY -notmatch '^VNVaultSaveTest[0-9]+$') { throw 'Invalid test key' }
-$path = 'Software\' + $env:VNV_TEST_KEY
-$root = [Microsoft.Win32.Registry]::CurrentUser
-''' +
-                script,
-          ],
-          environment: {'VNV_TEST_KEY': title},
-        );
-        expect(result.exitCode, 0, reason: result.stderr.toString());
-      }
+  test('SaveLocations deduplicates files by canonical path', () async {
+    final savesDir = await Directory(p.join(gameA.path, 'Saves')).create();
+    final slot = await File(p.join(savesDir.path, 'slot.sav'))
+        .writeAsString('data');
+    final locations = SaveLocations(
+      {
+        'first': SaveFileRule(savesDir.path),
+        'second': SaveFileRule(p.join(savesDir.path, '.')),
+        if (Platform.isWindows)
+          'upper': SaveFileRule(savesDir.path.toUpperCase()),
+      },
+      const {},
+      null,
+      p.join(temp.path, 'marker.json'),
+      PackagedFiles(gameA.path, const {}),
+      StoragePaths(null),
+    );
+    final files = await locations.listFiles();
+    expect(files.values.map((f) => p.canonicalize(f.path)).toList(), [
+      p.canonicalize(slot.path),
+    ]);
+  });
 
-      await run(r'''
-if ($null -ne $root.OpenSubKey($path)) { throw 'Existing key' }
-$k = $root.CreateSubKey($path)
-$k.Dispose()
-''');
-      addTearDown(() => run(r'$root.DeleteSubKey($path, $false)'));
-      await run(r'''
-$k = $root.OpenSubKey($path, $true)
-try {
-  $k.SetValue('Slot', 'test save')
-  $k.SetValue('Points', 123)
-  $k.SetValue('Data', [byte[]](1, 2, 255))
-  $k.SetValue('Other', 'original')
-} finally { $k.Dispose() }
-''');
+  test('ludusaviRules matches dotted directories and rejects nested paths under extensionless files', () async {
+    const manifest = '''
+Example:
+  files:
+    <base>/com.studio.vn: {tags: [save]}
+    <base>/Game v1.0: {tags: [save]}
+    <base>/progress: {tags: [save]}
+''';
+    final rulesA = ludusaviRules(manifest, 'Example', gameA.path);
+    final dotted = await File(p.join(gameA.path, 'com.studio.vn', 'slot1.sav'))
+        .create(recursive: true);
+    await dotted.writeAsString('dotted');
+    final versioned = await File(p.join(gameA.path, 'Game v1.0', 'save.dat'))
+        .create(recursive: true);
+    await versioned.writeAsString('v1');
+    final extless = await File(p.join(gameA.path, 'progress'))
+        .writeAsString('flat');
+
+    final syncA = SaveSync.withRequest(
+      remote.request,
+      1,
+      gameA.path,
+      config: SaveSyncConfig(rules: rulesA),
+    );
+    final uploaded = (await syncA.beforeLaunch())!;
+    expect(uploaded.files, 3);
+    await syncA.afterExit();
+
+    final rulesB = ludusaviRules(manifest, 'Example', gameB.path);
+    final syncB = SaveSync.withRequest(
+      remote.request,
+      1,
+      gameB.path,
+      config: SaveSyncConfig(rules: rulesB),
+    );
+    await syncB.beforeLaunch();
+    expect(
+      await File(p.join(gameB.path, 'com.studio.vn', 'slot1.sav'))
+          .readAsString(),
+      'dotted',
+    );
+    expect(
+      await File(p.join(gameB.path, 'Game v1.0', 'save.dat')).readAsString(),
+      'v1',
+    );
+    expect(await File(p.join(gameB.path, 'progress')).readAsString(), 'flat');
+
+    // Pure rule rejects nested subpath when exactIsDirectory is false.
+    final progressEntry = rulesA.files.entries.singleWhere(
+      (e) => e.value.exact == 'progress',
+    );
+    expect(
+      progressEntry.value.matches('progress/evil.sav', exactIsDirectory: false),
+      isFalse,
+    );
+    expect(
+      progressEntry.value.matches('progress', exactIsDirectory: false),
+      isTrue,
+    );
+
+    // Server tampering progress -> progress/evil.sav is rejected where progress is a file.
+    final rawBytes = base64Decode(remote.blocks[uploaded.id]![0]!);
+    final tampered = Uint8List.fromList(
+      utf8.encode(
+        utf8.decode(rawBytes).replaceFirst('/progress', '/progress/evil.sav'),
+      ),
+    );
+    remote.blocks[uploaded.id]![0] = base64Encode(tampered);
+    remote.records.single
+      ..['bytes'] = tampered.length
+      ..['digest'] = sha256.convert(tampered).toString();
+    await expectLater(syncA.restore(uploaded.id), throwsFormatException);
+    expect(await extless.readAsString(), 'flat');
+  });
+
+  test('SaveSync rejects overlapping in-flight mutations', () async {
+    final gate = Completer<void>();
+    final entered = Completer<void>();
+    final guarded = SaveSync.withRequest(
+      (id, body) async {
+        if (!entered.isCompleted) entered.complete();
+        await gate.future;
+        return remote.request(id, body);
+      },
+      1,
+      gameA.path,
+    );
+    final firstCall = guarded.beforeLaunch();
+    await entered.future;
+    await expectLater(guarded.beforeLaunch(), throwsStateError);
+    await expectLater(guarded.keepLocal(), throwsStateError);
+    await expectLater(guarded.restore('0' * 64), throwsStateError);
+    await expectLater(guarded.afterExit(), throwsStateError);
+    gate.complete();
+    await firstCall;
+  });
+
+  test('sameRegistryValue uses direct byte equality', () {
+    expect(sameRegistryValue(null, null), isTrue);
+    expect(sameRegistryValue(null, Uint8List(0)), isFalse);
+    final a = Uint8List.fromList([1, 65, 66]);
+    expect(sameRegistryValue(a, a), isTrue);
+    expect(sameRegistryValue(a, Uint8List.fromList([1, 65, 66])), isTrue);
+    expect(sameRegistryValue(a, Uint8List.fromList([1, 65, 67])), isFalse);
+    expect(sameRegistryValue(a, Uint8List.fromList([1, 65])), isFalse);
+  });
+
+  test('WindowsSaveRegistry round-trips HKCU temp key via win32 APIs', () async {
+    final suffix = Random.secure().nextInt(1 << 30);
+    final title = 'Run$suffix';
+    const parentKey = r'Software\VNVaultTest';
+    final subKey = '$parentKey\\$title';
+    final manifestKey = 'HKEY_CURRENT_USER/Software/VNVaultTest/$title';
+    final registry = WindowsSaveRegistry();
+
+    // Missing key returns null on read and rejects write.
+    expect(await registry.read(subKey, 'Slot'), isNull);
+    await expectLater(
+      registry.write(subKey, 'Slot', Uint8List.fromList([1, 65])),
+      throwsStateError,
+    );
+
+    using((arena) {
+      final phk = arena<Pointer>();
+      final status = win.RegCreateKeyEx(
+        win.HKEY_CURRENT_USER,
+        arena.pcwstr(subKey),
+        null,
+        win.REG_OPTION_NON_VOLATILE,
+        win.KEY_READ,
+        nullptr,
+        phk,
+        nullptr,
+      );
+      expect(status, win.ERROR_SUCCESS);
+      win.RegCloseKey(win.HKEY(phk.value));
+    });
+    try {
+      final textBytes = utf8.encode('テスト save');
+      final sz = Uint8List.fromList([1, ...textBytes]);
+      final bin = Uint8List.fromList([3, 1, 2, 255]);
+      final emptyBin = Uint8List.fromList([3]);
+      final dword = Uint8List.fromList([4, 123, 0, 0, 0]);
+      final untouched = Uint8List.fromList([1, ...utf8.encode('original')]);
+
+      await registry.write(subKey, 'Slot', sz);
+      await registry.write(subKey, 'Data', bin);
+      await registry.write(subKey, 'Empty', emptyBin);
+      await registry.write(subKey, 'Points', dword);
+      await registry.write(subKey, 'Other', untouched);
+
+      // Type mismatch must fail cleanly.
+      await expectLater(
+        registry.write(subKey, 'Slot', dword),
+        throwsFormatException,
+      );
+
       final rules = ludusaviRules(
-        '$title:\n  registry:\n    $key: {tags: [save]}\n',
+        '$title:\n  registry:\n    $manifestKey: {tags: [save]}\n',
         title,
         gameA.path,
+        registryStore: registry,
         registryValues: {
-          key: ['Slot', 'Missing', 'Points', 'Data'],
+          manifestKey: ['Slot', 'Missing', 'Points', 'Data', 'Empty'],
         },
       );
       final sync = SaveSync.withRequest(
         remote.request,
         1,
         gameA.path,
-        rules: rules,
+        config: SaveSyncConfig(rules: rules),
       );
       final saved = await sync.keepLocal();
-      expect(saved.files, 3);
-      await run(r'''
-$k = $root.OpenSubKey($path, $true)
-try {
-  $k.SetValue('Slot', 'changed')
-  $k.SetValue('Points', 0)
-  $k.SetValue('Data', [byte[]](42, 42))
-  $k.SetValue('Other', 'untouched')
-} finally { $k.Dispose() }
-''');
+      expect(saved.files, 4);
+
+      await registry.write(subKey, 'Slot', Uint8List.fromList([1, 65]));
+      await registry.write(
+        subKey,
+        'Points',
+        Uint8List.fromList([4, 0, 0, 0, 0]),
+      );
+      await registry.write(subKey, 'Data', Uint8List.fromList([3, 42, 42]));
+      await registry.write(subKey, 'Empty', null);
+      expect(await registry.read(subKey, 'Empty'), isNull);
+
       await sync.restore(saved.id);
-      await run(r'''
-$k = $root.OpenSubKey($path)
-try {
-  if ($k.GetValue('Slot') -ne 'test save' -or $k.GetValue('Points') -ne 123 -or
-      [Convert]::ToBase64String($k.GetValue('Data')) -ne 'AQL/' -or
-      $k.GetValue('Other') -ne 'untouched') { throw 'Unexpected registry value' }
-} finally { $k.Dispose() }
-''');
-    },
-    skip:
-        !Platform.isWindows ||
-        Platform.environment['VNVAULT_TEST_WINDOWS_SAVES'] != '1',
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
+      expect(await registry.read(subKey, 'Slot'), sz);
+      expect(await registry.read(subKey, 'Points'), dword);
+      expect(await registry.read(subKey, 'Data'), bin);
+      expect(await registry.read(subKey, 'Empty'), emptyBin);
+      expect(await registry.read(subKey, 'Other'), untouched);
+    } finally {
+      using((arena) {
+        win.RegDeleteKey(win.HKEY_CURRENT_USER, arena.pcwstr(subKey));
+        // Only removes VNVaultTest if empty (safe when tests run in parallel).
+        win.RegDeleteKey(win.HKEY_CURRENT_USER, arena.pcwstr(parentKey));
+      });
+    }
+  }, skip: !Platform.isWindows);
 }

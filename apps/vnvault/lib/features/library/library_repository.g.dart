@@ -1581,3 +1581,52 @@ class $LibraryDatabaseManager {
   $$SaveMappingsTableTableManager get saveMappings =>
       $$SaveMappingsTableTableManager(_db, _db.saveMappings);
 }
+
+// **************************************************************************
+// RiverpodGenerator
+// **************************************************************************
+
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// ignore_for_file: type=lint, type=warning
+
+@ProviderFor(libraryDatabase)
+final libraryDatabaseProvider = LibraryDatabaseProvider._();
+
+final class LibraryDatabaseProvider
+    extends
+        $FunctionalProvider<LibraryDatabase, LibraryDatabase, LibraryDatabase>
+    with $Provider<LibraryDatabase> {
+  LibraryDatabaseProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'libraryDatabaseProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$libraryDatabaseHash();
+
+  @$internal
+  @override
+  $ProviderElement<LibraryDatabase> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  LibraryDatabase create(Ref ref) {
+    return libraryDatabase(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(LibraryDatabase value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<LibraryDatabase>(value),
+    );
+  }
+}
+
+String _$libraryDatabaseHash() => r'fd9d66335dc884ef986d4a4cdbe86f5fb9f384da';

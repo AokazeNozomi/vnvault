@@ -42,11 +42,16 @@ class ExtensionEndpoint extends Endpoint {
     String id,
     String operation,
     String input,
-  ) async => jsonEncode(
-    await Extensions.instance.invoke(
-      id,
-      operation,
-      jsonDecode(input) as Map<String, dynamic>,
-    ),
-  );
+  ) async {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(input);
+    } on FormatException {
+      throw InvalidParametersException('Invalid extension input');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw InvalidParametersException('Invalid extension input');
+    }
+    return jsonEncode(await Extensions.instance.invoke(id, operation, decoded));
+  }
 }

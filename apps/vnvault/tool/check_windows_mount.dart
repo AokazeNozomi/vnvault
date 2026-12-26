@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:path/path.dart' as p;
-import 'package:vnvault/features/vault/storage.dart';
+import 'package:vnvault/features/vault/vault_storage.dart';
 
 /// Use an operator-configured cppcryptfsctl and running cppcryptfs. Isolate the
 /// real user profile by setting the child's two storage paths before startup.

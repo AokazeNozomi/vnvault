@@ -6,15 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault/app/home.dart';
-import 'package:vnvault/core/art.dart';
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_model.dart';
+import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/settings/settings_controller.dart';
+import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
+import 'package:vnvault/ui/art.dart';
 
 String _goldenDirectory() {
   if (Platform.isLinux) return 'linux/';
@@ -139,11 +141,19 @@ void main() {
             'description': 'Deluxe edition.',
           }),
         ];
+        final libraryDb = LibraryDatabase.memory();
+        final workDb = WorkDatabase.memory();
+        addTearDown(() async {
+          await workDb.close();
+          await libraryDb.close();
+        });
         await tester.pumpWidget(
           TranslationProvider(
             child: ProviderScope(
               overrides: [
                 connectionProvider.overrideWithValue(connection),
+                libraryDatabaseProvider.overrideWithValue(libraryDb),
+                workDatabaseProvider.overrideWithValue(workDb),
                 libraryProvider.overrideWithBuild(
                   (ref, controller) async =>
                       (novels: items, refreshing: false, stale: false),
@@ -155,10 +165,14 @@ void main() {
               child: MaterialApp(
                 theme: ThemeData.dark(),
                 debugShowCheckedModeBanner: false,
-                home: GlassTheme(
+                builder: (_, child) => GlassTheme(
                   data: const GlassThemeData(),
-                  child: Home(onDisconnect: () async {}),
+                  child: InheritedGlassSurfaceStyle(
+                    surfaceStyle: GlassSurfaceStyle.solid,
+                    child: child!,
+                  ),
                 ),
+                home: Home(onDisconnect: () async {}),
               ),
             ),
           ),
@@ -234,6 +248,7 @@ void main() {
         if (japanese) expect(find.text('透明度を下げる'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       },
     );
   }

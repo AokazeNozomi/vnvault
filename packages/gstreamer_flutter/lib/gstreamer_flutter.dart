@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -23,15 +24,61 @@ final class PacketPlayer {
           ),
   );
 
+  // Serialize native open/close across attachments so a rapid reopen waits for
+  // any in-flight open and pending close before calling native 'open'.
+  static final _pendingCloses = <Future<void> Function()>[];
+  static final _pendingOpens = <Future<void> Function()>[];
+  static bool _lifecycleRunning = false;
+
+  static Future<T> _enqueue<T>(
+    List<Future<void> Function()> queue,
+    Future<T> Function() action, {
+    bool yieldAfterComplete = false,
+  }) {
+    final completer = Completer<T>();
+    queue.add(() async {
+      try {
+        completer.complete(await action());
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+      if (yieldAfterComplete) {
+        // Let the caller's immediate continuation enqueue a close (e.g. for a
+        // cancelled open) before starting the next queued open.
+        await Future<void>.microtask(() {});
+      }
+    });
+    _pumpLifecycle();
+    return completer.future;
+  }
+
+  static void _pumpLifecycle() {
+    if (_lifecycleRunning) return;
+    _lifecycleRunning = true;
+    unawaited(() async {
+      try {
+        while (_pendingCloses.isNotEmpty || _pendingOpens.isNotEmpty) {
+          final next = _pendingCloses.isNotEmpty
+              ? _pendingCloses.removeAt(0)
+              : _pendingOpens.removeAt(0);
+          await next();
+        }
+      } finally {
+        _lifecycleRunning = false;
+      }
+    }());
+  }
+
   final int _id;
   final int textureId;
   final String decoder;
   bool _closed = false;
+  Future<void>? _closing;
 
   static Future<PacketPlayer> open({
     bool audio = true,
     bool software = false,
-  }) async {
+  }) => _enqueue(_pendingOpens, () async {
     final result = await _channel.invokeMapMethod<String, Object?>('open', {
       'audio': audio,
       'software': software,
@@ -41,7 +88,7 @@ final class PacketPlayer {
       result['texture']! as int,
       result['decoder']! as String,
     );
-  }
+  }, yieldAfterComplete: true);
 
   /// Returns false on backpressure. Retry this unit before its dependents.
   /// [pts] is relative to the pipeline clock. Omit it to timestamp on arrival.
@@ -94,10 +141,13 @@ final class PacketPlayer {
     if (_closed) throw StateError('Player closed');
   }
 
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() {
+    if (_closed) return _closing ?? Future<void>.value();
     _closed = true;
-    await _channel.invokeMethod<void>('close', _id);
+    return _closing = _enqueue(
+      _pendingCloses,
+      () => _channel.invokeMethod<void>('close', _id),
+    );
   }
 }
 

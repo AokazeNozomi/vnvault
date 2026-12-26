@@ -1,11 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:vnvault_server/src/access.dart';
+import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/auth/access.dart';
 import 'package:vnvault_server/src/builds/files.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
-import 'package:vnvault_server/src/play/broker.dart';
 import 'package:vnvault_server/src/generated/serverpod.dart';
 import 'package:vnvault_server/src/library/scan.dart';
+import 'package:vnvault_server/src/play/broker.dart';
 
 String _required(String name) {
   final value = Platform.environment[name];
@@ -23,6 +25,15 @@ Future<void> main(List<String> args) async {
   final access = LibraryAccess.fromEnvironment(Platform.environment);
   final root = Directory(_required('LIBRARY_ROOT'));
   if (!await root.exists()) throw StateError('Library root unavailable');
+  final extensions = Extensions.instance;
+  final broker = HostBroker.instance;
+  AdminService.configure(
+    AdminService.fromEnvironment(
+      Platform.environment,
+      extensions: extensions,
+      broker: broker,
+    ),
+  );
   final pod = Serverpod(
     args,
     config: ServerpodConfig(
@@ -52,7 +63,7 @@ Future<void> main(List<String> args) async {
     authenticationHandler: access.authenticate,
     httpResponseHeaders: access.rpcHeaders,
   );
-  HostBroker.instance.overview();
+  broker.overview();
   access.mount(pod);
   pod.webServer.addRoute(_Health(), '/healthz');
   pod.webServer.addRoute(
@@ -78,16 +89,18 @@ Future<void> main(List<String> args) async {
       ),
     );
   }
+  Timer? storeSyncTimer;
   await pod.start(runInGuardedZone: false);
   try {
     await access.initialize(pod);
-    Extensions.instance.startStoreSync();
     final count = await pod.withSession(
       (session) => importLibrary(session, root),
       enableLogging: false,
     );
     stdout.writeln('Library scan complete ($count candidates).');
+    storeSyncTimer = extensions.startStoreSync();
   } catch (_) {
+    storeSyncTimer?.cancel();
     await pod.shutdown();
     rethrow;
   }

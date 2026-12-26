@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
+import '../builds/paths.dart';
 import '../generated/protocol.dart';
 import '../generated/serverpod.dart';
 
@@ -9,12 +11,10 @@ import '../generated/serverpod.dart';
 // a title. Ignore only recognizable support paths and programs. Stopping at
 // the first executable would hide episodes below a series launcher.
 const _ignoredFolders = {
-  'patches',
+  ...excludedFolderNames,
   '_redist',
   '_commonredist',
   'redist',
-  'savedata',
-  'saves',
   'node_modules',
   'plugins',
   'monobleedingedge',
@@ -24,7 +24,6 @@ final _helper = RegExp(
   r'|^(?:unitycrashhandler(?:32|64)?|crashpad_handler|notification_helper|'
   r'python(?:[0-9.]+)?w?|7z[ag]?|unrar|xdelta3|nwjc|ffmpeg)\.exe$',
 );
-final _invalidName = RegExp(r'[\x00-\x1f\\:]');
 
 /// Discover candidates without executing games, reading file contents or
 /// following links. Folder names are relative to an operator-selected root.
@@ -42,7 +41,7 @@ Future<List<LibraryEntry>> scan(Directory directory) async {
     await for (final item in current.list(followLinks: false)) {
       final name = path.basename(item.path);
       final lower = name.toLowerCase();
-      if (name.startsWith('.') || name.contains(_invalidName)) {
+      if (!isPortableName(name)) {
         continue;
       }
       if (item is Directory && !_ignoredFolders.contains(lower)) {

@@ -1,11 +1,31 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
+import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../core/profile.dart';
+import '../../core/preferences.dart';
+import '../connections/connection_controller.dart';
 
 part 'library_repository.g.dart';
+
+@Riverpod(keepAlive: true)
+LibraryDatabase libraryDatabase(Ref ref) {
+  final connection = ref.watch(connectionProvider);
+  final db = LibraryDatabase.forHome(
+    connection.home,
+    private: connection.private,
+    inMemory: connection.inMemory,
+  );
+  Future<void>? closing;
+  Future<void> close() => closing ??= db.close();
+
+  connection.registerCleanup(close);
+  ref.onDispose(() => unawaited(close()));
+  return db;
+}
 
 class Titles extends Table {
   IntColumn get entry => integer()();
@@ -37,8 +57,36 @@ class SaveMappings extends Table {
 
 @DriftDatabase(tables: [Titles, ProfileOptions, SaveMappings])
 class LibraryDatabase extends _$LibraryDatabase {
-  LibraryDatabase(File file) : super(NativeDatabase(file));
-  LibraryDatabase.memory() : super(NativeDatabase.memory());
+  LibraryDatabase(File file)
+    : super(
+        DatabaseConnection(
+          NativeDatabase.createInBackground(file),
+          closeStreamsSynchronously: true,
+        ),
+      );
+  LibraryDatabase.memory()
+    : super(
+        DatabaseConnection(
+          NativeDatabase.memory(),
+          closeStreamsSynchronously: true,
+        ),
+      );
+
+  factory LibraryDatabase.forHome(
+    Directory home, {
+    required bool private,
+    required bool inMemory,
+  }) => inMemory
+      ? LibraryDatabase.memory()
+      : LibraryDatabase(
+          File(
+            p.join(
+              home.path,
+              private ? 'vault_library.sqlite' : 'library.sqlite',
+            ),
+          ),
+        );
+
   @override
   int get schemaVersion => 3;
   @override

@@ -1,12 +1,26 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:vnvault_client/validation.dart';
 
 import 'runner.dart';
-import 'transport.dart';
 
 final extensionIdPattern = RegExp(r'^(metadata|store)-[a-z][a-z0-9-]{0,53}$');
-final extensionDigestPattern = RegExp(r'^[a-f0-9]{64}$');
+final extensionDigestPattern = sha256HexPattern;
+final _allowedHostPattern = RegExp(r'^[a-z0-9][a-z0-9.-]*\.[a-z]{2,63}$');
+
+/// Pure HTTPS origin allowlist check (no `dart:io`).
+/// Rejects IPv4/IPv6 literals because TLDs must match `[a-z]{2,63}`.
+void validateAllowedHttpsOrigin(Uri uri, Set<String> hosts) {
+  if (uri.scheme != 'https' ||
+      uri.port != 443 ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasFragment ||
+      !hosts.contains(uri.host) ||
+      !_allowedHostPattern.hasMatch(uri.host)) {
+    throw const FormatException('Origin denied');
+  }
+}
 
 Json parseExtensionManifest(
   Json row,
@@ -33,7 +47,7 @@ Json parseExtensionManifest(
     throw const FormatException('Invalid or disallowed manifest');
   }
   for (final host in hosts) {
-    ProviderTransport.allow(Uri.https(host, ''), {host});
+    validateAllowedHttpsOrigin(Uri.https(host, ''), {host});
   }
   final metadata = <String, dynamic>{
     for (final key in [

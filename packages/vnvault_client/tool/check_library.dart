@@ -3,17 +3,13 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:vnvault_client/vnvault_client.dart';
 
-class _Reader implements ClientAuthKeyProvider {
-  @override
-  Future<String?> get authHeaderValue async =>
-      'Bearer ${Platform.environment['API_KEY']!}';
-}
+import '../test/support/api_key_provider.dart';
 
 /// Run inside an isolated server container with at least one test game.
 Future<void> main(List<String> args) async {
   const base = 'http://127.0.0.1:8080/';
   final url = Uri.parse('${base}library/list');
-  final reader = _Reader();
+  const reader = EnvApiKeyProvider();
   final bearer = (await reader.authHeaderValue)!;
   final json = {'content-type': 'application/json'};
   final requests = [

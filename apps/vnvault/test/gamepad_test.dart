@@ -9,8 +9,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:selkies_dart/selkies_dart.dart' show SelkiesControls;
 import 'package:vnvault/app/home.dart';
-import 'package:vnvault/core/gamepad.dart';
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_controller.dart';
@@ -19,23 +18,17 @@ import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
+import 'package:vnvault/ui/gamepad.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
-import 'native_pad.dart';
+import 'support/fakes.dart';
+import 'support/native_pad.dart';
 
 typedef _Key = LogicalKeyboardKey;
 const _desktop = TargetPlatformVariant({
   TargetPlatform.linux,
   TargetPlatform.windows,
 });
-
-class _Database extends Fake implements LibraryDatabase {
-  final saved = <Preferences>[];
-  @override
-  Future<void> save(Preferences value) async => saved.add(value);
-  @override
-  Future<void> updateMetadata(int id, String json) async {}
-}
 
 class _Play extends Fake implements EndpointPlay {
   final commands = <String>[];
@@ -65,45 +58,16 @@ class _Library extends Fake implements EndpointLibrary {
   Future<String> details(int id) async => jsonEncode(_metadata(id));
 }
 
-class _Client extends Fake implements Client {
-  @override
-  final _Play play = _Play();
-  @override
-  final library = _Library();
-}
-
-class _Session extends Fake implements LibraryConnection {
+class _Session extends FakeLibraryConnection {
   _Session({
-    this.online = false,
-    this.preferences = const Preferences(solid: true),
-  });
-  @override
-  final bool online;
-  @override
-  final bool closed = false;
-  @override
-  final origin = Uri.parse('https://example.invalid');
-  @override
-  final Preferences preferences;
-  @override
-  final runtime = GameRuntime();
-  @override
-  final _Database database = _Database();
-  @override
-  final _Client client = _Client();
-  @override
-  Client get controlClient => client;
-  @override
-  Future<T> track<T>(Future<T> Function() operation) => operation();
+    super.online = false,
+    super.preferences = const Preferences(solid: true),
+  }) : super(
+         client: FakeClient(play: _Play(), library: _Library()),
+       );
 
-  final leases = <String>[];
-  @override
-  void rememberLease(String lease, int entry, String host) {
-    leases.add('attach:$lease');
-  }
-
-  @override
-  Future<void> detach(String lease) async => leases.add('detach:$lease');
+  final database = FakeLibraryDatabase();
+  _Play get play => client.play as _Play;
 }
 
 Future<void> _mount(
@@ -121,6 +85,7 @@ Future<void> _mount(
         key: ObjectKey(session),
         overrides: [
           connectionProvider.overrideWithValue(session),
+          libraryDatabaseProvider.overrideWithValue(session.database),
           libraryProvider.overrideWithBuild(
             (ref, controller) => library.future,
           ),
@@ -133,10 +98,16 @@ Future<void> _mount(
           child: MaterialApp(
             shortcuts: VNVault.shortcuts,
             theme: ThemeData.dark(),
-            home: GlassTheme(
+            builder: (_, child) => GlassTheme(
               data: const GlassThemeData(),
-              child: Home(onDisconnect: () async {}),
+              child: InheritedGlassSurfaceStyle(
+                surfaceStyle: session.preferences.solid
+                    ? GlassSurfaceStyle.solid
+                    : GlassSurfaceStyle.glass,
+                child: child!,
+              ),
             ),
+            home: Home(onDisconnect: () async {}),
           ),
         ),
       ),
@@ -280,7 +251,7 @@ void main() {
                       actions.add('next'),
                 },
                 child: RemoteInput(
-                  session: session,
+                  controls: session,
                   reserveSelect: true,
                   child: const SizedBox.expand(),
                 ),
@@ -444,7 +415,7 @@ void main() {
       final session = _Session(online: true);
       await _mount(tester, session);
       await _press(tester, _Key.enter);
-      final pending = session.client.play.pending = Completer<String>();
+      final pending = session.play.pending = Completer<String>();
       await _press(tester, _Key.arrowRight);
       await _press(tester, _Key.enter);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
@@ -455,7 +426,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(SimpleDialog), findsNothing);
-      expect(session.client.play.commands, isEmpty);
+      expect(session.play.commands, isEmpty);
       await _press(tester, _Key.enter);
       expect(find.text('Story 1'), findsOneWidget);
     },
@@ -494,7 +465,7 @@ void main() {
       expect(find.byType(SelkiesPlayer), findsNothing);
       decoder.completeError(PlatformException(code: 'fixture'));
       await tester.pumpAndSettle();
-      expect(session.leases, ['attach:test-lease', 'detach:test-lease']);
+      expect(session.leases, ['attach:desk/1/test-lease', 'detach:test-lease']);
       expect(find.text('Story 1'), findsOneWidget);
     },
     skip: !useNativeGamepad,
@@ -527,13 +498,13 @@ void main() {
       await _press(tester, _Key.gameButtonSelect);
       await tester.pumpAndSettle();
       expect(find.byType(SelkiesPlayer), findsNothing);
-      expect(session.leases, ['attach:test-lease', 'detach:test-lease']);
+      expect(session.leases, ['attach:desk/1/test-lease', 'detach:test-lease']);
       await _press(tester, _Key.enter);
       expect(find.text('Stream · Desk'), findsOneWidget);
       await _press(tester, _Key.gameButtonB);
       await tester.pumpAndSettle();
       expect(find.text('Story 1'), findsOneWidget);
-      expect(session.client.play.commands, ['desk/1/start']);
+      expect(session.play.commands, ['desk/1/start']);
       await _press(tester, _Key.enter);
       await _press(tester, _Key.enter);
       expect(find.byType(SelkiesPlayer), findsOneWidget);
@@ -554,7 +525,7 @@ void main() {
       );
       expect(session.leases, [
         for (var i = 0; i < 3; i++) ...[
-          'attach:test-lease',
+          'attach:desk/1/test-lease',
           'detach:test-lease',
         ],
       ]);

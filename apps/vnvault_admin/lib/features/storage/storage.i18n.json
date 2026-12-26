@@ -1,0 +1,23 @@
+{
+  "inbox": "Store inbox",
+  "inboxUnavailable": "Configure STORE_INBOX on the server to stage purchases.",
+  "inboxEmpty": "There are no staged downloads on this page.",
+  "inboxHelp": "Only completed store downloads appear here. Promoting unpacks a copy into the library and leaves the staged archive in the inbox.",
+  "inboxSummary": "Files · $count · $size staged · $free free",
+  "verify": "Verify checksum",
+  "verified": "The file matches its original SHA-256 checksum.",
+  "damaged": "The checksum changed. Keep this file out of the library.",
+  "removeStaged": "Delete staged file",
+  "removeWarning": "Permanently delete this $size download from the server inbox? The library will stay unchanged.",
+  "removed": "Staged file deleted.",
+  "deletionFailed": "Deletion failed.",
+  "promoteGame": "Promote to library",
+  "promotePatch": "Promote as patch",
+  "promoteGameHelp": "Verify the SHA-256 checksum, unpack safely, and place the files in managed/$target. Existing folders are never overwritten.",
+  "promotePatchHelp": "Verify the SHA-256 checksum, unpack safely, and place the files as a patch folder for the chosen library entry ID.",
+  "targetFolder": "Target folder name",
+  "entryId": "Library entry ID",
+  "invalidTargetName": "Enter a simple folder name without slashes or reserved characters.",
+  "invalidEntryId": "Enter a positive numeric library entry ID.",
+  "promoted": "Staged file promoted into the library."
+}

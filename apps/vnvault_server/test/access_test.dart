@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
-import 'package:vnvault_server/src/access.dart';
+import 'package:vnvault_server/src/auth/access.dart';
 import 'package:vnvault_server/src/auth/policy.dart';
 
 void main() {
@@ -269,4 +269,58 @@ void main() {
       }
     },
   );
+
+  test('OIDC logout discovers end_session_endpoint after restart and falls back safely', () async {
+    const env = {
+      'OIDC_ISSUER': 'https://issuer.example',
+      'OIDC_CLIENT_ID': 'fixture',
+      'OIDC_CLIENT_SECRET': 'secret',
+    };
+    var calls = 0;
+    final oidc = Oidc(
+      env,
+      Uri.parse('https://books.example'),
+      fetchJson: (url, {form}) async {
+        calls++;
+        expect(
+          url.toString(),
+          'https://issuer.example/.well-known/openid-configuration',
+        );
+        return {
+          'issuer': 'https://issuer.example',
+          'authorization_endpoint': 'https://issuer.example/authorize',
+          'token_endpoint': 'https://issuer.example/token',
+          'jwks_uri': 'https://issuer.example/jwks',
+          'end_session_endpoint': 'https://issuer.example/logout',
+        };
+      },
+    );
+    final redirect = await oidc.logout();
+    expect(calls, 1);
+    expect(redirect, isNotNull);
+    expect(redirect!.path, '/logout');
+    expect(redirect.queryParameters['client_id'], 'fixture');
+    expect(
+      redirect.queryParameters['post_logout_redirect_uri'],
+      'https://books.example/',
+    );
+
+    final failing = Oidc(
+      env,
+      Uri.parse('https://books.example'),
+      fetchJson: (_, {form}) async => throw StateError('offline'),
+    );
+    expect(await failing.logout(), isNull);
+
+    final slow = Oidc(
+      env,
+      Uri.parse('https://books.example'),
+      fetchJson: (_, {form}) =>
+          Future.delayed(const Duration(seconds: 10), () => {}),
+    );
+    expect(
+      await slow.logout(discoveryTimeout: const Duration(milliseconds: 20)),
+      isNull,
+    );
+  });
 }

@@ -4,8 +4,15 @@ import 'dart:io';
 
 import 'session.dart';
 
+/// One dedicated Selkies display controlled over loopback HTTP.
+abstract interface class ManagedDisplay implements Display {
+  Future<void> validateTransport({required bool webRtc});
+  Future<void> selectTransport({required bool webRtc});
+  void close();
+}
+
 /// Control-plane requests never leave loopback or follow redirects.
-final class SelkiesDisplay implements Display {
+final class SelkiesDisplay implements ManagedDisplay {
   SelkiesDisplay(this._port, this._master) {
     if (_master.isEmpty || _port < 1 || _port > 65535) {
       throw ArgumentError('Invalid host configuration');
@@ -34,18 +41,37 @@ final class SelkiesDisplay implements Display {
     return result;
   }
 
-  /// Call after revoking the previous attachment, before granting a new one.
-  /// A mode switch restarts the transport for this entire dedicated display.
-  Future<void> selectTransport({required bool webRtc}) async {
-    final target = webRtc ? 'webrtc' : 'websockets';
-    final status = jsonDecode(
-      await _send('status').timeout(const Duration(seconds: 3)),
-    ) as Map<String, dynamic>;
+  String _targetMode({required bool webRtc}) =>
+      webRtc ? 'webrtc' : 'websockets';
+
+  Future<Map<String, dynamic>> _readStatus() async =>
+      jsonDecode(await _send('status').timeout(const Duration(seconds: 3)))
+          as Map<String, dynamic>;
+
+  void _checkTransportSupported(Map<String, dynamic> status, String target) {
     if (status['current_mode'] == target) return;
+    final modes = status['available_modes'];
     if (status['enable_dual_mode'] != true ||
-        !(status['available_modes'] as List<dynamic>).contains(target)) {
+        modes is! List<dynamic> ||
+        !modes.contains(target)) {
       throw StateError('Requested Selkies transport is unavailable');
     }
+  }
+
+  /// Reject an unavailable transport before running save sync or spawning.
+  @override
+  Future<void> validateTransport({required bool webRtc}) async {
+    _checkTransportSupported(await _readStatus(), _targetMode(webRtc: webRtc));
+  }
+
+  /// Call after revoking the previous attachment, before granting a new one.
+  /// A mode switch restarts the transport for this entire dedicated display.
+  @override
+  Future<void> selectTransport({required bool webRtc}) async {
+    final target = _targetMode(webRtc: webRtc);
+    final status = await _readStatus();
+    if (status['current_mode'] == target) return;
+    _checkTransportSupported(status, target);
     final result = jsonDecode(
       await _send('switch', {
         'mode': target,
@@ -90,5 +116,6 @@ final class SelkiesDisplay implements Display {
     }).toList();
   }
 
+  @override
   void close() => _http.close(force: true);
 }

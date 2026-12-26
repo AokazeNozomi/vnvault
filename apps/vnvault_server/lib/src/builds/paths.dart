@@ -1,68 +1,47 @@
-import 'dart:io';
-
-import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
 const maxFiles = 100000;
 const maxBuildBytes = 1024 * 1024 * 1024 * 1024;
 const maxPatchBytes = 8 * 1024 * 1024 * 1024;
 
-final _reserved = RegExp(
-  r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
-  caseSensitive: false,
-);
-final _unsafe = RegExp(r'[\x00-\x1f\\:*?"<>|]');
+const patchArchiveExtensions = {'.zip', '.7z', '.rar', '.exe'};
+const patchRecipeExtension = '.vvpatch';
 
-bool portableName(String name) =>
-    name.isNotEmpty &&
-    name.length <= 255 &&
-    !name.contains('/') &&
-    !_unsafe.hasMatch(name) &&
-    !name.startsWith('.') &&
-    !name.endsWith('.') &&
-    !name.endsWith(' ') &&
-    !_reserved.hasMatch(name);
+const excludedFolderNames = {
+  'savedata',
+  'saves',
+  'patches',
+  'save',
+  'logs',
+  'userdata',
+  'steamapps',
+  'steam_internal',
+  'compatdata',
+};
+
+const _excludedSuffixes = {'.sav', '.log', '.dmp', '.pem', '.key'};
+
+bool portableName(String name) => isPortableName(name);
 
 bool portablePath(String value) =>
     value.length <= 2048 && value.split('/').every(portableName);
 
+bool isValidPatchDirectoryName(String name) {
+  if (!portableName(name)) return false;
+  final lower = name.toLowerCase();
+  if (lower.endsWith(patchRecipeExtension)) return false;
+  return patchArchiveExtensions.every((suffix) => !lower.endsWith(suffix));
+}
+
 bool excludedFromBuild(String name) {
   final key = name.toLowerCase();
   return name.startsWith('.') ||
-      const {
-        'savedata',
-        'saves',
-        'patches',
-        'save',
-        'logs',
-        'userdata',
-        'steamapps',
-        'steam_internal',
-        'compatdata',
-      }.contains(key) ||
-      key.endsWith('.sav') ||
-      key.endsWith('.log') ||
-      key.endsWith('.dmp') ||
-      key.endsWith('.pem') ||
-      key.endsWith('.key');
+      excludedFolderNames.contains(key) ||
+      _excludedSuffixes.any(key.endsWith);
 }
 
-/// Both the library root and temporary cache are controlled by the operator.
-/// Reject link traversal even when a link points back into the same root.
-Future<String> checkedPath(
-  String root,
-  String relative,
-  FileSystemEntityType type,
-) async {
-  if (!portablePath(relative)) {
-    throw const FormatException('Invalid library path');
+void validateNoCaseCollisions(Iterable<String> paths) {
+  if (hasCaseInsensitivePathCollision(paths)) {
+    throw const FormatException('Ambiguous archive entry');
   }
-  final candidate = path.joinAll([root, ...relative.split('/')]);
-  if (await FileSystemEntity.type(candidate, followLinks: false) != type) {
-    throw const FileSystemException('Unavailable library entry');
-  }
-  final resolved = await File(candidate).resolveSymbolicLinks();
-  if (!path.isWithin(root, resolved) || !path.equals(resolved, candidate)) {
-    throw const FileSystemException('Invalid library entry');
-  }
-  return resolved;
 }

@@ -1,4 +1,9 @@
-part of '../selkies_dart.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'connection.dart';
+import 'protocol.dart';
 
 /// WebRTC signaling for an upstream host already serving WebRTC.
 /// The session token travels inside HELLO, never in the URL.
@@ -9,37 +14,29 @@ final class SelkiesSignaling {
 
   static Future<SelkiesSignaling> connect(
     Uri endpoint, {
-    String token = '',
-    String username = '',
-    String password = '',
+    SelkiesAuth auth = const SelkiesAnonymousAuth(),
     SelkiesConnectionAttempt? attempt,
   }) async {
-    if (token.isNotEmpty && (username.isNotEmpty || password.isNotEmpty)) {
-      throw const FormatException('Use a token or a username and password');
-    }
-    if (endpoint.hasQuery || endpoint.hasFragment) {
-      throw const FormatException('Expected a credential-free endpoint');
-    }
+    validateSelkiesEndpoint(endpoint);
+    validateSelkiesAuth(auth);
     final url = endpoint.path.endsWith('/api/websockets')
         ? endpoint.resolve('webrtc/signaling/')
         : endpoint;
     if (!url.path.endsWith('/api/webrtc/signaling/')) {
       throw const FormatException('Expected the Selkies API endpoint');
     }
-    final socket = await _upgrade(
+    final socket = await upgradeSelkiesSocket(
       url,
-      token: '',
-      username: username,
-      password: password,
+      auth: auth,
+      tokenInProtocol: false,
       attempt: attempt,
     );
-    attempt?._check(socket);
     socket.pingInterval = const Duration(seconds: 10);
     final hello = jsonEncode({
       'client_type': 'controller',
       'client_slot': 1,
       'client_strict_viewer': false,
-      if (token.isNotEmpty) 'client_token': token,
+      if (auth case SelkiesTokenAuth(:final token)) 'client_token': token,
       'display_id': 'primary',
       'display_position': 'right',
       'page_size': [1280, 800],

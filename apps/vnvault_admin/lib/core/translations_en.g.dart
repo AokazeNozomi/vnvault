@@ -35,22 +35,452 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	Translations $copyWith({TranslationMetadata<AppLocale, Translations>? meta}) => Translations(meta: meta ?? this.$meta);
 
 	// Translations
-	late final Translations$console$en console = Translations$console$en._(_root);
+	late final Translations$auth$en auth = Translations$auth$en._(_root);
+	late final Translations$common$en common = Translations$common$en._(_root);
+	late final Translations$extensions$en extensions = Translations$extensions$en._(_root);
+	late final Translations$keys$en keys = Translations$keys$en._(_root);
+	late final Translations$library$en library = Translations$library$en._(_root);
+	late final Translations$overview$en overview = Translations$overview$en._(_root);
+	late final Translations$storage$en storage = Translations$storage$en._(_root);
+	late final Translations$stores$en stores = Translations$stores$en._(_root);
 }
 
-// Path: console
-class Translations$console$en {
-	Translations$console$en._(this._root);
+// Path: auth
+class Translations$auth$en {
+	Translations$auth$en._(this._root);
 
 	final Translations _root; // ignore: unused_field
 
 	// Translations
+
+	/// en: 'Sign in'
+	String get signIn => 'Sign in';
+
+	/// en: 'Signing in…'
+	String get signingIn => 'Signing in…';
+
+	/// en: 'Create administrator'
+	String get create => 'Create administrator';
+
+	/// en: 'Username'
+	String get username => 'Username';
+
+	/// en: 'Password'
+	String get password => 'Password';
+
+	/// en: 'Server administration'
+	String get heading => 'Server administration';
+
+	/// en: 'This account does not have administrator access.'
+	String get denied => 'This account does not have administrator access.';
+
+	/// en: 'Continue with single sign-on'
+	String get ssoButton => 'Continue with single sign-on';
+
+	/// en: 'Sign in through the configured proxy, then try again.'
+	String get externalHelp => 'Sign in through the configured proxy, then try again.';
+
+	/// en: 'Set up the first administrator with a password of at least 12 characters.'
+	String get setupHelp => 'Set up the first administrator with a password of at least 12 characters.';
+
+	/// en: 'Enter a username and password.'
+	String get missingCredentials => 'Enter a username and password.';
+
+	/// en: 'Use 1–64 letters, digits, dots, underscores or hyphens for the username and 12–256 characters for the password.'
+	String get invalidSetupCredentials => 'Use 1–64 letters, digits, dots, underscores or hyphens for the username and 12–256 characters for the password.';
+
+	/// en: 'Check your username and password.'
+	String get invalidCredentials => 'Check your username and password.';
+}
+
+// Path: common
+class Translations$common$en {
+	Translations$common$en._(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'VNVault'
+	String get appName => 'VNVault';
+
+	/// en: 'VNVault Admin'
+	String get adminTitle => 'VNVault Admin';
+
+	/// en: 'ADMINISTRATION'
+	String get administration => 'ADMINISTRATION';
 
 	/// en: 'Overview'
 	String get overview => 'Overview';
 
 	/// en: 'Library'
 	String get library => 'Library';
+
+	/// en: 'Extensions'
+	String get extensions => 'Extensions';
+
+	/// en: 'Stores'
+	String get stores => 'Stores';
+
+	/// en: 'Hosts & sessions'
+	String get sessions => 'Hosts & sessions';
+
+	/// en: 'Jobs'
+	String get jobs => 'Jobs';
+
+	/// en: 'Storage'
+	String get storage => 'Storage';
+
+	/// en: 'API keys'
+	String get keys => 'API keys';
+
+	/// en: 'Refresh'
+	String get refresh => 'Refresh';
+
+	/// en: 'Try again'
+	String get retry => 'Try again';
+
+	/// en: 'Close'
+	String get close => 'Close';
+
+	/// en: 'Cancel'
+	String get cancel => 'Cancel';
+
+	/// en: 'Confirm'
+	String get confirm => 'Confirm';
+
+	/// en: 'No results'
+	String get empty => 'No results';
+
+	/// en: 'Sign out'
+	String get signOut => 'Sign out';
+
+	/// en: 'Unknown'
+	String get unknownSize => 'Unknown';
+
+	/// en: 'Previous page'
+	String get previousPage => 'Previous page';
+
+	/// en: 'Next page'
+	String get nextPage => 'Next page';
+
+	/// en: 'Page $page'
+	String pageNumber({required Object page}) => 'Page ${page}';
+
+	/// en: 'A value is required.'
+	String get valueRequired => 'A value is required.';
+
+	/// en: 'The server could not complete this request. Check your connection and permissions.'
+	String get error => 'The server could not complete this request. Check your connection and permissions.';
+
+	/// en: 'Sign in again to continue.'
+	String get expired => 'Sign in again to continue.';
+
+	/// en: 'This account or browser origin does not have access.'
+	String get forbidden => 'This account or browser origin does not have access.';
+
+	/// en: 'Too many requests. Wait before retrying.'
+	String get tooManyRequests => 'Too many requests. Wait before retrying.';
+
+	/// en: 'Browser access is unavailable. Check the server configuration.'
+	String get unavailable => 'Browser access is unavailable. Check the server configuration.';
+
+	/// en: 'Check the entered values and try again.'
+	String get badRequest => 'Check the entered values and try again.';
+
+	/// en: 'The extension or its credential changed. Review the current installation before trying again.'
+	String get staleExtensionReview => 'The extension or its credential changed. Review the current installation before trying again.';
+
+	/// en: 'Administrator'
+	String get administrator => 'Administrator';
+}
+
+// Path: extensions
+class Translations$extensions$en {
+	Translations$extensions$en._(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'Installed extensions'
+	String get installedExtensions => 'Installed extensions';
+
+	/// en: 'Choose a repository below to install your first extension.'
+	String get installFirst => 'Choose a repository below to install your first extension.';
+
+	/// en: 'Enabled'
+	String get enabled => 'Enabled';
+
+	/// en: 'Disabled'
+	String get disabled => 'Disabled';
+
+	/// en: 'Disable'
+	String get disable => 'Disable';
+
+	/// en: 'Enable'
+	String get enable => 'Enable';
+
+	/// en: 'Remove'
+	String get remove => 'Remove';
+
+	/// en: 'Remove extension'
+	String get removeTitle => 'Remove extension';
+
+	/// en: 'Remove $id $version from this server? This also deletes its saved credential and cached purchases. Repository · $repository'
+	String removeWarning({required Object id, required Object version, required Object repository}) => 'Remove ${id} ${version} from this server? This also deletes its saved credential and cached purchases.\n\nRepository · ${repository}';
+
+	/// en: 'Repositories'
+	String get repositories => 'Repositories';
+
+	/// en: 'Choose a source configured on this server.'
+	String get repositoriesSubtitle => 'Choose a source configured on this server.';
+
+	/// en: 'No extensions available.'
+	String get noExtensions => 'No extensions available.';
+
+	/// en: 'Install'
+	String get install => 'Install';
+
+	/// en: 'Update'
+	String get update => 'Update';
+
+	/// en: 'Installed'
+	String get installed => 'Installed';
+
+	/// en: 'Different source'
+	String get differentSource => 'Different source';
+
+	/// en: '$action extension'
+	String installTitle({required Object action}) => '${action} extension';
+
+	/// en: 'Trust $id $version from $url? The server will run this extension.'
+	String trustPrompt({required Object id, required Object version, required Object url}) => 'Trust ${id} ${version} from ${url}? The server will run this extension.';
+
+	/// en: 'Network access · $hosts'
+	String networkAccess({required Object hosts}) => 'Network access · ${hosts}';
+
+	/// en: 'Credential destination · $host'
+	String credentialDestination({required Object host}) => 'Credential destination · ${host}';
+
+	/// en: 'Local import only'
+	String get localImportOnly => 'Local import only';
+
+	/// en: 'Repository · $repository'
+	String repositoryLine({required Object repository}) => 'Repository · ${repository}';
+
+	/// en: 'SHA-256 $digest'
+	String sha256Block({required Object digest}) => 'SHA-256\n${digest}';
+
+	/// en: '$id installed.'
+	String installedNotice({required Object id}) => '${id} installed.';
+
+	/// en: 'Missing review information.'
+	String get missingReview => 'Missing review information.';
+
+	/// en: 'Clear credential'
+	String get clearCredential => 'Clear credential';
+
+	/// en: 'Disconnect $id? $description'
+	String disconnectPrompt({required Object id, required Object description}) => 'Disconnect ${id}?\n\n${description}';
+
+	/// en: 'Connect $id'
+	String connectTitle({required Object id}) => 'Connect ${id}';
+
+	/// en: 'Metadata export (JSON)'
+	String get metadataExport => 'Metadata export (JSON)';
+
+	/// en: 'Purchase export (JSON)'
+	String get purchaseExport => 'Purchase export (JSON)';
+
+	/// en: 'SteamID64:Web API key'
+	String get steamCredentialLabel => 'SteamID64:Web API key';
+
+	/// en: 'VNDB API token'
+	String get vndbCredentialLabel => 'VNDB API token';
+
+	/// en: 'Token or purchase JSON'
+	String get itchGogCredentialLabel => 'Token or purchase JSON';
+
+	/// en: 'Bearer token'
+	String get bearerCredentialLabel => 'Bearer token';
+
+	/// en: 'Import metadata'
+	String get importMetadata => 'Import metadata';
+
+	/// en: 'Replace metadata'
+	String get replaceMetadata => 'Replace metadata';
+
+	/// en: 'Import purchases'
+	String get importPurchases => 'Import purchases';
+
+	/// en: 'Replace purchases'
+	String get replacePurchases => 'Replace purchases';
+
+	/// en: 'Connect'
+	String get connect => 'Connect';
+
+	/// en: 'Replace credential'
+	String get replaceCredential => 'Replace credential';
+
+	/// en: 'Disconnect'
+	String get disconnect => 'Disconnect';
+}
+
+// Path: keys
+class Translations$keys$en {
+	Translations$keys$en._(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'Only enable permissions this device needs. Revoking a key removes its access.'
+	String get subtitle => 'Only enable permissions this device needs. Revoking a key removes its access.';
+
+	/// en: 'Create key'
+	String get newKey => 'Create key';
+
+	/// en: 'No API keys issued.'
+	String get empty => 'No API keys issued.';
+
+	/// en: 'Revoke'
+	String get revoke => 'Revoke';
+
+	/// en: 'Revoke key'
+	String get revokeTitle => 'Revoke key';
+
+	/// en: 'Revoke access for $name? This cannot be undone.'
+	String revokeWarning({required Object name}) => 'Revoke access for ${name}? This cannot be undone.';
+
+	/// en: 'Save your key'
+	String get saveKey => 'Save your key';
+
+	/// en: 'Device or integration name'
+	String get nameLabel => 'Device or integration name';
+
+	/// en: 'Store this credential securely. It will disappear when you close this window.'
+	String get secretHelp => 'Store this credential securely. It will disappear when you close this window.';
+
+	/// en: 'Copy to clipboard'
+	String get copy => 'Copy to clipboard';
+
+	/// en: 'Copied'
+	String get copied => 'Copied';
+
+	/// en: 'Browse titles'
+	String get permRead => 'Browse titles';
+
+	/// en: 'Download files'
+	String get permDownload => 'Download files';
+
+	/// en: 'Manage saves'
+	String get permSaves => 'Manage saves';
+
+	/// en: 'Control sessions'
+	String get permSessions => 'Control sessions';
+
+	/// en: 'Administer server (all user permissions)'
+	String get permAdmin => 'Administer server (all user permissions)';
+
+	/// en: 'Run streaming host (exclusive)'
+	String get permHost => 'Run streaming host (exclusive)';
+}
+
+// Path: library
+class Translations$library$en {
+	Translations$library$en._(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'Indexed games'
+	String get indexedGames => 'Indexed games';
+
+	/// en: 'Scan library'
+	String get scan => 'Scan library';
+
+	/// en: '$count candidates scanned.'
+	String scanned({required Object count}) => '${count} candidates scanned.';
+
+	/// en: 'Import matches'
+	String get importMatches => 'Import matches';
+
+	/// en: '$count matches imported.'
+	String imported({required Object count}) => '${count} matches imported.';
+
+	/// en: 'Playnite matches (JSON)'
+	String get playniteMatchesLabel => 'Playnite matches (JSON)';
+
+	/// en: '[{"folder":"JP/Title","vndbId":"v123"}]'
+	String get playniteMatchesHint => '[{"folder":"JP/Title","vndbId":"v123"}]';
+
+	/// en: 'Use a list of objects with folder and vndbId fields.'
+	String get invalidMatches => 'Use a list of objects with folder and vndbId fields.';
+
+	/// en: 'Filter this page by title or folder'
+	String get filterHint => 'Filter this page by title or folder';
+
+	/// en: 'No games indexed. Scan your library to get started.'
+	String get noGames => 'No games indexed. Scan your library to get started.';
+
+	/// en: 'Manage'
+	String get manage => 'Manage';
+
+	/// en: 'Page $page · $count shown'
+	String pageShown({required Object page, required Object count}) => 'Page ${page} · ${count} shown';
+
+	/// en: 'Edit title'
+	String get edit => 'Edit title';
+
+	/// en: 'Title'
+	String get titleLabel => 'Title';
+
+	/// en: 'Title updated.'
+	String get titleUpdated => 'Title updated.';
+
+	/// en: 'Match VNDB'
+	String get vndb => 'Match VNDB';
+
+	/// en: 'VNDB ID'
+	String get vndbIdLabel => 'VNDB ID';
+
+	/// en: 'VNDB ID · $id'
+	String vndbIdPrefix({required Object id}) => 'VNDB ID · ${id}';
+
+	/// en: 'v123'
+	String get vndbHint => 'v123';
+
+	/// en: 'Use v followed by digits.'
+	String get invalidVndb => 'Use v followed by digits.';
+
+	/// en: 'VNDB match saved.'
+	String get matchSaved => 'VNDB match saved.';
+
+	/// en: 'Unmatched'
+	String get unmatched => 'Unmatched';
+
+	/// en: 'Search VNDB'
+	String get findVndb => 'Search VNDB';
+
+	/// en: 'Patches'
+	String get patch => 'Patches';
+
+	/// en: 'No patches available.'
+	String get noPatches => 'No patches available.';
+
+	/// en: 'Compose'
+	String get compose => 'Compose';
+
+	/// en: 'Compose build'
+	String get composeBuild => 'Compose build';
+
+	/// en: 'Apply $patch to a new build of $title?'
+	String composePrompt({required Object patch, required Object title}) => 'Apply ${patch} to a new build of ${title}?';
+
+	/// en: 'Build composed.'
+	String get buildComposed => 'Build composed.';
 
 	/// en: 'Choose SteamGridDB cover'
 	String get chooseCover => 'Choose SteamGridDB cover';
@@ -85,23 +515,134 @@ class Translations$console$en {
 	/// en: 'This preview is unavailable or has changed. Try another image or refresh.'
 	String get coverUnavailable => 'This preview is unavailable or has changed. Try another image or refresh.';
 
+	/// en: 'Refresh the preview or close and reload this title if another administrator updated the cover.'
+	String get coverConflictHint => 'Refresh the preview or close and reload this title if another administrator updated the cover.';
+
 	/// en: 'Image $current of $total'
 	String coverPosition({required Object current, required Object total}) => 'Image ${current} of ${total}';
 
-	/// en: 'Extensions'
-	String get extensions => 'Extensions';
+	/// en: 'Look up'
+	String get lookup => 'Look up';
 
-	/// en: 'The extension or its credential changed. Review the current installation before trying again.'
-	String get staleExtensionReview => 'The extension or its credential changed. Review the current installation before trying again.';
+	/// en: 'Use this match'
+	String get chooseMatch => 'Use this match';
 
-	/// en: 'Stores'
-	String get stores => 'Stores';
+	/// en: 'Search'
+	String get search => 'Search';
 
-	/// en: 'Jobs'
-	String get jobs => 'Jobs';
+	/// en: 'Search by title'
+	String get searchTitle => 'Search by title';
 
-	/// en: 'Storage'
-	String get storage => 'Storage';
+	/// en: 'DLsite product ID'
+	String get dlsiteId => 'DLsite product ID';
+
+	/// en: 'This provider has no matching record.'
+	String get missingRecord => 'This provider has no matching record.';
+
+	/// en: 'Details'
+	String get details => 'Details';
+
+	/// en: 'Artwork results · $count'
+	String artworkCount({required Object count}) => 'Artwork results · ${count}';
+
+	/// en: 'original'
+	String get metaOriginal => 'original';
+
+	/// en: 'released'
+	String get metaReleased => 'released';
+
+	/// en: 'rating'
+	String get metaRating => 'rating';
+
+	/// en: 'votes'
+	String get metaVotes => 'votes';
+}
+
+// Path: overview
+class Translations$overview$en {
+	Translations$overview$en._(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
+
+	/// en: 'Sessions'
+	String get sessionsCard => 'Sessions';
+
+	/// en: '$total capacity · $free free'
+	String capacity({required Object total, required Object free}) => '${total} capacity · ${free} free';
+
+	/// en: 'Streaming hosts'
+	String get streamingHosts => 'Streaming hosts';
+
+	/// en: 'Provisioned through the server configuration.'
+	String get streamingHostsSubtitle => 'Provisioned through the server configuration.';
+
+	/// en: 'No hosts registered.'
+	String get noHosts => 'No hosts registered.';
+
+	/// en: 'No open sessions.'
+	String get noSessions => 'No open sessions.';
+
+	/// en: 'Stop'
+	String get stop => 'Stop';
+
+	/// en: 'Detach'
+	String get detach => 'Detach';
+
+	/// en: 'Stop session'
+	String get stopSession => 'Stop session';
+
+	/// en: 'Detach controller'
+	String get detachController => 'Detach controller';
+
+	/// en: 'The game will close. Unsaved progress may be lost.'
+	String get stopWarning => 'The game will close. Unsaved progress may be lost.';
+
+	/// en: 'The controller will lose access.'
+	String get detachWarning => 'The controller will lose access.';
+
+	/// en: 'Session updated.'
+	String get sessionUpdated => 'Session updated.';
+
+	/// en: 'Recent jobs'
+	String get recentJobs => 'Recent jobs';
+
+	/// en: 'Refreshes every 15 seconds.'
+	String get recentJobsSubtitle => 'Refreshes every 15 seconds.';
+
+	/// en: 'Job history'
+	String get jobHistory => 'Job history';
+
+	/// en: 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.'
+	String get jobHelp => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.';
+
+	/// en: 'No jobs recorded.'
+	String get jobEmpty => 'No jobs recorded.';
+
+	/// en: 'Cancel download'
+	String get jobCancel => 'Cancel download';
+
+	/// en: 'Retry download'
+	String get jobRetry => 'Retry download';
+
+	/// en: 'Stop this transfer? A file that finished verification may already be in the inbox.'
+	String get cancelWarning => 'Stop this transfer? A file that finished verification may already be in the inbox.';
+
+	/// en: 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.'
+	String get retryWarning => 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.';
+
+	/// en: 'SHA-256 $hash'
+	String sha256Prefix({required Object hash}) => 'SHA-256 ${hash}';
+}
+
+// Path: storage
+class Translations$storage$en {
+	Translations$storage$en._(this._root);
+
+	final Translations _root; // ignore: unused_field
+
+	// Translations
 
 	/// en: 'Store inbox'
 	String get inbox => 'Store inbox';
@@ -112,8 +653,8 @@ class Translations$console$en {
 	/// en: 'There are no staged downloads on this page.'
 	String get inboxEmpty => 'There are no staged downloads on this page.';
 
-	/// en: 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.'
-	String get inboxHelp => 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.';
+	/// en: 'Only completed store downloads appear here. Promoting unpacks a copy into the library and leaves the staged archive in the inbox.'
+	String get inboxHelp => 'Only completed store downloads appear here. Promoting unpacks a copy into the library and leaves the staged archive in the inbox.';
 
 	/// en: 'Files · $count · $size staged · $free free'
 	String inboxSummary({required Object count, required Object size, required Object free}) => 'Files · ${count} · ${size} staged · ${free} free';
@@ -135,6 +676,9 @@ class Translations$console$en {
 
 	/// en: 'Staged file deleted.'
 	String get removed => 'Staged file deleted.';
+
+	/// en: 'Deletion failed.'
+	String get deletionFailed => 'Deletion failed.';
 
 	/// en: 'Promote to library'
 	String get promoteGame => 'Promote to library';
@@ -162,45 +706,57 @@ class Translations$console$en {
 
 	/// en: 'Staged file promoted into the library.'
 	String get promoted => 'Staged file promoted into the library.';
+}
 
-	/// en: 'Job history'
-	String get jobHistory => 'Job history';
+// Path: stores
+class Translations$stores$en {
+	Translations$stores$en._(this._root);
 
-	/// en: 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.'
-	String get jobHelp => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.';
+	final Translations _root; // ignore: unused_field
 
-	/// en: 'No jobs recorded.'
-	String get jobEmpty => 'No jobs recorded.';
+	// Translations
 
-	/// en: 'Cancel download'
-	String get jobCancel => 'Cancel download';
+	/// en: 'Store accounts'
+	String get storeAccounts => 'Store accounts';
 
-	/// en: 'Retry download'
-	String get jobRetry => 'Retry download';
+	/// en: 'Install a store extension to connect an account.'
+	String get noStores => 'Install a store extension to connect an account.';
 
-	/// en: 'Stop this transfer? A file that finished verification may already be in the inbox.'
-	String get cancelWarning => 'Stop this transfer? A file that finished verification may already be in the inbox.';
+	/// en: 'Disabled'
+	String get disabled => 'Disabled';
 
-	/// en: 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.'
-	String get retryWarning => 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.';
+	/// en: 'Check the credential and approved download hosts.'
+	String get invalidCredential => 'Check the credential and approved download hosts.';
 
-	/// en: 'Queue on server'
-	String get queue => 'Queue on server';
+	/// en: 'Connected'
+	String get connected => 'Connected';
 
-	/// en: 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.'
-	String get queueHelp => 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.';
+	/// en: 'No credential saved'
+	String get noCredential => 'No credential saved';
 
-	/// en: 'Select up to 100 files to queue on the server.'
-	String get queueLimit => 'Select up to 100 files to queue on the server.';
+	/// en: 'Sync'
+	String get sync => 'Sync';
 
-	/// en: 'Queued $count downloads. Monitor progress in Jobs.'
-	String queued({required Object count}) => 'Queued ${count} downloads. Monitor progress in Jobs.';
+	/// en: 'Store synchronized.'
+	String get synced => 'Store synchronized.';
 
-	/// en: 'The server could not confirm the queue. Check Jobs before trying again.'
-	String get unknownQueue => 'The server could not confirm the queue. Check Jobs before trying again.';
+	/// en: 'Browse'
+	String get browse => 'Browse';
+
+	/// en: 'Owned games'
+	String get ownedGames => 'Owned games';
+
+	/// en: 'Last sync · $time'
+	String lastSync({required Object time}) => 'Last sync · ${time}';
+
+	/// en: 'No purchases on this page. Sync to refresh the catalog.'
+	String get noPurchases => 'No purchases on this page. Sync to refresh the catalog.';
 
 	/// en: 'Catalog only'
 	String get catalogOnly => 'Catalog only';
+
+	/// en: '$id · Catalog only'
+	String idCatalogOnly({required Object id}) => '${id} · Catalog only';
 
 	/// en: 'View uploads'
 	String get uploads => 'View uploads';
@@ -208,110 +764,26 @@ class Translations$console$en {
 	/// en: 'Upload ID'
 	String get uploadId => 'Upload ID';
 
+	/// en: 'Upload ID · $id'
+	String uploadIdValue({required Object id}) => 'Upload ID · ${id}';
+
 	/// en: 'No uploads are available for this purchase.'
 	String get noUploads => 'No uploads are available for this purchase.';
 
 	/// en: 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.'
 	String get uploadHelp => 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.';
 
-	/// en: 'Hosts & sessions'
-	String get sessions => 'Hosts & sessions';
+	/// en: 'Download'
+	String get download => 'Download';
 
-	/// en: 'API keys'
-	String get keys => 'API keys';
+	/// en: 'Download game'
+	String get downloadGame => 'Download game';
 
-	/// en: 'Scan library'
-	String get scan => 'Scan library';
+	/// en: 'Download $title to the server?'
+	String downloadPrompt({required Object title}) => 'Download ${title} to the server?';
 
-	/// en: 'Sign out'
-	String get signOut => 'Sign out';
-
-	/// en: 'Sign in'
-	String get signIn => 'Sign in';
-
-	/// en: 'Refresh'
-	String get refresh => 'Refresh';
-
-	/// en: 'Try again'
-	String get retry => 'Try again';
-
-	/// en: 'Close'
-	String get close => 'Close';
-
-	/// en: 'Cancel'
-	String get cancel => 'Cancel';
-
-	/// en: 'Username'
-	String get username => 'Username';
-
-	/// en: 'Password'
-	String get password => 'Password';
-
-	/// en: 'Create administrator'
-	String get create => 'Create administrator';
-
-	/// en: 'Create key'
-	String get newKey => 'Create key';
-
-	/// en: 'The server could not complete this request. Check your connection and permissions.'
-	String get error => 'The server could not complete this request. Check your connection and permissions.';
-
-	/// en: 'Sign in again to continue.'
-	String get expired => 'Sign in again to continue.';
-
-	/// en: 'No results'
-	String get empty => 'No results';
-
-	/// en: 'Confirm'
-	String get confirm => 'Confirm';
-
-	/// en: 'Match VNDB'
-	String get vndb => 'Match VNDB';
-
-	/// en: 'Look up'
-	String get lookup => 'Look up';
-
-	/// en: 'Search VNDB'
-	String get findVndb => 'Search VNDB';
-
-	/// en: 'Use this match'
-	String get chooseMatch => 'Use this match';
-
-	/// en: 'Search'
-	String get search => 'Search';
-
-	/// en: 'Search by title'
-	String get searchTitle => 'Search by title';
-
-	/// en: 'DLsite product ID'
-	String get dlsiteId => 'DLsite product ID';
-
-	/// en: 'This provider has no matching record.'
-	String get missingRecord => 'This provider has no matching record.';
-
-	/// en: 'Details'
-	String get details => 'Details';
-
-	/// en: 'Import metadata'
-	String get importMetadata => 'Import metadata';
-
-	/// en: 'Replace metadata'
-	String get replaceMetadata => 'Replace metadata';
-
-	/// en: 'Metadata export (JSON)'
-	String get metadataExport => 'Metadata export (JSON)';
-
-	/// en: 'Artwork results · $count'
-	String artworkCount({required Object count}) => 'Artwork results · ${count}';
-
-	/// en: 'Edit title'
-	String get edit => 'Edit title';
-
-	/// en: 'Patches'
-	String get patch => 'Patches';
-
-	/// en: 'Import matches'
-	String get importMatches => 'Import matches';
+	/// en: 'Download requested.'
+	String get downloadRequested => 'Download requested.';
 
 	/// en: 'Mirror purchases'
 	String get mirror => 'Mirror purchases';
@@ -367,14 +839,20 @@ class Translations$console$en {
 	/// en: 'This catalog changed. Close this window and refresh your purchases.'
 	String get catalogChanged => 'This catalog changed. Close this window and refresh your purchases.';
 
-	/// en: 'Previous page'
-	String get previousPage => 'Previous page';
+	/// en: 'Queue on server'
+	String get queue => 'Queue on server';
 
-	/// en: 'Next page'
-	String get nextPage => 'Next page';
+	/// en: 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.'
+	String get queueHelp => 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.';
 
-	/// en: 'Page $page'
-	String pageNumber({required Object page}) => 'Page ${page}';
+	/// en: 'Select up to 100 files to queue on the server.'
+	String get queueLimit => 'Select up to 100 files to queue on the server.';
+
+	/// en: 'Queued $count downloads. Monitor progress in Jobs.'
+	String queued({required Object count}) => 'Queued ${count} downloads. Monitor progress in Jobs.';
+
+	/// en: 'The server could not confirm the queue. Check Jobs before trying again.'
+	String get unknownQueue => 'The server could not confirm the queue. Check Jobs before trying again.';
 }
 
 /// The flat map containing all translations for locale <en>.
@@ -385,116 +863,252 @@ class Translations$console$en {
 extension on Translations {
 	dynamic _flatMapFunction(String path) {
 		return switch (path) {
-			'console.overview' => 'Overview',
-			'console.library' => 'Library',
-			'console.chooseCover' => 'Choose SteamGridDB cover',
-			'console.reviewCover' => 'Review cover',
-			'console.refreshCover' => 'Refresh cover',
-			'console.removeCover' => 'Remove cover',
-			'console.removeCoverPrompt' => 'Remove this selection and return to the provider’s cover?',
-			'console.reviewRatings' => 'Check the preview and rate both categories before saving. The server keeps this exact image.',
-			'console.sexualRating' => 'Sexual content',
-			'console.violenceRating' => 'Violence',
-			'console.saveCover' => 'Save cover',
-			'console.coverChanged' => 'Cover updated.',
-			'console.coverUnavailable' => 'This preview is unavailable or has changed. Try another image or refresh.',
-			'console.coverPosition' => ({required Object current, required Object total}) => 'Image ${current} of ${total}',
-			'console.extensions' => 'Extensions',
-			'console.staleExtensionReview' => 'The extension or its credential changed. Review the current installation before trying again.',
-			'console.stores' => 'Stores',
-			'console.jobs' => 'Jobs',
-			'console.storage' => 'Storage',
-			'console.inbox' => 'Store inbox',
-			'console.inboxUnavailable' => 'Configure STORE_INBOX on the server to stage purchases.',
-			'console.inboxEmpty' => 'There are no staged downloads on this page.',
-			'console.inboxHelp' => 'Only completed store downloads appear here. Moving a file into the library puts it outside the inbox.',
-			'console.inboxSummary' => ({required Object count, required Object size, required Object free}) => 'Files · ${count} · ${size} staged · ${free} free',
-			'console.verify' => 'Verify checksum',
-			'console.verified' => 'The file matches its original SHA-256 checksum.',
-			'console.damaged' => 'The checksum changed. Keep this file out of the library.',
-			'console.removeStaged' => 'Delete staged file',
-			'console.removeWarning' => ({required Object size}) => 'Permanently delete this ${size} download from the server inbox? The library will stay unchanged.',
-			'console.removed' => 'Staged file deleted.',
-			'console.promoteGame' => 'Promote to library',
-			'console.promotePatch' => 'Promote as patch',
-			'console.promoteGameHelp' => ({required Object target}) => 'Verify the SHA-256 checksum, unpack safely, and place the files in managed/${target}. Existing folders are never overwritten.',
-			'console.promotePatchHelp' => 'Verify the SHA-256 checksum, unpack safely, and place the files as a patch folder for the chosen library entry ID.',
-			'console.targetFolder' => 'Target folder name',
-			'console.entryId' => 'Library entry ID',
-			'console.invalidTargetName' => 'Enter a simple folder name without slashes or reserved characters.',
-			'console.invalidEntryId' => 'Enter a positive numeric library entry ID.',
-			'console.promoted' => 'Staged file promoted into the library.',
-			'console.jobHistory' => 'Job history',
-			'console.jobHelp' => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.',
-			'console.jobEmpty' => 'No jobs recorded.',
-			'console.jobCancel' => 'Cancel download',
-			'console.jobRetry' => 'Retry download',
-			'console.cancelWarning' => 'Stop this transfer? A file that finished verification may already be in the inbox.',
-			'console.retryWarning' => 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.',
-			'console.queue' => 'Queue on server',
-			'console.queueHelp' => 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.',
-			'console.queueLimit' => 'Select up to 100 files to queue on the server.',
-			'console.queued' => ({required Object count}) => 'Queued ${count} downloads. Monitor progress in Jobs.',
-			'console.unknownQueue' => 'The server could not confirm the queue. Check Jobs before trying again.',
-			'console.catalogOnly' => 'Catalog only',
-			'console.uploads' => 'View uploads',
-			'console.uploadId' => 'Upload ID',
-			'console.noUploads' => 'No uploads are available for this purchase.',
-			'console.uploadHelp' => 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.',
-			'console.sessions' => 'Hosts & sessions',
-			'console.keys' => 'API keys',
-			'console.scan' => 'Scan library',
-			'console.signOut' => 'Sign out',
-			'console.signIn' => 'Sign in',
-			'console.refresh' => 'Refresh',
-			'console.retry' => 'Try again',
-			'console.close' => 'Close',
-			'console.cancel' => 'Cancel',
-			'console.username' => 'Username',
-			'console.password' => 'Password',
-			'console.create' => 'Create administrator',
-			'console.newKey' => 'Create key',
-			'console.error' => 'The server could not complete this request. Check your connection and permissions.',
-			'console.expired' => 'Sign in again to continue.',
-			'console.empty' => 'No results',
-			'console.confirm' => 'Confirm',
-			'console.vndb' => 'Match VNDB',
-			'console.lookup' => 'Look up',
-			'console.findVndb' => 'Search VNDB',
-			'console.chooseMatch' => 'Use this match',
-			'console.search' => 'Search',
-			'console.searchTitle' => 'Search by title',
-			'console.dlsiteId' => 'DLsite product ID',
-			'console.missingRecord' => 'This provider has no matching record.',
-			'console.details' => 'Details',
-			'console.importMetadata' => 'Import metadata',
-			'console.replaceMetadata' => 'Replace metadata',
-			'console.metadataExport' => 'Metadata export (JSON)',
-			'console.artworkCount' => ({required Object count}) => 'Artwork results · ${count}',
-			'console.edit' => 'Edit title',
-			'console.patch' => 'Patches',
-			'console.importMatches' => 'Import matches',
-			'console.mirror' => 'Mirror purchases',
-			'console.selectPage' => 'Select this page',
-			'console.selected' => ({required Object count}) => 'Selected · ${count}',
-			'console.review' => 'Review selection',
-			'console.changeSelection' => 'Change selection',
-			'console.stagingNotice' => ({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time?',
-			'console.startMirror' => 'Download selected',
-			'console.stopAfter' => 'Stop after this file',
-			'console.stopping' => 'Stopping after this file',
-			'console.mirrorProgress' => ({required Object current, required Object total}) => 'Downloading ${current} of ${total}',
-			'console.stagedCount' => ({required Object count}) => 'Staged in the server inbox · ${count}',
-			'console.mirrorFailed' => ({required Object title}) => 'Download unconfirmed for ${title}. Check Jobs and the server inbox before retrying. No more downloads were started.',
-			'console.mirrorStopped' => 'Stopped. Remaining files were skipped.',
-			'console.reviewRemaining' => 'Review remaining files',
-			'console.staged' => 'Staged',
-			'console.unconfirmed' => 'Unconfirmed',
-			'console.skipped' => 'Skipped',
-			'console.catalogChanged' => 'This catalog changed. Close this window and refresh your purchases.',
-			'console.previousPage' => 'Previous page',
-			'console.nextPage' => 'Next page',
-			'console.pageNumber' => ({required Object page}) => 'Page ${page}',
+			'auth.signIn' => 'Sign in',
+			'auth.signingIn' => 'Signing in…',
+			'auth.create' => 'Create administrator',
+			'auth.username' => 'Username',
+			'auth.password' => 'Password',
+			'auth.heading' => 'Server administration',
+			'auth.denied' => 'This account does not have administrator access.',
+			'auth.ssoButton' => 'Continue with single sign-on',
+			'auth.externalHelp' => 'Sign in through the configured proxy, then try again.',
+			'auth.setupHelp' => 'Set up the first administrator with a password of at least 12 characters.',
+			'auth.missingCredentials' => 'Enter a username and password.',
+			'auth.invalidSetupCredentials' => 'Use 1–64 letters, digits, dots, underscores or hyphens for the username and 12–256 characters for the password.',
+			'auth.invalidCredentials' => 'Check your username and password.',
+			'common.appName' => 'VNVault',
+			'common.adminTitle' => 'VNVault Admin',
+			'common.administration' => 'ADMINISTRATION',
+			'common.overview' => 'Overview',
+			'common.library' => 'Library',
+			'common.extensions' => 'Extensions',
+			'common.stores' => 'Stores',
+			'common.sessions' => 'Hosts & sessions',
+			'common.jobs' => 'Jobs',
+			'common.storage' => 'Storage',
+			'common.keys' => 'API keys',
+			'common.refresh' => 'Refresh',
+			'common.retry' => 'Try again',
+			'common.close' => 'Close',
+			'common.cancel' => 'Cancel',
+			'common.confirm' => 'Confirm',
+			'common.empty' => 'No results',
+			'common.signOut' => 'Sign out',
+			'common.unknownSize' => 'Unknown',
+			'common.previousPage' => 'Previous page',
+			'common.nextPage' => 'Next page',
+			'common.pageNumber' => ({required Object page}) => 'Page ${page}',
+			'common.valueRequired' => 'A value is required.',
+			'common.error' => 'The server could not complete this request. Check your connection and permissions.',
+			'common.expired' => 'Sign in again to continue.',
+			'common.forbidden' => 'This account or browser origin does not have access.',
+			'common.tooManyRequests' => 'Too many requests. Wait before retrying.',
+			'common.unavailable' => 'Browser access is unavailable. Check the server configuration.',
+			'common.badRequest' => 'Check the entered values and try again.',
+			'common.staleExtensionReview' => 'The extension or its credential changed. Review the current installation before trying again.',
+			'common.administrator' => 'Administrator',
+			'extensions.installedExtensions' => 'Installed extensions',
+			'extensions.installFirst' => 'Choose a repository below to install your first extension.',
+			'extensions.enabled' => 'Enabled',
+			'extensions.disabled' => 'Disabled',
+			'extensions.disable' => 'Disable',
+			'extensions.enable' => 'Enable',
+			'extensions.remove' => 'Remove',
+			'extensions.removeTitle' => 'Remove extension',
+			'extensions.removeWarning' => ({required Object id, required Object version, required Object repository}) => 'Remove ${id} ${version} from this server? This also deletes its saved credential and cached purchases.\n\nRepository · ${repository}',
+			'extensions.repositories' => 'Repositories',
+			'extensions.repositoriesSubtitle' => 'Choose a source configured on this server.',
+			'extensions.noExtensions' => 'No extensions available.',
+			'extensions.install' => 'Install',
+			'extensions.update' => 'Update',
+			'extensions.installed' => 'Installed',
+			'extensions.differentSource' => 'Different source',
+			'extensions.installTitle' => ({required Object action}) => '${action} extension',
+			'extensions.trustPrompt' => ({required Object id, required Object version, required Object url}) => 'Trust ${id} ${version} from ${url}? The server will run this extension.',
+			'extensions.networkAccess' => ({required Object hosts}) => 'Network access · ${hosts}',
+			'extensions.credentialDestination' => ({required Object host}) => 'Credential destination · ${host}',
+			'extensions.localImportOnly' => 'Local import only',
+			'extensions.repositoryLine' => ({required Object repository}) => 'Repository · ${repository}',
+			'extensions.sha256Block' => ({required Object digest}) => 'SHA-256\n${digest}',
+			'extensions.installedNotice' => ({required Object id}) => '${id} installed.',
+			'extensions.missingReview' => 'Missing review information.',
+			'extensions.clearCredential' => 'Clear credential',
+			'extensions.disconnectPrompt' => ({required Object id, required Object description}) => 'Disconnect ${id}?\n\n${description}',
+			'extensions.connectTitle' => ({required Object id}) => 'Connect ${id}',
+			'extensions.metadataExport' => 'Metadata export (JSON)',
+			'extensions.purchaseExport' => 'Purchase export (JSON)',
+			'extensions.steamCredentialLabel' => 'SteamID64:Web API key',
+			'extensions.vndbCredentialLabel' => 'VNDB API token',
+			'extensions.itchGogCredentialLabel' => 'Token or purchase JSON',
+			'extensions.bearerCredentialLabel' => 'Bearer token',
+			'extensions.importMetadata' => 'Import metadata',
+			'extensions.replaceMetadata' => 'Replace metadata',
+			'extensions.importPurchases' => 'Import purchases',
+			'extensions.replacePurchases' => 'Replace purchases',
+			'extensions.connect' => 'Connect',
+			'extensions.replaceCredential' => 'Replace credential',
+			'extensions.disconnect' => 'Disconnect',
+			'keys.subtitle' => 'Only enable permissions this device needs. Revoking a key removes its access.',
+			'keys.newKey' => 'Create key',
+			'keys.empty' => 'No API keys issued.',
+			'keys.revoke' => 'Revoke',
+			'keys.revokeTitle' => 'Revoke key',
+			'keys.revokeWarning' => ({required Object name}) => 'Revoke access for ${name}? This cannot be undone.',
+			'keys.saveKey' => 'Save your key',
+			'keys.nameLabel' => 'Device or integration name',
+			'keys.secretHelp' => 'Store this credential securely. It will disappear when you close this window.',
+			'keys.copy' => 'Copy to clipboard',
+			'keys.copied' => 'Copied',
+			'keys.permRead' => 'Browse titles',
+			'keys.permDownload' => 'Download files',
+			'keys.permSaves' => 'Manage saves',
+			'keys.permSessions' => 'Control sessions',
+			'keys.permAdmin' => 'Administer server (all user permissions)',
+			'keys.permHost' => 'Run streaming host (exclusive)',
+			'library.indexedGames' => 'Indexed games',
+			'library.scan' => 'Scan library',
+			'library.scanned' => ({required Object count}) => '${count} candidates scanned.',
+			'library.importMatches' => 'Import matches',
+			'library.imported' => ({required Object count}) => '${count} matches imported.',
+			'library.playniteMatchesLabel' => 'Playnite matches (JSON)',
+			'library.playniteMatchesHint' => '[{"folder":"JP/Title","vndbId":"v123"}]',
+			'library.invalidMatches' => 'Use a list of objects with folder and vndbId fields.',
+			'library.filterHint' => 'Filter this page by title or folder',
+			'library.noGames' => 'No games indexed. Scan your library to get started.',
+			'library.manage' => 'Manage',
+			'library.pageShown' => ({required Object page, required Object count}) => 'Page ${page} · ${count} shown',
+			'library.edit' => 'Edit title',
+			'library.titleLabel' => 'Title',
+			'library.titleUpdated' => 'Title updated.',
+			'library.vndb' => 'Match VNDB',
+			'library.vndbIdLabel' => 'VNDB ID',
+			'library.vndbIdPrefix' => ({required Object id}) => 'VNDB ID · ${id}',
+			'library.vndbHint' => 'v123',
+			'library.invalidVndb' => 'Use v followed by digits.',
+			'library.matchSaved' => 'VNDB match saved.',
+			'library.unmatched' => 'Unmatched',
+			'library.findVndb' => 'Search VNDB',
+			'library.patch' => 'Patches',
+			'library.noPatches' => 'No patches available.',
+			'library.compose' => 'Compose',
+			'library.composeBuild' => 'Compose build',
+			'library.composePrompt' => ({required Object patch, required Object title}) => 'Apply ${patch} to a new build of ${title}?',
+			'library.buildComposed' => 'Build composed.',
+			'library.chooseCover' => 'Choose SteamGridDB cover',
+			'library.reviewCover' => 'Review cover',
+			'library.refreshCover' => 'Refresh cover',
+			'library.removeCover' => 'Remove cover',
+			'library.removeCoverPrompt' => 'Remove this selection and return to the provider’s cover?',
+			'library.reviewRatings' => 'Check the preview and rate both categories before saving. The server keeps this exact image.',
+			'library.sexualRating' => 'Sexual content',
+			'library.violenceRating' => 'Violence',
+			'library.saveCover' => 'Save cover',
+			'library.coverChanged' => 'Cover updated.',
+			'library.coverUnavailable' => 'This preview is unavailable or has changed. Try another image or refresh.',
+			'library.coverConflictHint' => 'Refresh the preview or close and reload this title if another administrator updated the cover.',
+			'library.coverPosition' => ({required Object current, required Object total}) => 'Image ${current} of ${total}',
+			'library.lookup' => 'Look up',
+			'library.chooseMatch' => 'Use this match',
+			'library.search' => 'Search',
+			'library.searchTitle' => 'Search by title',
+			'library.dlsiteId' => 'DLsite product ID',
+			'library.missingRecord' => 'This provider has no matching record.',
+			'library.details' => 'Details',
+			'library.artworkCount' => ({required Object count}) => 'Artwork results · ${count}',
+			'library.metaOriginal' => 'original',
+			'library.metaReleased' => 'released',
+			'library.metaRating' => 'rating',
+			'library.metaVotes' => 'votes',
+			'overview.sessionsCard' => 'Sessions',
+			'overview.capacity' => ({required Object total, required Object free}) => '${total} capacity · ${free} free',
+			'overview.streamingHosts' => 'Streaming hosts',
+			'overview.streamingHostsSubtitle' => 'Provisioned through the server configuration.',
+			'overview.noHosts' => 'No hosts registered.',
+			'overview.noSessions' => 'No open sessions.',
+			'overview.stop' => 'Stop',
+			'overview.detach' => 'Detach',
+			'overview.stopSession' => 'Stop session',
+			'overview.detachController' => 'Detach controller',
+			'overview.stopWarning' => 'The game will close. Unsaved progress may be lost.',
+			'overview.detachWarning' => 'The controller will lose access.',
+			'overview.sessionUpdated' => 'Session updated.',
+			'overview.recentJobs' => 'Recent jobs',
+			'overview.recentJobsSubtitle' => 'Refreshes every 15 seconds.',
+			'overview.jobHistory' => 'Job history',
+			'overview.jobHelp' => 'Recent work in this server process. Refreshes every 15 seconds. Queued downloads continue after the browser closes.',
+			'overview.jobEmpty' => 'No jobs recorded.',
+			'overview.jobCancel' => 'Cancel download',
+			'overview.jobRetry' => 'Retry download',
+			'overview.cancelWarning' => 'Stop this transfer? A file that finished verification may already be in the inbox.',
+			'overview.retryWarning' => 'Retry this purchase against the original catalog? If the account or catalog changed, review the purchase in Stores again.',
+			'overview.sha256Prefix' => ({required Object hash}) => 'SHA-256 ${hash}',
+			'storage.inbox' => 'Store inbox',
+			'storage.inboxUnavailable' => 'Configure STORE_INBOX on the server to stage purchases.',
+			'storage.inboxEmpty' => 'There are no staged downloads on this page.',
+			'storage.inboxHelp' => 'Only completed store downloads appear here. Promoting unpacks a copy into the library and leaves the staged archive in the inbox.',
+			'storage.inboxSummary' => ({required Object count, required Object size, required Object free}) => 'Files · ${count} · ${size} staged · ${free} free',
+			'storage.verify' => 'Verify checksum',
+			'storage.verified' => 'The file matches its original SHA-256 checksum.',
+			'storage.damaged' => 'The checksum changed. Keep this file out of the library.',
+			'storage.removeStaged' => 'Delete staged file',
+			'storage.removeWarning' => ({required Object size}) => 'Permanently delete this ${size} download from the server inbox? The library will stay unchanged.',
+			'storage.removed' => 'Staged file deleted.',
+			'storage.deletionFailed' => 'Deletion failed.',
+			'storage.promoteGame' => 'Promote to library',
+			'storage.promotePatch' => 'Promote as patch',
+			'storage.promoteGameHelp' => ({required Object target}) => 'Verify the SHA-256 checksum, unpack safely, and place the files in managed/${target}. Existing folders are never overwritten.',
+			'storage.promotePatchHelp' => 'Verify the SHA-256 checksum, unpack safely, and place the files as a patch folder for the chosen library entry ID.',
+			'storage.targetFolder' => 'Target folder name',
+			'storage.entryId' => 'Library entry ID',
+			'storage.invalidTargetName' => 'Enter a simple folder name without slashes or reserved characters.',
+			'storage.invalidEntryId' => 'Enter a positive numeric library entry ID.',
+			'storage.promoted' => 'Staged file promoted into the library.',
+			'stores.storeAccounts' => 'Store accounts',
+			'stores.noStores' => 'Install a store extension to connect an account.',
+			'stores.disabled' => 'Disabled',
+			'stores.invalidCredential' => 'Check the credential and approved download hosts.',
+			'stores.connected' => 'Connected',
+			'stores.noCredential' => 'No credential saved',
+			'stores.sync' => 'Sync',
+			'stores.synced' => 'Store synchronized.',
+			'stores.browse' => 'Browse',
+			'stores.ownedGames' => 'Owned games',
+			'stores.lastSync' => ({required Object time}) => 'Last sync · ${time}',
+			'stores.noPurchases' => 'No purchases on this page. Sync to refresh the catalog.',
+			'stores.catalogOnly' => 'Catalog only',
+			'stores.idCatalogOnly' => ({required Object id}) => '${id} · Catalog only',
+			'stores.uploads' => 'View uploads',
+			'stores.uploadId' => 'Upload ID',
+			'stores.uploadIdValue' => ({required Object id}) => 'Upload ID · ${id}',
+			'stores.noUploads' => 'No uploads are available for this purchase.',
+			'stores.uploadHelp' => 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.',
+			'stores.download' => 'Download',
+			'stores.downloadGame' => 'Download game',
+			'stores.downloadPrompt' => ({required Object title}) => 'Download ${title} to the server?',
+			'stores.downloadRequested' => 'Download requested.',
+			'stores.mirror' => 'Mirror purchases',
+			'stores.selectPage' => 'Select this page',
+			'stores.selected' => ({required Object count}) => 'Selected · ${count}',
+			'stores.review' => 'Review selection',
+			'stores.changeSelection' => 'Change selection',
+			'stores.stagingNotice' => ({required Object store}) => 'Download these files from ${store} to the server inbox, one at a time?',
+			'stores.startMirror' => 'Download selected',
+			'stores.stopAfter' => 'Stop after this file',
+			'stores.stopping' => 'Stopping after this file',
+			'stores.mirrorProgress' => ({required Object current, required Object total}) => 'Downloading ${current} of ${total}',
+			'stores.stagedCount' => ({required Object count}) => 'Staged in the server inbox · ${count}',
+			'stores.mirrorFailed' => ({required Object title}) => 'Download unconfirmed for ${title}. Check Jobs and the server inbox before retrying. No more downloads were started.',
+			'stores.mirrorStopped' => 'Stopped. Remaining files were skipped.',
+			'stores.reviewRemaining' => 'Review remaining files',
+			'stores.staged' => 'Staged',
+			'stores.unconfirmed' => 'Unconfirmed',
+			'stores.skipped' => 'Skipped',
+			'stores.catalogChanged' => 'This catalog changed. Close this window and refresh your purchases.',
+			'stores.queue' => 'Queue on server',
+			'stores.queueHelp' => 'Choose Download selected to keep this window open and stop on failure. Queue on server continues in Jobs while you are away and tries each file once.',
+			'stores.queueLimit' => 'Select up to 100 files to queue on the server.',
+			'stores.queued' => ({required Object count}) => 'Queued ${count} downloads. Monitor progress in Jobs.',
+			'stores.unknownQueue' => 'The server could not confirm the queue. Check Jobs before trying again.',
 			_ => null,
 		};
 	}

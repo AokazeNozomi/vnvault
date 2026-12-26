@@ -6,16 +6,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 import 'package:path/path.dart' as p;
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
+import 'package:vnvault/features/connections/connection_model.dart';
 import 'package:vnvault/features/connections/connection_view.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_repository.dart';
-import 'package:vnvault/features/vault/vault.dart';
+import 'package:vnvault/features/vault/vault_controller.dart';
+import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
+
+import 'support/http.dart';
+import 'support/shortcuts.dart';
 
 const _password = 'example passphrase';
 const _token = 'fixture-login';
@@ -67,25 +73,13 @@ class _Runtime extends GameRuntime {
   }
 }
 
-// Flutter normally replaces all requests with a 400 response in widget tests.
-// Only run the loopback fixture with the actual Dart HTTP implementation.
-class _Loopback extends HttpOverrides {}
-
-Future<void> _shortcut(WidgetTester tester, LogicalKeyboardKey key) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyEvent(key);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory temp;
   late _Volume volume;
   late _Runtime runtime;
   late VaultController vault;
-  LibraryConnection? connection;
+  LibrarySession? session;
   final origin = Uri.parse('https://example.invalid/library/');
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('vnvault-offline-');
@@ -95,8 +89,8 @@ void main() {
       runtime: runtime,
       storage: volume,
       onBeforeUnmount: () async {
-        await connection?.close();
-        connection = null;
+        await session?.connection.close();
+        session = null;
       },
     );
   });
@@ -106,11 +100,11 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  Future<LibraryConnection> open(VaultSession session) async =>
-      connection = await LibraryConnection.open(
-        origin: session.server,
-        root: session.root,
-        key: session.token,
+  Future<LibrarySession> open(VaultSession vaultSession) async =>
+      session = await openLibrarySession(
+        origin: vaultSession.server,
+        root: vaultSession.root,
+        key: vaultSession.token,
         private: true,
         runtime: runtime,
         attempt: ConnectionAttempt(),
@@ -185,7 +179,7 @@ void main() {
           const Title(entry: 1, name: 'Orchid', folder: 'Orchid'),
         ]);
         final folder = await Directory(
-          p.join(online.home.path, 'games', '1', 'release-test'),
+          p.join(online.connection.home.path, 'games', '1', 'release-test'),
         ).create(recursive: true);
         final executable = await File(p.join(folder.path, 'read.exe')).create();
         await File(p.join(folder.parent.path, 'state.json')).writeAsString(
@@ -201,20 +195,30 @@ void main() {
         requests.clear();
         final active = await vault.unlockOffline(_password);
         final offline = await open(active);
-        expect(offline.online, isFalse);
-        expect(offline.home.path, online.home.path);
+        expect(offline.connection.online, isFalse);
+        expect(offline.connection.home.path, online.connection.home.path);
         await expectLater(
-          offline.client.library.list(offset: 0),
+          offline.connection.client.library.list(offset: 0),
           throwsA(anything),
         );
         await expectLater(
-          offline.controlClient.play.hosts(),
+          offline.connection.controlClient.play.hosts(),
           throwsA(anything),
         );
-        await expectLater(offline.artwork.load(address), throwsStateError);
-        await expectLater(offline.installer.authorization(), throwsStateError);
+        await expectLater(
+          offline.connection.artwork.load(address),
+          throwsStateError,
+        );
+        await expectLater(
+          offline.connection.installer.authorization(),
+          throwsStateError,
+        );
         final providers = ProviderContainer(
-          overrides: [connectionProvider.overrideWithValue(offline)],
+          overrides: [
+            connectionProvider.overrideWithValue(offline.connection),
+            libraryDatabaseProvider.overrideWithValue(offline.database),
+            workDatabaseProvider.overrideWithValue(offline.jobs),
+          ],
         );
         try {
           final cache = await providers.read(libraryProvider.future);
@@ -222,7 +226,8 @@ void main() {
           final game = cache.novels.single;
           expect(game.installed, isTrue);
           final launcher = Launcher(
-            offline,
+            offline.connection,
+            offline.database,
             game,
             const Preferences(sync: true),
           );
@@ -234,11 +239,11 @@ void main() {
           providers.dispose();
         }
         await vault.lock();
-        expect(offline.closed, isTrue);
+        expect(offline.connection.closed, isTrue);
         expect(runtime.locked, isTrue);
         expect(volume.mounted, isFalse);
         expect(requests, isEmpty);
-      }, _Loopback());
+      }, LoopbackHttpOverrides());
     },
     skip: !GameRuntime.supported,
   );
@@ -313,7 +318,7 @@ void main() {
     expect(find.text('Passphrase'), findsNothing);
 
     Future<UnlockForm> form() async {
-      await _shortcut(tester, LogicalKeyboardKey.f9);
+      await sendCtrlShiftShortcut(tester, LogicalKeyboardKey.f9);
       await tester.pumpAndSettle();
       expect(find.text('Change server address'), findsOneWidget);
       expect(find.text('Open offline'), findsOneWidget);
@@ -364,7 +369,7 @@ void main() {
           await volume.config.readAsString(),
           jsonEncode({'server': origin.toString()}),
         );
-      }, _Loopback());
+      }, LoopbackHttpOverrides());
     });
     await tester.pumpAndSettle();
     expect(find.text('Open a library'), findsOneWidget);
@@ -383,12 +388,12 @@ void main() {
           jsonEncode({'server': replacement.toString()}),
         );
         await controller.lock();
-      }, _Loopback());
+      }, LoopbackHttpOverrides());
     });
     await tester.pumpAndSettle();
     expect(find.text('Open a library'), findsOneWidget);
     expect(find.text('Change server address'), findsNothing);
-    await _shortcut(tester, LogicalKeyboardKey.f9);
+    await sendCtrlShiftShortcut(tester, LogicalKeyboardKey.f9);
     await tester.pumpAndSettle();
     final offline = tester.widget<UnlockForm>(find.byType(UnlockForm));
     await tester.runAsync(() async {

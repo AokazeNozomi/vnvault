@@ -5,27 +5,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gstreamer_flutter/selkies_player.dart';
 import 'package:stream_probe/measurements.dart';
 
-import '../tool/compare.dart';
-
-PlaybackSample _sample(int tick, {bool rtc = false}) => PlaybackSample(
-  elapsedMs: tick * 500,
-  webRtc: rtc,
-  width: 1280,
-  height: 800,
-  receivedBytes: tick * 1000,
-  decoder: rtc ? null : 'vah264dec',
-  decodedFrames: tick * 15,
-  droppedVideoFrames: tick,
-  rejectedVideoFrames: tick ~/ 2,
-  skippedDeltaFrames: tick - tick ~/ 2,
-  maxVideoGapMs: tick == 1 ? null : tick * 50,
-  videoIdleMs: tick == 2 ? 90 : 5,
-  droppedAudioPackets: 0,
-  queuedAudio: tick,
-  queuedVideo: 2,
-  keyframeRequests: 1,
-  audioPackets: tick * 50,
-);
+PlaybackSample _sample(int tick, {bool rtc = false}) => rtc
+    ? WebRtcPlaybackSample(
+        elapsedMs: tick * 500,
+        width: 1280,
+        height: 800,
+        receivedBytes: tick * 1000,
+        decoder: null,
+        decodedFrames: tick * 15,
+        droppedVideoFrames: tick,
+      )
+    : WebSocketPlaybackSample(
+        elapsedMs: tick * 500,
+        width: 1280,
+        height: 800,
+        receivedBytes: tick * 1000,
+        decoder: 'vah264dec',
+        decodedFrames: tick * 15,
+        droppedVideoFrames: tick,
+        rejectedVideoFrames: tick ~/ 2,
+        skippedDeltaFrames: tick - tick ~/ 2,
+        maxVideoGapMs: tick == 1 ? null : tick * 50,
+        videoIdleMs: tick == 2 ? 90 : 5,
+        droppedAudioPackets: 0,
+        queuedAudio: tick,
+        queuedVideo: 2,
+        keyframeRequests: 1,
+        audioPackets: tick * 50,
+      );
 
 Map<String, Object> _trace({bool rtc = false}) => {
   'version': 1,

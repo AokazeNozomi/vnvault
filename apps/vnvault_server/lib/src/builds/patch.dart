@@ -4,9 +4,11 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
 import 'archive_extractor.dart';
 import 'paths.dart';
+import 'safe_fs.dart';
 
 /// Ordered overlays are chosen by the library operator. A set can pin a known
 /// base release by SHA-256 before any layer is applied.
@@ -15,14 +17,11 @@ class PatchPlan {
   final List<String> layers;
   final Map<String, String> requiredFiles;
 
-  static bool isArchive(String name) => const {
-    '.zip',
-    '.7z',
-    '.rar',
-    '.exe',
-  }.contains(path.extension(name).toLowerCase());
+  static bool isArchive(String name) =>
+      patchArchiveExtensions.contains(path.extension(name).toLowerCase());
 
-  static bool isRecipe(String name) => name.toLowerCase().endsWith('.vvpatch');
+  static bool isRecipe(String name) =>
+      name.toLowerCase().endsWith(patchRecipeExtension);
 
   static Future<PatchPlan> load(
     String root,
@@ -49,9 +48,7 @@ class PatchPlan {
         layers.toSet().length != layers.length ||
         layers.any((s) => !portableName(s) || isRecipe(s)) ||
         required.entries.any(
-          (e) =>
-              !portablePath(e.key) ||
-              !RegExp(r'^[0-9a-f]{64}$').hasMatch(e.value),
+          (e) => !portablePath(e.key) || !isSha256Hex(e.value),
         )) {
       throw const FormatException('Invalid patch set');
     }
@@ -83,8 +80,9 @@ class PatchPlan {
 /// Only generated ordinal names ever reach the temporary filesystem.
 /// Paths supplied by an archive are manifest names, never extraction destinations.
 class PatchWorkspace {
-  PatchWorkspace({this.tempParent});
+  PatchWorkspace({this.tempParent, this.xdelta3Path});
   final Directory? tempParent;
+  final String? xdelta3Path;
   Directory? directory;
   int bytes = 0;
   int _deltas = 0;
@@ -124,8 +122,14 @@ class PatchWorkspace {
 
   /// Disable xdelta's automatic external decompression and recompression.
   Future<File> applyDelta(File original, File delta) async {
+    final tool = await resolveArchiveTool(const [
+      'xdelta3',
+    ], override: xdelta3Path);
+    if (tool == null) {
+      throw const FormatException('xdelta3 unavailable');
+    }
     final output = File(path.join((await _open()).path, 'delta-${_deltas++}'));
-    final process = await Process.start('xdelta3', [
+    final process = await Process.start(tool, [
       '-d',
       '-D',
       '-R',
@@ -136,6 +140,7 @@ class PatchWorkspace {
     ], includeParentEnvironment: false);
     unawaited(process.stdin.close());
     unawaited(process.stderr.drain<void>());
+    var processExited = false;
     final timeout = Timer(
       const Duration(minutes: 5),
       () => process.kill(ProcessSignal.sigkill),
@@ -151,12 +156,21 @@ class PatchWorkspace {
           return chunk;
         }),
       );
-      if (await process.exitCode != 0) {
+      final exitCode = await process.exitCode;
+      processExited = true;
+      if (exitCode != 0) {
         throw const FormatException('Delta failed');
       }
       return output;
     } catch (_) {
       process.kill(ProcessSignal.sigkill);
+      if (!processExited) {
+        await process.exitCode.timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => -9,
+        );
+        processExited = true;
+      }
       rethrow;
     } finally {
       timeout.cancel();

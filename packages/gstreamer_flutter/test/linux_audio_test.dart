@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gstreamer_flutter/src/linux_audio.dart';
+import 'package:gstreamer_flutter/src/linux_audio_probe.dart';
 
 final class _Probe extends Fake implements Process {
   final stopped = Completer<int>();

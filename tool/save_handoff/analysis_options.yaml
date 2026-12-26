@@ -1,0 +1,7 @@
+include: ../../analysis_options.yaml
+
+linter:
+  rules:
+    # Standalone repo-root probe run with the workspace package config.
+    # Avoids modifying root pubspec.yaml for dev-only handoff verification.
+    depend_on_referenced_packages: false

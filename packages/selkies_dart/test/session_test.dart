@@ -15,30 +15,63 @@ void main() {
   });
   tearDown(() => host.close(force: true));
 
-  test('rejects unsafe URLs and mixed credentials before connecting', () async {
-    for (final url in [
-      'ws://example.org',
-      'ws://127.0.0.1.evil.example',
-      'wss://user@localhost',
-      'wss://localhost/?token=example',
-      'https://example.org',
+  test('validateSelkiesEndpoint accepts wss and numeric loopback ws only', () {
+    for (final valid in [
+      'wss://example.org/api/websockets',
+      'ws://127.0.0.1:8080/api/websockets',
+      'ws://[::1]:8080/api/websockets',
     ]) {
-      await expectLater(
-        SelkiesSession.connect(Uri.parse(url), accept: (_) => true),
+      final uri = Uri.parse(valid);
+      expect(validateSelkiesEndpoint(uri), same(uri));
+    }
+    for (final invalid in [
+      'ws://localhost:8080/api/websockets',
+      'ws://example.org/api/websockets',
+      'ws://127.0.0.1.evil.example/api/websockets',
+      'wss://user@example.org/api/websockets',
+      'wss://example.org/api/websockets?token=secret',
+      'wss://example.org/api/websockets#fragment',
+      'wss:///api/websockets',
+      'https://example.org/api/websockets',
+    ]) {
+      expect(
+        () => validateSelkiesEndpoint(Uri.parse(invalid)),
         throwsFormatException,
+        reason: invalid,
       );
     }
-    await expectLater(
-      SelkiesSession.connect(
-        endpoint,
-        token: 't',
-        username: 'u',
-        password: 'p',
-        accept: (_) => true,
-      ),
-      throwsFormatException,
-    );
   });
+
+  test(
+    'rejects unsafe URLs and invalid credentials before connecting',
+    () async {
+      for (final url in [
+        'ws://example.org',
+        'ws://localhost:8080/api/websockets',
+        'ws://127.0.0.1.evil.example',
+        'wss://user@localhost',
+        'wss://localhost/?token=example',
+        'wss://localhost/#frag',
+        'https://example.org',
+      ]) {
+        await expectLater(
+          SelkiesSession.connect(Uri.parse(url), accept: (_) => true),
+          throwsFormatException,
+        );
+      }
+      for (final badAuth in const <SelkiesAuth>[
+        SelkiesTokenAuth(''),
+        SelkiesBasicAuth(username: 'u:x', password: 'p'),
+        SelkiesBasicAuth(username: 'u', password: ''),
+        SelkiesBasicAuth(username: '', password: 'p'),
+      ]) {
+        await expectLater(
+          SelkiesSession.connect(endpoint, auth: badAuth, accept: (_) => true),
+          throwsFormatException,
+        );
+      }
+    },
+  );
 
   test('a redirect cannot forward a token or password', () async {
     var attempts = 0;
@@ -49,7 +82,11 @@ void main() {
       );
     });
     await expectLater(
-      SelkiesSession.connect(endpoint, token: 'demo', accept: (_) => true),
+      SelkiesSession.connect(
+        endpoint,
+        auth: const SelkiesTokenAuth('demo'),
+        accept: (_) => true,
+      ),
       throwsA(isA<WebSocketException>()),
     );
     expect(attempts, 1);
@@ -73,8 +110,7 @@ void main() {
       final first = Completer<void>();
       final session = await SelkiesSession.connect(
         endpoint,
-        username: 'u',
-        password: 'p',
+        auth: const SelkiesBasicAuth(username: 'u', password: 'p'),
         audio: false,
         accept: (p) {
           first.complete();
@@ -83,10 +119,10 @@ void main() {
       );
       addTearDown(session.close);
       await first.future;
-      expect(session.hasInput, isTrue);
-      session.key(32, down: true);
-      session.pointer(1300, -5, 1);
-      session.releaseInput();
+      expect(session.controls.hasInput, isTrue);
+      session.controls.key(32, down: true);
+      session.controls.pointer(1300, -5, 1);
+      session.controls.releaseInput();
       await drained.future;
       expect(
         received,
@@ -106,7 +142,7 @@ void main() {
       expect(json['framerate'], 30);
       session.close();
       session.close();
-      expect(session.hasInput, isFalse);
+      expect(session.controls.hasInput, isFalse);
       expect(await session.done, 'Disconnected');
     },
   );
@@ -271,10 +307,10 @@ void main() {
       late SelkiesSession session;
       session = await SelkiesSession.connect(
         endpoint,
-        token: 'demo',
+        auth: const SelkiesTokenAuth('demo'),
         accept: (packet) {
-          access.add(session.hasInput);
-          session.key(65, down: true);
+          access.add(session.controls.hasInput);
+          session.controls.key(65, down: true);
           if (packet is H264Frame) return ++videoCalls > 1;
           if (packet.bytes.first == 4) ready.complete();
           return true;
@@ -335,10 +371,10 @@ void main() {
       );
       addTearDown(session.close);
       await first.future;
-      session.key(65, down: true);
+      session.controls.key(65, down: true);
       await ready.future;
       expect(received, containsAllInOrder(['kd,65', 'kr', 'REQUEST_KEYFRAME']));
-      expect(session.hasInput, isFalse);
+      expect(session.controls.hasInput, isFalse);
       expect(session.acceptedFrames, 2);
       expect(session.droppedVideoFrames, 1);
       expect(session.rejectedVideoFrames, 0);
@@ -366,7 +402,7 @@ void main() {
       'Timed out waiting for H.264 video',
     );
     expect(session.acceptedFrames, 0);
-    expect(session.hasInput, isFalse);
+    expect(session.controls.hasInput, isFalse);
   });
 
   test('cold startup can take longer than recovery', () async {
@@ -463,7 +499,7 @@ void main() {
       expect(session.keyframeRequests, 1);
       expect(session.acceptedFrames, 1);
       expect(session.droppedVideoFrames, 2);
-      expect(session.hasInput, isFalse);
+      expect(session.controls.hasInput, isFalse);
     },
   );
 
@@ -530,7 +566,7 @@ void main() {
     await first.future;
     expect(session.requestKeyframe(), isNull);
     final idle = session.requestKeyframe(afterPress: true)!;
-    session.key(32, down: true);
+    session.controls.key(32, down: true);
     final pressed = session.requestKeyframe(afterPress: true)!;
     expect(
       idle - pressed,
@@ -540,7 +576,7 @@ void main() {
     expect(session.keyframeRequests, 1);
     await Future<void>.delayed(pressed + const Duration(milliseconds: 30));
     expect(session.requestKeyframe(afterPress: true), isNull);
-    session.key(32, down: true);
+    session.controls.key(32, down: true);
     final repeat = session.requestKeyframe(afterPress: true)!;
     expect(repeat, greaterThan(pressed));
     expect(session.keyframeRequests, 2);
@@ -554,4 +590,36 @@ void main() {
     final session = await SelkiesSession.connect(endpoint, accept: (_) => true);
     expect(await session.done, 'Invalid media or unsupported codec');
   });
+
+  test(
+    'closing socket during frame ACK never raises uncaught errors',
+    () async {
+      final errors = <Object>[];
+      await runZonedGuarded(() async {
+        final peerReady = Completer<WebSocket>();
+        host.listen((request) async {
+          final peer = await WebSocketTransformer.upgrade(request);
+          peer.listen((dynamic _) {});
+          peerReady.complete(peer);
+        });
+        late SelkiesSession session;
+        final gotFrame = Completer<void>();
+        session = await SelkiesSession.connect(
+          endpoint,
+          accept: (_) {
+            session.close();
+            gotFrame.complete();
+            return true;
+          },
+        );
+        final peer = await peerReady.future;
+        peer.add(video);
+        await gotFrame.future;
+        await peer.close();
+        await Future<void>.delayed(const Duration(milliseconds: 320));
+        expect(await session.done, 'Disconnected');
+      }, (error, _) => errors.add(error));
+      expect(errors, isEmpty);
+    },
+  );
 }

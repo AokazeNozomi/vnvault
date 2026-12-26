@@ -8,17 +8,22 @@ import 'package:html/parser.dart' as html;
 typedef Fetch = Future<String> Function(Uri uri, String? postBody);
 typedef Json = Map<String, dynamic>;
 
+const maxHtmlResults = 4000;
+const _maxHtmlBytes = 262144;
+
 void _parseHtml((SendPort, String, String) args) {
   final (port, raw, selector) = args;
   try {
     final output = <Json>[];
     var length = 0;
-    for (final element
-        in html.parse(raw).querySelectorAll(selector).take(200)) {
+    for (final element in html.parse(raw).querySelectorAll(selector)) {
+      if (output.length >= maxHtmlResults) {
+        throw const FormatException();
+      }
       final text = element.text.trim();
       final href = element.attributes['href'];
       length += text.length + (href?.length ?? 0);
-      if (length > 262144) throw const FormatException();
+      if (length > _maxHtmlBytes) throw const FormatException();
       output.add({'text': text, 'href': href});
     }
     port.send(output);
@@ -28,7 +33,7 @@ void _parseHtml((SendPort, String, String) args) {
 }
 
 Future<List<Json>> queryHtml(String raw, String selector) async {
-  if (raw.length > 262144 ||
+  if (raw.length > _maxHtmlBytes ||
       selector.length > 64 ||
       !RegExp(r'^[.#]?[a-zA-Z_][a-zA-Z0-9_-]*$').hasMatch(selector)) {
     throw const FormatException('Invalid HTML query');

@@ -5,9 +5,10 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:vnvault_client/linux_profile.dart';
 
-import '../vault/windows_job.dart';
+import 'steam.dart';
+import 'windows_job.dart';
 
-part 'steam.dart';
+export 'steam.dart' show SteamGame;
 
 typedef LaunchProfile = LinuxProfile;
 
@@ -36,16 +37,29 @@ class GameRuntime {
 
   Future<List<SteamGame>> discoverSteam({Iterable<Directory>? roots}) async {
     if (private || !supported || locked) return const [];
-    return _discoverSteam(roots ?? await _steamRoots());
+    return discoverSteamGames(roots ?? await steamRoots());
   }
 
   Future<void> launchSteam(SteamGame game) async {
     if (private || !supported || locked) {
       throw StateError('Steam unavailable');
     }
-    final executable = Platform.isWindows
-        ? p.join((await _steamRoots()).first.path, 'steam.exe')
-        : 'steam';
+    final String executable;
+    if (Platform.isWindows) {
+      String? found;
+      for (final root in await steamRoots()) {
+        final candidate = p.join(root.path, 'steam.exe');
+        if (await FileSystemEntity.type(candidate, followLinks: false) ==
+            FileSystemEntityType.file) {
+          found = candidate;
+          break;
+        }
+      }
+      if (found == null) throw StateError('Steam unavailable');
+      executable = found;
+    } else {
+      executable = 'steam';
+    }
     await Process.start(executable, [
       '-applaunch',
       game.appId.toString(),
@@ -182,6 +196,7 @@ class GameRuntime {
       return GameProcess._(job.exitCode, job.stop);
     }
 
+    final home = Platform.environment['HOME'];
     final env = <String, String>{
       for (final key in [
         'USER',
@@ -204,9 +219,8 @@ class GameRuntime {
       if (mount != null) ...{
         'HOME': privateHome!,
         'TMPDIR': p.join(mount.path, 'temp'),
-        if (Platform.environment['XAUTHORITY'] == null &&
-            Platform.environment['HOME'] != null)
-          'XAUTHORITY': p.join(Platform.environment['HOME']!, '.Xauthority'),
+        if (Platform.environment['XAUTHORITY'] == null && home != null)
+          'XAUTHORITY': p.join(home, '.Xauthority'),
         'XDG_CACHE_HOME': p.join(mount.path, 'cache'),
         'XDG_CONFIG_HOME': p.join(mount.path, 'config'),
         'XDG_DATA_HOME': p.join(mount.path, 'data'),

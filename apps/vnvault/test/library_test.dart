@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:vnvault/core/profile.dart';
-import 'package:vnvault/features/connections/connection_controller.dart';
+import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/core/origins.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_model.dart';
 import 'package:vnvault/features/library/library_repository.dart';
@@ -89,10 +90,10 @@ void main() {
   );
   test('Only send a token to secure servers or loopback', () {
     expect(
-      serverOrigin('https://books.example/catalog').toString(),
+      parseServerOrigin('https://books.example/catalog').toString(),
       'https://books.example/catalog/',
     );
-    expect(serverOrigin('http://127.0.0.1:8080').port, 8080);
+    expect(parseServerOrigin('http://127.0.0.1:8080').port, 8080);
     for (final invalid in [
       'http://books.example',
       'https://token@books.example',
@@ -100,7 +101,7 @@ void main() {
       'https://books.example#fragment',
       'file:///tmp',
     ]) {
-      expect(() => serverOrigin(invalid), throwsFormatException);
+      expect(() => parseServerOrigin(invalid), throwsFormatException);
     }
   });
   test('Search respects metadata filters, spoiler limits and exclusions', () {
@@ -235,7 +236,7 @@ void main() {
   test('Preferences, metadata and paused work survive offline restarts and stay isolated by account', () async {
     final root = await Directory.systemTemp.createTemp('vnvault-catalog');
     addTearDown(() => root.delete(recursive: true));
-    Future<LibraryConnection> open(String account) => LibraryConnection.open(
+    Future<LibrarySession> open(String account) => openLibrarySession(
       origin: Uri.parse('https://library.example'),
       root: root,
       key: '',
@@ -258,14 +259,14 @@ void main() {
         saveRecovery: true,
       ),
     );
-    await first.close();
+    await first.connection.close();
     final other = await open('Guest');
     expect(await other.database.all(), isEmpty);
     expect(await other.database.mapping(5, 'juniper'), isNull);
     expect(await other.jobs.all(), isEmpty);
-    await other.close();
+    await other.connection.close();
     final second = await open('Player');
-    expect(second.preferences.grid, isFalse);
+    expect(second.connection.preferences.grid, isFalse);
     expect(
       (await second.database.mapping(5, 'juniper'))?.manifestTitle,
       'Juniper',
@@ -274,13 +275,16 @@ void main() {
     expect((await second.database.all()).single.metadata, '{"rating":90}');
     expect((await second.jobs.all()).single.paused, isTrue);
     expect((await second.jobs.all()).single.saveRecovery, isTrue);
-    expect(second.online, isFalse);
+    expect(second.connection.online, isFalse);
     final release = Completer<void>();
-    final task = second.exclusive(5, () => release.future);
-    await expectLater(second.exclusive(5, () async {}), throwsStateError);
-    final closing = second.close();
-    expect(second.closed, isTrue);
-    await expectLater(second.track(() async {}), throwsStateError);
+    final task = second.connection.exclusive(5, () => release.future);
+    await expectLater(
+      second.connection.exclusive(5, () async {}),
+      throwsStateError,
+    );
+    final closing = second.connection.close();
+    expect(second.connection.closed, isTrue);
+    await expectLater(second.connection.track(() async {}), throwsStateError);
     release.complete();
     await task;
     await closing;

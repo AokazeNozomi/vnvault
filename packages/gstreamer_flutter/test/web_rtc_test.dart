@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
-import 'package:gstreamer_flutter/src/web_rtc.dart';
+import 'package:gstreamer_flutter/src/webrtc_stream.dart';
+import 'package:selkies_dart/selkies_dart.dart';
 
 final class _Video extends Fake implements MediaStream {
   _Video(this.id, [this.ownerTag = 'peer']);
@@ -22,10 +25,64 @@ final class _Renderer extends Fake implements RTCVideoRenderer {
   int videoHeight = 0;
 
   @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> dispose() async {}
+
+  @override
   Future<void> setSrcObject({MediaStream? stream, String? trackId}) async {
     expect(trackId, '');
     attempts.add(stream!);
     await blocked?.future;
+  }
+}
+
+final class _Peer extends Fake implements RTCPeerConnection {
+  Completer<RTCSessionDescription>? answerGate;
+  Completer<void>? localDescGate;
+  Completer<void>? candidateGate;
+  bool setLocalCalled = false;
+  int candidatesAdded = 0;
+  bool disposed = false;
+
+  @override
+  void Function(RTCPeerConnectionState)? onConnectionState;
+  @override
+  void Function(RTCIceCandidate)? onIceCandidate;
+  @override
+  void Function(MediaStream)? onAddStream;
+  @override
+  void Function(RTCTrackEvent)? onTrack;
+  @override
+  void Function(RTCDataChannel)? onDataChannel;
+
+  @override
+  Future<void> setRemoteDescription(RTCSessionDescription description) async {}
+
+  @override
+  Future<RTCSessionDescription> createAnswer([
+    Map<String, dynamic>? constraints,
+  ]) async {
+    if (answerGate != null) return answerGate!.future;
+    return RTCSessionDescription('v=0', 'answer');
+  }
+
+  @override
+  Future<void> setLocalDescription(RTCSessionDescription description) async {
+    setLocalCalled = true;
+    await localDescGate?.future;
+  }
+
+  @override
+  Future<void> addCandidate(RTCIceCandidate candidate) async {
+    candidatesAdded++;
+    await candidateGate?.future;
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
   }
 }
 
@@ -98,5 +155,106 @@ void main() {
     blocked.completeError(StateError('native binding failed'));
     await pumpEventQueue();
     expect(failures, 1);
+  });
+
+  group('RtcStream close mid-negotiation', () {
+    Future<({RtcStream rtc, _Peer peer, List<String> sent, HttpServer server})>
+    openWithPeer(_Peer peer) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sent = <String>[];
+      final socketReady = Completer<WebSocket>();
+      final sessionReady = Completer<void>();
+      unawaited(
+        server.first.then((request) async {
+          final socket = await WebSocketTransformer.upgrade(request);
+          socketReady.complete(socket);
+          socket.listen((data) {
+            if (data is String) {
+              sent.add(data);
+              if (data.startsWith('HELLO client ')) {
+                socket.add('HELLO');
+              } else if (data == 'SESSION server') {
+                socket.add('SESSION_OK peer1');
+                sessionReady.complete();
+              }
+            }
+          });
+        }),
+      );
+      final rtc = RtcStream(
+        frameRate: SelkiesFrameRate.fps30,
+        renderer: _Renderer(),
+        createPeer: (_) async => peer,
+        checkAudio: () async => true,
+      );
+      await rtc.open(
+        Uri.parse('ws://127.0.0.1:${server.port}/api/webrtc/signaling/'),
+        attempt: SelkiesConnectionAttempt(),
+        auth: const SelkiesAnonymousAuth(),
+        audio: false,
+      );
+      final socket = await socketReady.future;
+      await sessionReady.future;
+      socket.add(
+        'peer1 ${jsonEncode({
+          'ice': {'candidate': 'a=1', 'sdpMid': '0', 'sdpMLineIndex': 0},
+        })}',
+      );
+      socket.add(
+        'peer1 ${jsonEncode({
+          'ice': {'candidate': 'a=2', 'sdpMid': '0', 'sdpMLineIndex': 0},
+        })}',
+      );
+      socket.add(
+        'peer1 ${jsonEncode({
+          'sdp': {'type': 'offer', 'sdp': 'v=0'},
+        })}',
+      );
+      await pumpEventQueue();
+      return (rtc: rtc, peer: peer, sent: sent, server: server);
+    }
+
+    test('awaits createAnswer and skips setLocalDescription/send', () async {
+      final peer = _Peer()..answerGate = Completer<RTCSessionDescription>();
+      final fixture = await openWithPeer(peer);
+      addTearDown(() => fixture.server.close(force: true));
+      final closing = fixture.rtc.close();
+      await pumpEventQueue();
+      expect(peer.disposed, isFalse);
+      peer.answerGate!.complete(RTCSessionDescription('v=0', 'answer'));
+      await closing;
+      expect(peer.disposed, isTrue);
+      expect(peer.setLocalCalled, isFalse);
+      expect(peer.candidatesAdded, 0);
+      expect(fixture.sent.where((m) => m.contains('"sdp"')), isEmpty);
+    });
+
+    test('awaits setLocalDescription and skips send/candidates', () async {
+      final peer = _Peer()..localDescGate = Completer<void>();
+      final fixture = await openWithPeer(peer);
+      addTearDown(() => fixture.server.close(force: true));
+      final closing = fixture.rtc.close();
+      await pumpEventQueue();
+      expect(peer.disposed, isFalse);
+      peer.localDescGate!.complete();
+      await closing;
+      expect(peer.disposed, isTrue);
+      expect(peer.candidatesAdded, 0);
+      expect(fixture.sent.where((m) => m.contains('"sdp"')), isEmpty);
+    });
+
+    test('awaits in-flight addCandidate and skips remaining', () async {
+      final peer = _Peer()..candidateGate = Completer<void>();
+      final fixture = await openWithPeer(peer);
+      addTearDown(() => fixture.server.close(force: true));
+      final closing = fixture.rtc.close();
+      await pumpEventQueue();
+      expect(peer.disposed, isFalse);
+      expect(peer.candidatesAdded, 1);
+      peer.candidateGate!.complete();
+      await closing;
+      expect(peer.disposed, isTrue);
+      expect(peer.candidatesAdded, 1);
+    });
   });
 }

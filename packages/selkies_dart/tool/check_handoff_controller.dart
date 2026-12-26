@@ -13,15 +13,14 @@ Future<void> main(List<String> args) async {
     return;
   }
   final endpoint = Uri.tryParse(args.single);
-  if (endpoint == null ||
-      endpoint.path != '/api/websockets' ||
-      endpoint.hasQuery ||
-      endpoint.hasFragment ||
-      endpoint.userInfo.isNotEmpty ||
-      endpoint.host.isEmpty ||
-      !(endpoint.scheme == 'wss' ||
-          endpoint.scheme == 'ws' &&
-              const {'127.0.0.1', '::1'}.contains(endpoint.host))) {
+  if (endpoint == null || endpoint.path != '/api/websockets') {
+    stdout.writeln('failed');
+    exitCode = 64;
+    return;
+  }
+  try {
+    validateSelkiesEndpoint(endpoint);
+  } on FormatException {
     stdout.writeln('failed');
     exitCode = 64;
     return;
@@ -77,7 +76,7 @@ final class HandoffController {
     try {
       final session = await SelkiesSession.connect(
         _endpoint,
-        token: token,
+        auth: SelkiesTokenAuth(token),
         attempt: attempt,
         audio: false,
         accept: (packet) => packet is H264Frame,
@@ -97,19 +96,19 @@ final class HandoffController {
           if (elapsed.elapsed.inSeconds >= 1) session.requestKeyframe();
           return;
         }
-        if (!session.hasInput) return;
+        if (!session.controls.hasInput) return;
         timer.cancel();
         if (_clicked) return _ready();
-        final x = session.width ~/ 2;
-        final y = session.height ~/ 2;
+        final x = session.controls.width ~/ 2;
+        final y = session.controls.height ~/ 2;
         final generation = session.controls.inputGeneration;
-        session.pointer(x, y, 1);
+        session.controls.pointer(x, y, 1);
         _pending = Timer(const Duration(milliseconds: 100), () {
-          if (!session.hasInput ||
+          if (!session.controls.hasInput ||
               session.controls.inputGeneration != generation) {
             return _fail();
           }
-          session.pointer(x, y, 0);
+          session.controls.pointer(x, y, 0);
           _clicked = true;
           _ready();
         });

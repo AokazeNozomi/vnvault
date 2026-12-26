@@ -34,7 +34,7 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 
 	late final TranslationsJa _root = this; // ignore: unused_field
 
-	@override
+	@override 
 	TranslationsJa $copyWith({TranslationMetadata<AppLocale, Translations>? meta}) => TranslationsJa(meta: meta ?? this.$meta);
 
 	// Translations
@@ -50,7 +50,6 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get resume => '再開';
 	@override String get install => 'インストール';
 	@override String get stop => '停止';
-	@override String get updates => '更新を確認';
 	@override String get saves => 'セーブデータ';
 	@override String get patches => 'パッチ';
 	@override String get connect => '接続';
@@ -62,7 +61,6 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get retry => '再試行';
 	@override String get downloaded => 'オフラインで利用可能';
 	@override String get details => '詳細';
-	@override String get copy => 'コピー';
 	@override String get error => '処理に失敗しました。接続、権限、空き容量をご確認ください。';
 	@override String get conflict => 'セーブデータが異なります。保存するバージョンを選んでください。';
 	@override String get profileRequired => 'プロフィールとアクセストークンを入力するか、オフラインで開いてください。';
@@ -204,7 +202,6 @@ extension on TranslationsJa {
 			'resume' => '再開',
 			'install' => 'インストール',
 			'stop' => '停止',
-			'updates' => '更新を確認',
 			'saves' => 'セーブデータ',
 			'patches' => 'パッチ',
 			'connect' => '接続',
@@ -216,7 +213,6 @@ extension on TranslationsJa {
 			'retry' => '再試行',
 			'downloaded' => 'オフラインで利用可能',
 			'details' => '詳細',
-			'copy' => 'コピー',
 			'error' => '処理に失敗しました。接続、権限、空き容量をご確認ください。',
 			'conflict' => 'セーブデータが異なります。保存するバージョンを選んでください。',
 			'profileRequired' => 'プロフィールとアクセストークンを入力するか、オフラインで開いてください。',
@@ -318,8 +314,8 @@ extension on TranslationsJa {
 			'protonPath' => 'Proton のディレクトリ',
 			'currentSave' => '最新版 · ',
 			'conflictingSave' => '競合 · ',
-			'saveFileCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n, other: '${n} ファイル', ),
-			'saveByteCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n, other: '${n} バイト', ),
+			'saveFileCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n, other: '${n} ファイル', ), 
+			'saveByteCount' => ({required num n}) => (_root.$meta.cardinalResolver ?? PluralResolvers.cardinal('ja'))(n, other: '${n} バイト', ), 
 			'saveDescription' => ({required Object heading, required Object date, required Object files, required Object bytes}) => '${heading}${date}\n${files} · ${bytes}',
 			'durationMinutes' => ({required Object length}) => '${length}分',
 			'numberedScreenshot' => ({required Object number}) => 'スクリーンショット ${number}',

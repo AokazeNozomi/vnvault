@@ -20,7 +20,7 @@ void main() {
       });
       final client = await SelkiesSignaling.connect(
         endpoint,
-        token: 'controller',
+        auth: const SelkiesTokenAuth('controller'),
       );
       addTearDown(client.close);
       final socket = await incoming;
@@ -55,23 +55,31 @@ void main() {
     },
   );
 
-  test('rejects mixed credentials and credentials in endpoint', () async {
-    for (final suffix in ['?token=secret', '#secret']) {
+  test('rejects invalid credentials and unsafe endpoints', () async {
+    for (final url in [
+      'wss://example.invalid/api/websockets?token=secret',
+      'wss://example.invalid/api/websockets#secret',
+      'ws://localhost:8080/api/websockets',
+      'wss://user@example.invalid/api/websockets',
+    ]) {
+      await expectLater(
+        SelkiesSignaling.connect(Uri.parse(url)),
+        throwsFormatException,
+      );
+    }
+    for (final badAuth in const <SelkiesAuth>[
+      SelkiesTokenAuth(''),
+      SelkiesBasicAuth(username: 'user', password: ''),
+      SelkiesBasicAuth(username: 'u:x', password: 'p'),
+    ]) {
       await expectLater(
         SelkiesSignaling.connect(
-          Uri.parse('wss://example.invalid/api/websockets$suffix'),
+          Uri.parse('wss://example.invalid/api/websockets'),
+          auth: badAuth,
         ),
         throwsFormatException,
       );
     }
-    await expectLater(
-      SelkiesSignaling.connect(
-        Uri.parse('wss://example.invalid/api/websockets'),
-        token: 'token',
-        username: 'user',
-      ),
-      throwsFormatException,
-    );
   });
 
   test('revocation releases held keyboard, pointer and pad exactly once', () {

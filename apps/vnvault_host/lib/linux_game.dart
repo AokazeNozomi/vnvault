@@ -1,17 +1,28 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'session.dart';
 import 'src/game_supervisor.dart' as supervisor;
+import 'src/linux_proc.dart';
 
 /// The subreaper runs in its own process so unrelated children of the host
 /// cannot be mistaken for game helpers. Each AOT entrypoint handles this flag.
 const supervisorFlag = '--vnvault-game-supervisor';
 Future<void> superviseGame(List<String> args) => supervisor.main(args);
 
-final class LinuxGame implements Game {
+/// Handle exposed to [LinuxGame.start]'s `onSpawned` callback before startup
+/// completes, so callers cannot access `id` prematurely.
+abstract interface class SpawnedGame {
+  int get supervisorPid;
+  Future<int> get exitCode;
+  Future<void> stop();
+}
+
+/// Started game controllable through a [Session] and stoppable via [stop].
+abstract interface class ManagedGame implements Game, SpawnedGame {}
+
+final class LinuxGame implements ManagedGame {
   LinuxGame._(this._worker)
     : _responses = StreamIterator(
         _worker.stdout.transform(utf8.decoder).transform(const LineSplitter()),
@@ -26,33 +37,30 @@ final class LinuxGame implements Game {
   late final int id;
 
   /// The worker exits after the foreground command and its descendants.
+  @override
   Future<int> get exitCode => _worker.exitCode;
 
   /// The managed-display watchdog waits for this subreaper during cleanup.
+  @override
   int get supervisorPid => _worker.pid;
 
   /// [onSpawned] lets the managed agent retain cleanup ownership before the
-  /// worker's first reply. Only [supervisorPid], [exitCode] and [stop] are
-  /// available until startup finishes.
+  /// worker's first reply without exposing `id`, `suspend` or `resume` early.
   static Future<LinuxGame> start(
     List<String> command, {
     Map<String, String> environment = const {},
     String? workingDirectory,
-    Future<void> Function(LinuxGame game)? onSpawned,
+    Future<void> Function(SpawnedGame game)? onSpawned,
   }) async {
     if (!Platform.isLinux ||
         command.isEmpty ||
         !command.first.startsWith('/')) {
       throw ArgumentError('Supply an absolute Linux executable path');
     }
-    // Development and test harnesses can run the standalone Dart source.
-    // A compiled deployment always uses the same binary, with no Dart SDK.
-    const compiled = bool.fromEnvironment('dart.vm.product');
-    final entry = compiled
-        ? supervisorFlag
-        : (await Isolate.resolvePackageUri(
-            Uri.parse('package:vnvault_host/src/game_supervisor.dart'),
-          ))!.toFilePath();
+    final entry = await resolveHelperEntry(
+      supervisorFlag,
+      'package:vnvault_host/src/game_supervisor.dart',
+    );
     final worker = await Process.start(
       Platform.resolvedExecutable,
       [entry, ...command],
@@ -105,6 +113,7 @@ final class LinuxGame implements Game {
   @override
   Future<void> resume() => _command('resume');
 
+  @override
   Future<void> stop() => _stopping ??= _stop();
 
   Future<void> _stop() async {

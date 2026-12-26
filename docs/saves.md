@@ -60,24 +60,25 @@ Updates and rollback use the same approved patterns to carry additional game-rel
 
 Before sync and restore, the launcher verifies the active install receipt. If a folder contains both a shipped script and a player save, only the save is eligible for upload and replacement. A snapshot that would overwrite a packaged file or its directory is rejected, even when the file is missing or the name differs only in case. Repair the installation if its receipt is missing or invalid.
 
-`ludusaviRules` supports entries tagged `save` with the `<base>`, `<winAppData>`, `<winLocalAppData>`, `<winLocalAppDataLow>` and `<winDocuments>` anchors. Use exact file names, extensionless directory names, or case-sensitive file globs with `*`, `?` and `**`. For example, `<base>/Saves/slot?.sav` includes `slot1.sav` and excludes `slot10.sav`. Windows profile globs require a literal first directory. Matching OS conditions are supported. Store conditions, parent traversal, character classes and brace expansions are skipped. If no compatible rules remain, the client stops. The older `ludusaviSaveDirectories` helper resolves literal directories only.
+`ludusaviRules` supports entries tagged `save` with the `<base>`, `<winAppData>`, `<winLocalAppData>`, `<winLocalAppDataLow>` and `<winDocuments>` anchors. Use exact file or directory names, or case-sensitive file globs with `*`, `?` and `**`. For example, `<base>/Saves/slot?.sav` includes `slot1.sav` and excludes `slot10.sav`. Windows profile globs require a literal first directory. Matching OS conditions are supported. Store conditions, parent traversal, character classes and brace expansions are skipped. If no compatible rules remain, the client stops.
 
 ### Windows registry
 
-Registry access is off by default. The Dart API requires a separate list of approved value names under a matching manifest key. For example, to include two reviewed values for a game whose exact manifest title is `Example`, pass these rules to `SaveSync(..., rules: rules)`.
+Registry access is off by default. The Dart API requires a separate list of approved value names under a matching manifest key. For example, to include two reviewed values for a game whose exact manifest title is `Example`, pass these rules via `SaveSync(..., config: SaveSyncConfig(rules: rules))`.
 
 ```dart
 final rules = ludusaviRules(
   manifest,
   'Example',
   installation.path,
+  registryStore: WindowsSaveRegistry(),
   registryValues: const {
     'HKEY_CURRENT_USER/Software/TestStudio/Example': ['Progress', 'Score'],
   },
 );
 ```
 
-The native Windows adapter invokes Windows PowerShell without loading a profile. It accepts keys under `HKEY_CURRENT_USER/Software` ending in the exact game title, with at most one publisher component. The game must create the key first. Only named string, binary and DWORD values up to 64 KiB are supported, with at most 16 values per game. A restore cannot change a value's type. Missing values in a snapshot leave existing settings alone. Do not approve credentials or application settings outside the game. Never import arbitrary registry exports.
+The native Windows adapter calls the Win32 registry APIs directly (`package:win32`). It accepts keys under `HKEY_CURRENT_USER/Software` ending in the exact game title, with at most one publisher component. The game must create the key first. Only named string, binary and DWORD values up to 64 KiB are supported, with at most 16 values per game. A restore cannot change a value's type. Missing values in a snapshot leave existing settings alone. Do not approve credentials or application settings outside the game. Never import arbitrary registry exports.
 
 In a Standard session on native Windows, select **Include named Windows registry values** in **Save locations**. Enter the full key and value name on each line. For the example above, enter `HKEY_CURRENT_USER/Software/TestStudio/Example/Progress` and `HKEY_CURRENT_USER/Software/TestStudio/Example/Score` on separate lines. To revoke access, uncheck the option and confirm the updated locations. This does not delete earlier snapshots.
 
@@ -113,7 +114,7 @@ From the repository root on Windows, use a freshly built server image, Docker De
 
 ```powershell
 docker build -t vnvault:save-test .
-dart run packages/vnvault_client/tool/check_save_handoff.dart vnvault:save-test deck
+dart run tool/save_handoff/check_save_handoff.dart vnvault:save-test deck
 ```
 
 The optional third argument is a numeric address for the same SSH alias. The probe creates a temporary PostgreSQL database and server, exposes only a random loopback port, and sends a checksum-verified Linux participant over SSH. It exchanges synthetic multi-block saves between Windows, the Deck and a Linux container using the host agent's save endpoint. It checks simultaneous edits, stale confirmation, interrupted upload, retry and restoration of both versions. The default run simulates host acknowledgments.
@@ -121,7 +122,7 @@ The optional third argument is a numeric address for the same SSH alias. The pro
 For a live process handoff, run the same probe with `--live-host`. This requires a current server image with session generation support and Docker BuildKit's local output exporter.
 
 ```powershell
-dart run packages/vnvault_client/tool/check_save_handoff.dart vnvault:save-test deck --live-host
+dart run tool/save_handoff/check_save_handoff.dart vnvault:save-test deck --live-host
 ```
 
 Live mode builds the dedicated host agent and runs it in a disposable Linux container. A timer process reads the Deck's save, pauses when Windows detaches, resumes on the Deck and pauses again during takeover by Windows. The probe checks the process ID, Linux start time and timer progress. It tests stale leases and an outdated stop request, then verifies that the timer's final save reaches Windows only after stop. The two checks above simulate the display and send no video.
@@ -131,7 +132,7 @@ Live mode builds the dedicated host agent and runs it in a disposable Linux cont
 Add `--selkies` and two absolute Linux paths without spaces. The first points to a Selkies 2.3.1 executable inside the Ubuntu WSL distribution. The second points to the [prepared observer on the Deck](../tool/package-desktop.md#steam-deck-handoff-observer). Use paths for trusted executables only.
 
 ```powershell
-dart run packages/vnvault_client/tool/check_save_handoff.dart vnvault:save-test deck --live-host --selkies /path/to/selkies /path/to/observe-steamdeck.sh
+dart run tool/save_handoff/check_save_handoff.dart vnvault:save-test deck --live-host --selkies /path/to/selkies /path/to/observe-steamdeck.sh
 ```
 
 This check requires WSL interoperability, localhost forwarding, a private mount namespace, Python 3, GCC, X11 development headers, Xvfb, xauth, xdpyinfo and socat. Run it from a normal Windows terminal. The helper starts a private X display and secure Selkies in WSL and runs the same compiled host agent there. An ephemeral relay carries the agent's RPC traffic over standard I/O to the server on Windows loopback. The Deck connects through loopback SSH forwards. Controller grants travel through private pipes.

@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
+import 'package:vnvault_client/validation.dart';
 
 import 'paths.dart';
+import 'safe_fs.dart';
 
 /// Local operator tooling only. The service never starts an installer.
 typedef PatchRunner = Future<int> Function(
@@ -81,7 +83,7 @@ Future<void> prepareReviewedPatch({
       !portableName(executable) ||
       !executable.toLowerCase().endsWith('.exe') ||
       !installer.path.toLowerCase().endsWith('.exe') ||
-      !RegExp(r'^[a-f0-9]{64}$').hasMatch(installerSha256) ||
+      !isSha256Hex(installerSha256) ||
       !await installer.exists() ||
       await installer.length() > maxPatchBytes ||
       await FileSystemEntity.type(output.path, followLinks: false) !=

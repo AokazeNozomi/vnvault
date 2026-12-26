@@ -12,16 +12,13 @@ import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/connections/connection_view.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/library/library_controller.dart';
-import 'package:vnvault/features/vault/vault.dart';
+import 'package:vnvault/features/vault/vault_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 
-class _UnusedStorage extends Fake implements VaultStorage {
-  @override
-  Future<bool> configured() async => false;
-}
-
-class _Loopback extends HttpOverrides {}
+import 'support/fakes.dart';
+import 'support/http.dart';
+import 'support/shortcuts.dart';
 
 class _Api {
   _Api(this.server) {
@@ -61,7 +58,7 @@ class _Api {
   Future<void> connect(ConnectForm form, String name) =>
       HttpOverrides.runWithHttpOverrides(
         () => form.onConnect(origin, 'test-token', name),
-        _Loopback(),
+        LoopbackHttpOverrides(),
       );
 
   Future<void> close() async {
@@ -95,7 +92,7 @@ Future<void> _show(WidgetTester tester, Directory root) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     TranslationProvider(
-      child: VNVault(support: root, storage: _UnusedStorage()),
+      child: VNVault(support: root, storage: UnusedVaultStorage()),
     ),
   );
   await tester.pumpAndSettle();
@@ -181,11 +178,7 @@ void main() {
             .then<Object?>((_) => null, onError: (Object error) => error);
         await first.received.future.timeout(deadline);
       });
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.f9);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await sendCtrlShiftShortcut(tester, LogicalKeyboardKey.f9);
       await tester.pumpAndSettle();
       expect(find.byType(UnlockForm), findsOneWidget);
       await tester.tap(find.text('Cancel'));
@@ -287,10 +280,14 @@ void main() {
       final active = _active(tester);
       await tester.pumpWidget(const SizedBox());
       expect(active.closed, isTrue);
-      await tester.runAsync(() async {
-        paused.release.complete();
-        await connecting.timeout(deadline);
-      });
+      var connectedDone = false;
+      var closedDone = false;
+      unawaited(connecting.whenComplete(() => connectedDone = true));
+      unawaited(active.close().whenComplete(() => closedDone = true));
+      paused.release.complete();
+      await _waitForIO(tester, () => connectedDone && closedDone);
+      await connecting.timeout(deadline);
+      await active.close().timeout(deadline);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },

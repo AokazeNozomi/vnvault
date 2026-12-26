@@ -30,7 +30,6 @@ dependencies:
   dbus: ^0.8.1
   win32: ^6.4.0
   crypto: ^3.0.6
-  cryptography: ^2.9.0
   http: ^1.5.0
   path_provider: ^2.1.5
   drift: ^2.35.3
@@ -41,8 +40,6 @@ dependencies:
   slang_flutter: ^4.19.0
 dev_dependencies:
   flutter_test:
-    sdk: flutter
-  integration_test:
     sdk: flutter
   build_runner: ^2.16.2
   dart_mappable_builder: ^4.11.0

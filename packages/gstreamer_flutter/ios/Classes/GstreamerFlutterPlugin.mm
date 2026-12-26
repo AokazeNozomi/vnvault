@@ -91,8 +91,15 @@ static bool InitializeGStreamer() {
 - (void)close {
   if (!_texture) return;
   _texture->player.Stop();
-  [_textures unregisterTexture:_textureId];
+  if (_textureId >= 0) {
+    [_textures unregisterTexture:_textureId];
+  }
+  _textureId = -1;
   _texture = nil;
+}
+
+- (void)dealloc {
+  [self close];
 }
 
 - (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
@@ -109,13 +116,21 @@ static bool InitializeGStreamer() {
       result([FlutterError errorWithCode:@"busy" message:@"Close the existing player" details:nil]);
       return;
     }
-    _texture = [[StreamTexture alloc] init];
-    _textureId = [_textures registerTexture:_texture];
-    id<FlutterTextureRegistry> registry = _textures;
-    const int64_t textureId = _textureId;
+    StreamTexture* texture = [[StreamTexture alloc] init];
+    const int64_t textureId = [_textures registerTexture:texture];
+    if (textureId < 0) {
+      result([FlutterError errorWithCode:@"gstreamer" message:@"Could not register texture" details:nil]);
+      return;
+    }
+    _texture = texture;
+    _textureId = textureId;
+    __weak id<FlutterTextureRegistry> weakRegistry = _textures;
     const auto error = _texture->player.Start(
         [call.arguments[@"audio"] boolValue], [call.arguments[@"software"] boolValue],
-        [registry, textureId]() { [registry textureFrameAvailable:textureId]; });
+        [weakRegistry, textureId]() {
+          id<FlutterTextureRegistry> registry = weakRegistry;
+          [registry textureFrameAvailable:textureId];
+        });
     if (!error.empty()) {
       [self close];
       result([FlutterError errorWithCode:@"gstreamer" message:@(error.c_str()) details:nil]);

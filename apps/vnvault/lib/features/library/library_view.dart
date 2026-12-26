@@ -3,21 +3,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/art.dart';
-import '../../core/glass_controls.dart';
 import '../../i18n/strings.g.dart';
+import '../../ui/art.dart';
+import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
-import '../launcher/launcher_view.dart';
-import '../launcher/runtime.dart';
-import '../launcher/steam_view.dart';
 import '../settings/settings_controller.dart';
 import 'details_view.dart';
 import 'library_controller.dart';
 import 'library_model.dart';
 
 class LibraryView extends ConsumerStatefulWidget {
-  const LibraryView({required this.installed, super.key});
+  const LibraryView({
+    required this.installed,
+    this.topBanner,
+    this.onOpenSteam,
+    this.detailsBuilder,
+    super.key,
+  });
   final bool installed;
+  final Widget Function(BuildContext context, List<Novel> novels, int revision)?
+  topBanner;
+  final VoidCallback? onOpenSteam;
+  final Widget Function(BuildContext context, Novel novel)? detailsBuilder;
   @override
   ConsumerState<LibraryView> createState() => _LibraryViewState();
 }
@@ -118,23 +125,14 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                   style: const TextStyle(color: mist, fontSize: 17),
                 ),
               const SizedBox(width: 10),
-              if (widget.installed &&
-                  GameRuntime.supported &&
-                  !server.runtime.private) ...[
+              if (widget.installed && widget.onOpenSteam != null) ...[
                 FocusableGlassButton(
                   tooltip: context.t.openSteam,
                   height: 40,
                   width: 40,
                   shape: const LiquidOval(),
-                  surfaceStyle: prefs.solid
-                      ? GlassSurfaceStyle.solid
-                      : GlassSurfaceStyle.glass,
                   icon: const Icon(Icons.videogame_asset_rounded),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => SteamLibrary(runtime: server.runtime),
-                    ),
-                  ),
+                  onPressed: widget.onOpenSteam,
                 ),
                 const SizedBox(width: 8),
               ],
@@ -143,9 +141,6 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 height: 40,
                 width: 40,
                 shape: const LiquidOval(),
-                surfaceStyle: prefs.solid
-                    ? GlassSurfaceStyle.solid
-                    : GlassSurfaceStyle.glass,
                 icon: Icon(
                   grid ? Icons.view_carousel_rounded : Icons.grid_view_rounded,
                 ),
@@ -157,9 +152,6 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 height: 40,
                 width: 40,
                 shape: const LiquidOval(),
-                surfaceStyle: prefs.solid
-                    ? GlassSurfaceStyle.solid
-                    : GlassSurfaceStyle.glass,
                 enabled: catalog?.refreshing != true,
                 onPressed: catalog?.refreshing == true
                     ? null
@@ -196,19 +188,16 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
               focusNode: _searchFocus,
               controller: _search,
               placeholder: t.search,
-              surfaceStyle: prefs.solid
-                  ? GlassSurfaceStyle.solid
-                  : GlassSurfaceStyle.glass,
               onChanged: (_) => _filter(),
               onSubmitted: (_) => _results(),
             ),
           ),
           const SizedBox(height: 12),
-          if (online && !widget.installed)
-            ResumeStrip(
-              key: ObjectKey(server),
-              novels: catalog?.novels ?? const [],
-              revision: _hostRevision,
+          if (online && !widget.installed && widget.topBanner != null)
+            widget.topBanner!(
+              context,
+              catalog?.novels ?? const [],
+              _hostRevision,
             ),
           if (catalog?.stale == true)
             Padding(
@@ -279,7 +268,12 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                           onPressed: () async {
                             await Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => DetailsView(novel: novel),
+                                builder: (context) =>
+                                    widget.detailsBuilder?.call(
+                                      context,
+                                      novel,
+                                    ) ??
+                                    DetailsView(novel: novel),
                               ),
                             );
                             if (mounted && online && !widget.installed) {

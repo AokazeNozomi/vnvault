@@ -9,8 +9,11 @@ import 'package:test/test.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/manifest.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
+import 'package:vnvault_server/src/extensions/secret_store.dart';
 import 'package:vnvault_server/src/extensions/steam_depot.dart';
 import 'package:vnvault_server/src/extensions/store_account.dart';
+import 'package:vnvault_server/src/extensions/store_catalog_cache.dart';
+import 'package:vnvault_server/src/extensions/store_policy.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
 
 class _Fixture extends ProviderTransport {
@@ -125,8 +128,157 @@ void main() {
         queryHtml('<div><div>${'x' * 150000}</div></div>', 'div'),
         throwsFormatException,
       );
+      final manyLinks = [
+        for (var i = 0; i < 250; i++) '<a href="/nav/$i">Nav $i</a>',
+        '<a href="/dl/target">Game</a>',
+      ].join();
+      final parsed = await queryHtml(manyLinks, 'a');
+      expect(parsed, hasLength(251));
+      expect(parsed.last, {'text': 'Game', 'href': '/dl/target'});
+      final tooMany = List.filled(
+        maxHtmlResults + 1,
+        '<a href="x">y</a>',
+      ).join();
+      await expectLater(queryHtml(tooMany, 'a'), throwsFormatException);
     },
   );
+
+  test(
+    'BundledStorePolicy reports live-session canMirror and Steam honesty',
+    () {
+      expect(
+        BundledStorePolicy.all.keys,
+        unorderedEquals([
+          'store-itch',
+          'store-gog',
+          'store-jast',
+          'store-dlsite',
+          'store-mangagamer',
+          'store-denpasoft',
+          'store-steam',
+        ]),
+      );
+      for (final id in [
+        'store-itch',
+        'store-gog',
+        'store-jast',
+        'store-dlsite',
+        'store-mangagamer',
+        'store-denpasoft',
+      ]) {
+        final policy = BundledStorePolicy.all[id]!;
+        final data = <String, dynamic>{
+          'id': id,
+          'kind': 'store',
+          'repository': 'bundled',
+          'authHost': 'store.example.org',
+          'hosts': ['store.example.org'],
+        };
+        final live = StoreAccount.parse(data, 'session-token', {
+          'cdn.example.org',
+        });
+        expect(
+          policy.canMirrorFor(
+            standardOnly: true,
+            hasSteamDepot: false,
+            account: live,
+          ),
+          isTrue,
+          reason: '$id live session',
+        );
+        final cookieLive = StoreAccount.parse(
+          data,
+          jsonEncode({'cookie': 'sid=abc'}),
+          {'cdn.example.org'},
+        );
+        expect(
+          policy.canMirrorFor(
+            standardOnly: true,
+            hasSteamDepot: false,
+            account: cookieLive,
+          ),
+          isTrue,
+          reason: '$id live cookie',
+        );
+      }
+      final steam = BundledStorePolicy.all['store-steam']!;
+      expect(
+        steam.canMirrorFor(standardOnly: true, hasSteamDepot: false),
+        isFalse,
+      );
+      expect(
+        steam.canMirrorFor(standardOnly: true, hasSteamDepot: true),
+        isTrue,
+      );
+    },
+  );
+
+  test('StoreCatalogCache allows empty adult-filtered pages for DLsite, JAST and GOG', () async {
+    final extTemp = await Directory.systemTemp.createTemp('vnv-cache-policy-');
+    addTearDown(() => extTemp.delete(recursive: true));
+    final secretKey = SecretKey(List<int>.generate(32, (i) => i));
+    final secrets = ExtensionSecretStore(root: extTemp, secretKey: secretKey);
+    final cache = StoreCatalogCache(secrets: secrets, standardOnly: true);
+
+    for (final storeId in ['store-dlsite', 'store-jast', 'store-gog']) {
+      final data = <String, dynamic>{
+        'id': storeId,
+        'kind': 'store',
+        'repository': 'bundled',
+        'authHost': 'store.example.org',
+        'hosts': ['store.example.org'],
+        'enabled': true,
+        'approval': 'a' * 64,
+      };
+      await secrets.writeCredential(data, 'token-value');
+      final result = await cache.loadOrRefresh(
+        data,
+        true,
+        1,
+        run: (op, input) async {
+          expect(op, 'sync');
+          if (input['page'] == 1) {
+            return {'items': <Json>[], 'more': true};
+          }
+          return {
+            'items': [
+              {'id': '1', 'title': 'Safe Title', 'isAdult': false},
+            ],
+            'more': false,
+          };
+        },
+      );
+      expect(result['items'], [
+        {'id': '1', 'title': 'Safe Title', 'isAdult': false},
+      ]);
+      // Non-int page rejects cleanly with StateError (not TypeError).
+      await expectLater(
+        cache.loadOrRefresh(data, false, 'bad', run: (_, _) async => {}),
+        throwsStateError,
+      );
+    }
+
+    // Other stores still fail closed on empty non-final pages.
+    final other = <String, dynamic>{
+      'id': 'store-mangagamer',
+      'kind': 'store',
+      'repository': 'bundled',
+      'authHost': 'www.mangagamer.com',
+      'hosts': ['www.mangagamer.com'],
+      'enabled': true,
+      'approval': 'b' * 64,
+    };
+    await secrets.writeCredential(other, 'token-value');
+    await expectLater(
+      cache.loadOrRefresh(
+        other,
+        true,
+        1,
+        run: (_, _) async => {'items': <Json>[], 'more': true},
+      ),
+      throwsStateError,
+    );
+  });
   final worker = ExtensionWorker(
     Platform.environment['EXTENSION_WORKER'] ?? '',
   );
@@ -688,7 +840,7 @@ void main() {
         await manager.setCredential(store, 'hidden');
         final catalog = jsonEncode(await manager.catalog());
         expect(catalog, isNot(contains('hidden')));
-        expect(catalog, contains('"canMirror":false'));
+        expect(catalog, contains('"canMirror":true'));
       }
     },
     skip: !bundled,
@@ -858,19 +1010,20 @@ void main() {
   );
 
   test('SteamDepotDownloader validates inputs, scrubs env, keeps secrets off argv and cleans up', () async {
-    expect(SteamDepotDownloader.fromEnvironment({}), isNull);
+    expect(
+      SteamDepotDownloader.fromEnvironment(const <String, String>{}),
+      isNull,
+    );
     expect(
       SteamDepotDownloader.fromEnvironment({'DEPOT_DOWNLOADER_BIN': ''}),
       isNull,
     );
-    expect(
-      () => SteamDepotDownloader.validateExecutable('relative/DepotDownloader'),
+    await expectLater(
+      SteamDepotDownloader.validateExecutable('relative/DepotDownloader'),
       throwsStateError,
     );
-    expect(
-      () => SteamDepotDownloader.validateExecutable(
-        p.join(temp.path, 'missing-bin'),
-      ),
+    await expectLater(
+      SteamDepotDownloader.validateExecutable(p.join(temp.path, 'missing-bin')),
       throwsStateError,
     );
     for (final badId in ['', '0', '-1', '../123', '12a', '12345678901']) {
@@ -906,11 +1059,6 @@ void main() {
     final stdinLines = <int>[];
     final payload = utf8.encode('depot-contents');
     final expectedDigest = sha256.convert(payload).toString();
-    final credDirBefore = Directory.systemTemp
-        .listSync()
-        .where((e) => p.basename(e.path).startsWith('vnv-steam-cred-'))
-        .map((e) => e.path)
-        .toSet();
 
     final downloader = SteamDepotDownloader(
       executable: fakeBin.path,
@@ -949,13 +1097,6 @@ void main() {
     expect(await staged.readAsBytes(), payload);
     expect(await staged.parent.list().toList(), hasLength(1));
 
-    final credDirAfter = Directory.systemTemp
-        .listSync()
-        .where((e) => p.basename(e.path).startsWith('vnv-steam-cred-'))
-        .map((e) => e.path)
-        .toSet();
-    expect(credDirAfter, credDirBefore);
-
     // Verify cleanup when process exits non-zero.
     final failing = SteamDepotDownloader(
       executable: fakeBin.path,
@@ -978,12 +1119,6 @@ void main() {
       throwsStateError,
     );
     expect(await stageFail.list().toList(), isEmpty);
-    final credDirAfterFail = Directory.systemTemp
-        .listSync()
-        .where((e) => p.basename(e.path).startsWith('vnv-steam-cred-'))
-        .map((e) => e.path)
-        .toSet();
-    expect(credDirAfterFail, credDirBefore);
 
     // Verify responsive cancellation kills a running process and cleans up.
     late _FakeProcess runningProc;

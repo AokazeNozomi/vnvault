@@ -13,16 +13,47 @@
     return {store: 'DLsite', more: owned.length > page * 100};
   }
   const assertSession = body => {
-    const sample = String(body || '').slice(0, 4096).toLowerCase();
+    const sample = String(body || '').slice(0, 262144);
     if (!sample.trim() ||
-        sample.includes('captcha') ||
-        sample.includes('cf-challenge') ||
-        sample.includes('cloudflare') ||
-        sample.includes('login_id') ||
-        sample.includes('/login/')) {
+        /(?:id=["']challenge-form["']|cf_chl_opt|\/cdn-cgi\/challenge-platform\/|<title>\s*just a moment\b|\bcf-browser-verification\b|class=["'][^"']*\bcf-challenge\b|id=["']cf-challenge["']|<form[^>]+action=["'][^"']*\/login(?:\/|["'?])|<input[^>]+(?:name=["']login_id["']|type=["']password["']))/i.test(sample)) {
       throw Error('DLsite session expired or challenged; re-import your session cookie or use purchase export JSON');
     }
   };
+  const stripTagBlocks = (raw, tags) => {
+    let out = String(raw || '');
+    for (const tag of tags) {
+      const openPrefix = '<' + tag;
+      const closeToken = '</' + tag + '>';
+      let result = '';
+      let cursor = 0;
+      const lower = out.toLowerCase();
+      while (cursor < out.length) {
+        const start = lower.indexOf(openPrefix, cursor);
+        if (start < 0) {
+          result += out.slice(cursor);
+          break;
+        }
+        const boundary = lower.charCodeAt(start + openPrefix.length);
+        const isBoundary = boundary === 62 || boundary === 47 || boundary <= 32;
+        if (!isBoundary) {
+          result += out.slice(cursor, start + openPrefix.length);
+          cursor = start + openPrefix.length;
+          continue;
+        }
+        const closeStart = lower.indexOf(closeToken, start + openPrefix.length);
+        if (closeStart < 0) {
+          result += out.slice(cursor);
+          break;
+        }
+        result += out.slice(cursor, start);
+        cursor = closeStart + closeToken.length;
+      }
+      out = result;
+    }
+    return out;
+  };
+  const contentLinks = html =>
+    api.html(stripTagBlocks(html, ['script', 'style', 'svg', 'noscript', 'nav', 'footer']), 'a');
   const isRowAdult = row => {
     const hasStr = row?.age_category_string !== undefined && row?.age_category_string !== null;
     const hasNum = row?.age_category !== undefined && row?.age_category !== null;
@@ -56,7 +87,7 @@
     }
     const html = api.http('https://www.dlsite.com/home/download/=/product_id/' + id + '.html');
     assertSession(html);
-    const links = api.html(html, 'a');
+    const links = contentLinks(html);
     const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const stores = input.standardOnly
       ? '(?:home|books|soft|eng)'

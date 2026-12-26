@@ -8,7 +8,7 @@ Run these commands in this directory after resolving the workspace packages.
 
 ```sh
 dart run slang
-dart run build_runner build --build-filter='lib/features/console/console_controller.g.dart'
+dart run build_runner build --delete-conflicting-outputs
 flutter test --no-pub
 flutter build web --no-pub --no-web-resources-cdn
 ```

@@ -3,11 +3,14 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/settings/settings_view.dart';
+import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 
 void main() {
@@ -23,19 +26,27 @@ void main() {
     addTearDown(tester.view.reset);
     final root = Directory.systemTemp.createTempSync('vnvault-settings');
     addTearDown(() => root.deleteSync(recursive: true));
-    Future<LibraryConnection> open() => LibraryConnection.open(
+    Future<LibrarySession> open() => openLibrarySession(
       origin: Uri.parse('https://books.example'),
       root: root,
       key: '',
       runtime: GameRuntime(),
     );
-    final connection = (await tester.runAsync(open))!;
+    final session = (await tester.runAsync(open))!;
+    final connection = session.connection;
     expect(connection.preferences.highFrameRate, isFalse);
-    addTearDown(connection.close);
+    var closed = false;
+    addTearDown(() async {
+      if (!closed) await connection.close();
+    });
     await tester.pumpWidget(
       TranslationProvider(
         child: ProviderScope(
-          overrides: [connectionProvider.overrideWithValue(connection)],
+          overrides: [
+            connectionProvider.overrideWithValue(connection),
+            libraryDatabaseProvider.overrideWithValue(session.database),
+            workDatabaseProvider.overrideWithValue(session.jobs),
+          ],
           child: MaterialApp(
             home: Scaffold(body: SettingsView(onDisconnect: () async {})),
           ),
@@ -57,14 +68,25 @@ void main() {
     expect(current.solid, isTrue);
     expect(current.webRtc, isTrue);
     expect(current.highFrameRate, isTrue);
+    expect(connection.preferences, current);
+    container.invalidate(settingsProvider);
+    expect(container.read(settingsProvider), current);
     await tester.pumpWidget(const SizedBox.shrink());
+    final closing = connection.close().whenComplete(() => closed = true);
+    for (var i = 0; i < 100 && !closed; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(closed, isTrue);
+    await closing;
     await tester.runAsync(() async {
-      await connection.close();
       final reopened = await open();
       try {
-        expect(reopened.preferences, current);
+        expect(reopened.connection.preferences, current);
       } finally {
-        await reopened.close();
+        await reopened.connection.close();
       }
     });
   });

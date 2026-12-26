@@ -4,20 +4,26 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:vnvault_client/vnvault_client.dart';
 import 'package:vnvault_client/installer.dart';
+import 'package:vnvault_client/vnvault_client.dart';
 
-import '../../core/artwork_client.dart';
-import '../../core/profile.dart';
+import '../../core/origins.dart';
+import '../../core/preferences.dart';
 import '../launcher/runtime.dart';
-import '../library/library_repository.dart';
-import '../work/work_repository.dart';
+import 'artwork_client.dart';
 import 'profile_location.dart';
 
 part 'connection_controller.g.dart';
 
 @Riverpod(keepAlive: true)
 LibraryConnection connection(Ref ref) => throw StateError('No server selected');
+
+typedef ConnectionStoreSetup = Future<Preferences> Function(
+  Directory home, {
+  required bool private,
+  required bool inMemory,
+  required void Function(Future<void> Function() close) registerCleanup,
+});
 
 class _Token implements ClientAuthKeyProvider {
   _Token(this.key);
@@ -43,21 +49,6 @@ class _Client extends http.BaseClient {
   void close() => _inner.close();
 }
 
-Uri serverOrigin(String text) {
-  final uri = Uri.tryParse(text.trim());
-  if (uri == null ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty ||
-      uri.hasFragment ||
-      uri.hasQuery ||
-      !((uri.scheme == 'https') ||
-          (uri.scheme == 'http' &&
-              {'127.0.0.1', '::1', 'localhost'}.contains(uri.host)))) {
-    throw const FormatException('Use HTTPS or a loopback address.');
-  }
-  return uri.path.endsWith('/') ? uri : uri.replace(path: '${uri.path}/');
-}
-
 /// An unlock can be cancelled during database setup or credential validation.
 /// Keep its network client reachable until ownership passes to the session.
 class ConnectionAttempt {
@@ -79,15 +70,17 @@ class LibraryConnection {
     this.origin,
     this.home,
     this.runtime,
-    this.database,
-    this.jobs,
     this.preferences,
     this._token,
     this.client,
     this.trustedMount,
     this.verifyStorage,
-    this.verifyCleanup,
-  ) {
+    this.verifyCleanup, {
+    required this.private,
+    required this.inMemory,
+    List<Future<void> Function()> cleanups = const [],
+  }) {
+    _cleanups.addAll(cleanups);
     if (_token.key.isEmpty) artwork.close();
     final direct = origin.scheme == 'http' && origin.port == 8080;
     installer = GameInstaller(
@@ -103,15 +96,16 @@ class LibraryConnection {
     // Keep the normal UI and lock-time detach deadlines independent.
     controlClient = _rpc(origin, _token, const Duration(seconds: 130));
   }
+
   final Uri origin;
   final Directory home;
+  final bool private;
+  final bool inMemory;
   final Directory? trustedMount;
   final Future<void> Function()? verifyStorage;
   final Future<void> Function()? verifyCleanup;
   final GameRuntime runtime;
-  final LibraryDatabase database;
-  final WorkDatabase jobs;
-  final Preferences preferences;
+  Preferences preferences;
   final _Token _token;
   final Client client;
   late final Client controlClient;
@@ -121,6 +115,12 @@ class LibraryConnection {
   bool get online => !closed && _token.key.isNotEmpty;
   final _pending = <Future<void>>{};
   final _exclusive = <int>{};
+  final _cleanups = <Future<void> Function()>[];
+  final _completedCleanups = <int>{};
+
+  void registerCleanup(Future<void> Function() close) {
+    _cleanups.add(close);
+  }
 
   static Client _rpc(Uri origin, _Token token, Duration timeout) {
     final direct = origin.scheme == 'http' && origin.port == 8080;
@@ -142,9 +142,10 @@ class LibraryConnection {
     ConnectionAttempt? attempt,
     Future<void> Function()? verifyStorage,
     Future<void> Function()? verifyCleanup,
+    ConnectionStoreSetup? prepareStores,
   }) async {
     attempt?._check();
-    final safe = serverOrigin(origin.toString());
+    final safe = parseServerOrigin(origin.toString());
     final token = _Token(key);
     final client = _rpc(safe, token, const Duration(seconds: 20));
     final location = ProfileLocation(
@@ -155,8 +156,7 @@ class LibraryConnection {
       verifyStorage: verifyStorage,
       verifyCleanup: verifyCleanup,
     );
-    LibraryDatabase? database;
-    WorkDatabase? jobs;
+    final cleanups = <Future<void> Function()>[];
     LibraryConnection? connection;
     attempt?._abort = client.close;
     try {
@@ -168,31 +168,27 @@ class LibraryConnection {
       final home = await location.resolve(owner, inMemory: inMemory);
       await verifyStorage?.call();
       attempt?._check();
-      database = inMemory
-          ? LibraryDatabase.memory()
-          : LibraryDatabase(
-              File(
-                p.join(
-                  home.path,
-                  private ? 'vault_library.sqlite' : 'library.sqlite',
-                ),
-              ),
+      final preferences = prepareStores == null
+          ? const Preferences()
+          : await prepareStores(
+              home,
+              private: private,
+              inMemory: inMemory,
+              registerCleanup: cleanups.add,
             );
-      jobs = inMemory
-          ? WorkDatabase.memory()
-          : WorkDatabase(File(p.join(home.path, 'work.sqlite')));
       connection = LibraryConnection._(
         safe,
         home,
         runtime,
-        database,
-        jobs,
-        await database.preferences(),
+        preferences,
         token,
         client,
         private && !inMemory ? root : null,
         verifyStorage,
         verifyCleanup,
+        private: private,
+        inMemory: inMemory,
+        cleanups: cleanups,
       );
       attempt?._abort = connection._closeClients;
       attempt?._check();
@@ -210,13 +206,11 @@ class LibraryConnection {
       if (connection == null) {
         token.key = '';
         client.close();
+        await Future.wait(cleanups.map((close) => close()));
       } else {
         connection._closeClients();
+        await connection._runCleanups();
       }
-      await Future.wait([
-        if (database != null) database.close(),
-        if (jobs != null) jobs.close(),
-      ]);
       rethrow;
     } finally {
       attempt?._abort = null;
@@ -264,7 +258,6 @@ class LibraryConnection {
   }
 
   Future<void>? _closing;
-  bool _libraryClosed = false;
   bool _clientsClosed = false;
   void _closeClients() {
     if (_clientsClosed) return;
@@ -275,12 +268,21 @@ class LibraryConnection {
     _clientsClosed = true;
   }
 
+  Future<void> _runCleanups() async {
+    for (var i = 0; i < _cleanups.length; i++) {
+      if (_completedCleanups.contains(i)) continue;
+      await _cleanups[i]();
+      _completedCleanups.add(i);
+    }
+  }
+
   Future<void> close() =>
       _closing ??= _close().onError((Object error, StackTrace trace) {
         // Reject any new work, but permit an explicit cleanup retry.
         _closing = null;
         Error.throwWithStackTrace(error, trace);
       });
+
   Future<void> _close() async {
     if (!closed) artwork.close();
     closed = true;
@@ -288,10 +290,6 @@ class LibraryConnection {
     _closeClients();
     await runtime.stopAll();
     await Future.wait(_pending.toList());
-    if (!_libraryClosed) {
-      await database.close();
-      _libraryClosed = true;
-    }
-    await jobs.close();
+    await _runCleanups();
   }
 }

@@ -4,12 +4,15 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vnvault/core/profile.dart';
+import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_model.dart';
+import 'package:vnvault/features/library/library_repository.dart';
+import 'package:vnvault/features/work/work_repository.dart';
 
 void main() {
   test(
@@ -72,15 +75,21 @@ void main() {
         }
         await request.response.close();
       });
-      final session = await LibraryConnection.open(
+      final opened = await openLibrarySession(
         origin: Uri.parse('http://127.0.0.1:${api.port}'),
         root: root,
         key: 'fixture',
         runtime: GameRuntime(),
       );
+      final session = opened.connection;
+      final database = opened.database;
       addTearDown(session.close);
       final container = ProviderContainer(
-        overrides: [connectionProvider.overrideWithValue(session)],
+        overrides: [
+          connectionProvider.overrideWithValue(session),
+          libraryDatabaseProvider.overrideWithValue(database),
+          workDatabaseProvider.overrideWithValue(opened.jobs),
+        ],
       );
       addTearDown(container.dispose);
       final initial = Completer<void>();
@@ -118,7 +127,7 @@ void main() {
       await controller.refresh(metadataRefresh: true);
       await removed.future.timeout(deadline);
       expect(requests, [1, 2, 1, 1, 2]);
-      final rows = await session.database.all();
+      final rows = await database.all();
       expect(Novel.decode(rows.first.metadata)['original'], '新星');
       expect(Novel.decode(rows.last.metadata), isEmpty);
 
@@ -141,7 +150,7 @@ void main() {
           .first;
       expect(updated.metadata, {'id': 'v2', 'original': '星雲'});
       expect(
-        Novel.decode((await session.database.title(1))?.metadata),
+        Novel.decode((await database.title(1))?.metadata),
         updated.metadata,
       );
     },
@@ -205,7 +214,7 @@ void main() {
       }
       await request.response.close();
     });
-    Future<LibraryConnection> open(String key) => LibraryConnection.open(
+    Future<LibrarySession> open(String key) => openLibrarySession(
       origin: Uri.parse('http://127.0.0.1:${api.port}'),
       root: root,
       key: key,
@@ -213,7 +222,11 @@ void main() {
     );
     final session = await open('sample');
     final container = ProviderContainer(
-      overrides: [connectionProvider.overrideWithValue(session)],
+      overrides: [
+        connectionProvider.overrideWithValue(session.connection),
+        libraryDatabaseProvider.overrideWithValue(session.database),
+        workDatabaseProvider.overrideWithValue(session.jobs),
+      ],
     );
     final hydrated = Completer<void>();
     container.listen(libraryProvider, (_, value) {
@@ -231,12 +244,16 @@ void main() {
       await hydrated.future.timeout(const Duration(seconds: 20));
     } finally {
       container.dispose();
-      await session.close();
+      await session.connection.close();
     }
     final cached = await open('');
-    addTearDown(cached.close);
+    addTearDown(cached.connection.close);
     final offline = ProviderContainer(
-      overrides: [connectionProvider.overrideWithValue(cached)],
+      overrides: [
+        connectionProvider.overrideWithValue(cached.connection),
+        libraryDatabaseProvider.overrideWithValue(cached.database),
+        workDatabaseProvider.overrideWithValue(cached.jobs),
+      ],
     );
     addTearDown(offline.dispose);
     final catalog = await offline.read(libraryProvider.future);
@@ -272,7 +289,7 @@ void main() {
         }
         await response.close();
       });
-      final connection = await LibraryConnection.open(
+      final opened = await openLibrarySession(
         origin: Uri.parse('http://127.0.0.1:${api.port}/'),
         root: root,
         key: 'sample-session',
@@ -280,20 +297,23 @@ void main() {
         private: true,
         inMemory: true,
       );
+      final connection = opened.connection;
       final novel = Novel(1, 'Moss', 'moss', false, {});
       final launcher = Launcher(
         connection,
+        opened.database,
         novel,
         const Preferences(webRtc: true),
       );
-      await launcher.control('1', 'start');
-      await launcher.control('1', 'resume', generation: 'one');
-      await launcher.control('1', 'takeover', generation: 'two');
+      await launcher.control('1', StreamAction.start);
+      await launcher.control('1', StreamAction.resume, generation: 'one');
+      await launcher.control('1', StreamAction.takeover, generation: 'two');
       await Launcher(
         connection,
+        opened.database,
         novel,
         const Preferences(),
-      ).control('1', 'resume', generation: 'three');
+      ).control('1', StreamAction.resume, generation: 'three');
       connection.rememberLease('abc', 1, '1');
       await connection.close();
       expect(calls, [

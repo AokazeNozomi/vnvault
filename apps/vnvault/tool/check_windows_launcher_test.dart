@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:vnvault/app/home.dart';
+import 'package:vnvault/app/session_coordinator.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/connections/connection_view.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
@@ -18,6 +19,7 @@ import 'package:vnvault/features/launcher/launcher_view.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/details_view.dart';
 import 'package:vnvault/features/library/library_controller.dart';
+import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
@@ -354,10 +356,10 @@ void main() {
       Future<void> session(
         String profile,
         bool online,
-        Future<void> Function(Launcher, ProviderContainer) run,
+        Future<void> Function(Launcher, ProviderContainer, WorkDatabase) run,
       ) async {
         final volume = await Directory(p.join(root.path, profile)).create();
-        final connection = await LibraryConnection.open(
+        final opened = await openLibrarySession(
           origin: origin,
           root: volume,
           key: online ? key : '',
@@ -365,7 +367,11 @@ void main() {
           private: true,
         );
         final scope = ProviderContainer(
-          overrides: [connectionProvider.overrideWithValue(connection)],
+          overrides: [
+            connectionProvider.overrideWithValue(opened.connection),
+            libraryDatabaseProvider.overrideWithValue(opened.database),
+            workDatabaseProvider.overrideWithValue(opened.jobs),
+          ],
         );
         try {
           await scope.read(libraryProvider.future);
@@ -378,24 +384,26 @@ void main() {
           final novel = scope.read(libraryProvider).requireValue.novels.single;
           expect(novel.id, id);
           expect(novel.folder, 'Synthetic');
-          await run(Launcher(connection, novel, connection.preferences), scope);
+          await run(
+            Launcher(
+              opened.connection,
+              opened.database,
+              novel,
+              opened.connection.preferences,
+            ),
+            scope,
+            opened.jobs,
+          );
         } finally {
           scope.dispose();
-          await connection.close();
+          await opened.connection.close();
         }
       }
-
-      Download task(Launcher game, String patch) => Download(
-        entry: id,
-        title: game.novel.title,
-        patch: patch,
-        paused: false,
-        saveRecovery: false,
-      );
 
       Future<void> install(
         Launcher game,
         ProviderContainer scope,
+        WorkDatabase jobs,
         String patch, {
         Download? retry,
       }) async {
@@ -403,12 +411,18 @@ void main() {
           await game.server.client.build.manifest(id, patch),
         );
         final queue = scope.read(transfersControllerProvider.notifier);
-        await queue.enqueue(retry ?? task(game, patch));
+        await queue.enqueue(
+          entry: retry?.entry ?? id,
+          title: retry?.title ?? game.novel.title,
+          patch: retry?.patch ?? patch,
+        );
         await _ready(() async {
-          final jobs = await game.server.jobs.all();
-          if (jobs.any((job) => job.paused)) fail('Install paused for $patch');
+          final allJobs = await jobs.all();
+          if (allJobs.any((job) => job.paused)) {
+            fail('Install paused for $patch');
+          }
           final state = scope.read(transfersControllerProvider);
-          return jobs.isEmpty && state.active == null && state.queue.isEmpty;
+          return allJobs.isEmpty && state.active == null && state.queue.isEmpty;
         }, 'Install did not finish');
         expect(scope.read(transfersControllerProvider).failed, isFalse);
         expect(await game.server.installer.currentBuild(id), version);
@@ -427,9 +441,9 @@ void main() {
 
       late String base;
       late void Function() recover;
-      await session('one', true, (game, scope) async {
+      await session('one', true, (game, scope, jobs) async {
         expect(await game.server.client.build.patches(id), ['second']);
-        await install(game, scope, '');
+        await install(game, scope, jobs, '');
         base = (await game.server.installer.currentBuild(id))!;
         await game.play();
         await verify(game, 'A');
@@ -439,7 +453,7 @@ void main() {
         await File(p.join(exe.parent.path, 'edition.dat'))
             .writeAsString('damaged');
         final transfers = scope.read(transfersControllerProvider.notifier);
-        await transfers.enqueue(task(game, ''));
+        await transfers.enqueue(entry: id, title: game.novel.title);
         await _ready(() async {
           final state = scope.read(transfersControllerProvider);
           return state.active == null &&
@@ -452,14 +466,14 @@ void main() {
         );
       });
       // The reason must survive closing and reopening the profile.
-      await session('one', true, (game, scope) async {
-        final paused = (await game.server.jobs.all()).single;
+      await session('one', true, (game, scope, jobs) async {
+        final paused = (await jobs.all()).single;
         expect(paused.paused && paused.saveRecovery, isTrue);
         expect(paused.patch, isEmpty);
         expect(await game.server.installer.currentBuild(id), base);
         await verify(game, 'A');
         recover();
-        await install(game, scope, '', retry: paused);
+        await install(game, scope, jobs, '', retry: paused);
         final repaired = await game.executable();
         expect(
           await File(p.join(repaired.parent.path, 'edition.dat'))
@@ -467,7 +481,7 @@ void main() {
           'A',
         );
         await verify(game, 'A');
-        await install(game, scope, 'second');
+        await install(game, scope, jobs, 'second');
         expect(await game.server.installer.currentBuild(id), isNot(base));
         await verify(game, 'A');
         await game.play();
@@ -479,15 +493,20 @@ void main() {
         greaterThanOrEqualTo(3),
       );
       final before = paths.length;
-      await session('one', false, (game, scope) async {
+      await session('one', false, (game, scope, jobs) async {
         expect(game.novel.installed, isTrue);
         await verify(game, 'AB');
         await game.server.exclusive(
           id,
           () => game.server.installer.rollback(
             id,
-            extraSaveFiles: (directory, exe) =>
-                Launcher.extraSaveFiles(game.server, id, directory, exe),
+            extraSaveFiles: (directory, exe) => Launcher.extraSaveFiles(
+              game.server,
+              game.database,
+              id,
+              directory,
+              exe,
+            ),
           ),
         );
         expect(await game.server.installer.currentBuild(id), base);
@@ -500,7 +519,7 @@ void main() {
         hasLength(before),
         reason: 'Offline restart contacted the gateway',
       );
-      await session('one', true, (game, scope) async {
+      await session('one', true, (game, scope, jobs) async {
         await game.play();
         await verify(game, 'ABAA');
         final history = await (await game.saves()).history();
@@ -514,8 +533,8 @@ void main() {
         expect(head.parent, isNull);
       });
       // A clean profile must be able to retrieve the actual saved bytes.
-      await session('two', true, (game, scope) async {
-        await install(game, scope, '');
+      await session('two', true, (game, scope, jobs) async {
+        await install(game, scope, jobs, '');
         final sync = await game.saves();
         expect((await sync.beforeLaunch())?.current, isTrue);
         await verify(game, 'ABAA');

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:jose/jose.dart' show JsonWebKey;
 import 'package:serverpod/serverpod.dart' show QueryParameters, Serverpod;
-import 'package:vnvault_server/src/access.dart';
+import 'package:vnvault_server/src/auth/access.dart';
 
 import '../bin/main.dart' as app;
 

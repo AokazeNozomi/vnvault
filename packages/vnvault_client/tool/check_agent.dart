@@ -6,11 +6,7 @@ import 'dart:io';
 
 import 'package:vnvault_client/vnvault_client.dart';
 
-class _Key implements ClientAuthKeyProvider {
-  @override
-  Future<String?> get authHeaderValue async =>
-      'Bearer ${Platform.environment['API_KEY']!}';
-}
+import '../test/support/api_key_provider.dart';
 
 Future<void> waitUntil(FutureOr<bool> Function() condition) async {
   for (var i = 0; i < 100; i++) {
@@ -78,7 +74,7 @@ Future<void> main() async {
   const base = 'http://127.0.0.1:8080/';
   Client controller() =>
       Client(base, connectionTimeout: const Duration(seconds: 130))
-        ..authKeyProvider = _Key();
+        ..authKeyProvider = const EnvApiKeyProvider();
   final player = controller();
   final other = controller();
   final agent = await Process.start(
