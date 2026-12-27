@@ -2973,7 +2973,7 @@ void main() {
         store,
         jsonEncode({
           'steamId': '76561198000000001',
-          'apiKey': 'secret-a',
+          'apiKey': 'secretA',
           'username': 'reader_a',
           'privateAppIds': privateIds,
         }),
@@ -2982,7 +2982,7 @@ void main() {
         store,
         jsonEncode({
           'steamId': '76561198000000002',
-          'apiKey': 'secret-b',
+          'apiKey': 'secretB',
           'username': 'reader_b',
           'privateAppIds': ['9999'],
         }),
@@ -3093,7 +3093,7 @@ void main() {
         store,
         jsonEncode({
           'steamId': '76561198000000001',
-          'apiKey': 'secret-a',
+          'apiKey': 'secretA',
           'username': 'reader_a',
           'privateAppIds': ['5003'],
         }),
