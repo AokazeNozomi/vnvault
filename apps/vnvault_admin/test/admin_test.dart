@@ -60,6 +60,7 @@ class Harness {
   bool damaged = false;
   bool rejectQueue = false;
   bool rejectPatches = false;
+  final extraExtensions = <Json>[];
   final jobs = <Json>[];
   final operations = <(String, Json)>[];
   final staged = <Json>[];
@@ -126,6 +127,19 @@ class Harness {
             'digest': 'selection-${payload['index']}',
             'standardOnly': true,
             'bytes': oneByOnePngBase64,
+          });
+        }
+        if (action == 'startStoreOAuth') {
+          final id = payload['id'] as String;
+          return rpc({
+            'authorizeUrl': id == 'store-gog'
+                ? 'https://auth.gog.com/auth?client_id=test'
+                : 'https://itch.io/user/oauth?client_id=test',
+            'redirectUri': id == 'store-gog'
+                ? 'https://embed.gog.com/on_login_success?origin=client'
+                : 'urn:ietf:wg:oauth:2.0:oob',
+            'mode': id == 'store-gog' ? 'oauth_code' : 'oauth_pkce',
+            if (id == 'store-itch') 'state': 'pkce-state-1',
           });
         }
         if (action == 'saveCover') return rpc({'saved': true});
@@ -293,6 +307,7 @@ class Harness {
         return rpc({
           'repositories': ['bundled'],
           'extensions': [
+            ...extraExtensions,
             if (includeMetadataExport)
               {
                 'name': 'ErogameScape',
@@ -1606,4 +1621,153 @@ void main() {
       expect(find.text(t.common.staleExtensionReview), findsOneWidget);
     },
   );
+
+  testWidgets('localizedDownloadFailure formats store session and DLsite challenge errors', (
+    tester,
+  ) async {
+    expect(
+      localizedDownloadFailure('store_session_expired'),
+      t.common.downloadStoreSessionExpired,
+    );
+    expect(
+      localizedDownloadFailure('dlsite_challenge_required'),
+      t.common.downloadDlsiteChallengeRequired,
+    );
+  });
+
+  testWidgets('StoreAuthDialog supports GOG OAuth, JAST login, DLsite login and itch.io dual mode', (
+    tester,
+  ) async {
+    final server = Harness();
+    server.extraExtensions.addAll([
+      {
+        'id': 'store-gog',
+        'name': 'GOG',
+        'version': '1.2.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'www.gog.com',
+        'authMode': 'oauthCode',
+        'oauthAvailable': true,
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      },
+      {
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      },
+      {
+        'id': 'store-dlsite',
+        'name': 'DLsite',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'www.dlsite.com',
+        'authMode': 'emailPassword',
+        'dlsiteWorkerAvailable': true,
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      },
+      {
+        'id': 'store-itch',
+        'name': 'itch.io',
+        'version': '1.2.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'api.itch.io',
+        'authMode': 'apiKeyOrOAuth',
+        'oauthAvailable': true,
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      },
+    ]);
+    await server.open(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+    // GOG OAuth code flow
+    await openDialog(tester, find.text('Connect').at(0));
+    await tap(tester, inDialog(find.byKey(const ValueKey('store-auth-oauth-start'))));
+    expect(find.byKey(const ValueKey('store-auth-oauth-url')), findsOneWidget);
+    await tester.enterText(
+      inDialog(find.byKey(const ValueKey('store-auth-oauth-code'))),
+      'gog-code-42',
+    );
+    await tap(tester, inDialog(find.byKey(const ValueKey('store-auth-confirm'))));
+    var last = server.operations.where((o) => o.$1 == 'credentialApproved').last.$2;
+    expect(last['id'], 'store-gog');
+    expect(jsonDecode(last['credential'] as String), {
+      'auth': 'gog_oauth_code',
+      'code': 'gog-code-42',
+    });
+
+    // JAST email + password login
+    await openDialog(tester, find.text('Connect').at(1));
+    await tester.enterText(
+      inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+      'jast@example.com',
+    );
+    await tester.enterText(
+      inDialog(find.byKey(const ValueKey('store-auth-password'))),
+      'jast-pw',
+    );
+    await tap(tester, inDialog(find.byKey(const ValueKey('store-auth-confirm'))));
+    last = server.operations.where((o) => o.$1 == 'credentialApproved').last.$2;
+    expect(last['id'], 'store-jast');
+    expect(jsonDecode(last['credential'] as String), {
+      'auth': 'jast_login',
+      'email': 'jast@example.com',
+      'password': 'jast-pw',
+    });
+
+    // DLsite loginId + password login
+    await openDialog(tester, find.text('Connect').at(2));
+    await tester.enterText(
+      inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+      'dl-user',
+    );
+    await tester.enterText(
+      inDialog(find.byKey(const ValueKey('store-auth-password'))),
+      'dl-pw',
+    );
+    await tap(tester, inDialog(find.byKey(const ValueKey('store-auth-confirm'))));
+    last = server.operations.where((o) => o.$1 == 'credentialApproved').last.$2;
+    expect(last['id'], 'store-dlsite');
+    expect(jsonDecode(last['credential'] as String), {
+      'auth': 'dlsite_login',
+      'loginId': 'dl-user',
+      'password': 'dl-pw',
+    });
+
+    // itch.io OAuth PKCE toggle
+    await openDialog(tester, find.text('Connect').at(3));
+    await tap(tester, inDialog(find.text(t.extensions.authMethodOAuth)));
+    await tap(tester, inDialog(find.byKey(const ValueKey('store-auth-oauth-start'))));
+    await tester.enterText(
+      inDialog(find.byKey(const ValueKey('store-auth-oauth-code'))),
+      'itch-code-7',
+    );
+    await tap(tester, inDialog(find.byKey(const ValueKey('store-auth-confirm'))));
+    last = server.operations.where((o) => o.$1 == 'credentialApproved').last.$2;
+    expect(last['id'], 'store-itch');
+    expect(jsonDecode(last['credential'] as String), {
+      'auth': 'itch_oauth_code',
+      'code': 'itch-code-7',
+      'state': 'pkce-state-1',
+    });
+  });
 }

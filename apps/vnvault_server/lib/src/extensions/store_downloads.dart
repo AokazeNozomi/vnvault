@@ -3,16 +3,6 @@ import 'runner.dart';
 import 'store_account.dart';
 import 'transport.dart';
 
-const _denpasoftQueryKeys = {
-  'download_file',
-  'order',
-  'email',
-  'key',
-  'uid',
-  'download_item',
-  '_wpnonce',
-};
-
 String? checkedDownloadDigest(Json data, Json result) {
   final approved = StoreAccount.supported(data);
   final expectedHash = result['sha256'];
@@ -58,31 +48,11 @@ void validateResolveUri(
       decodedPath.split('/').any((seg) => seg == '.' || seg == '..')) {
     throw StateError('Invalid download destination');
   }
-  final escapedId = RegExp.escape(productId);
   final queryAll = uri.queryParametersAll;
   final ok = switch (storeId) {
     'store-gog' =>
       queryAll.isEmpty &&
           RegExp(r'^/downloads/[a-zA-Z0-9/_.-]+$').hasMatch(uri.path),
-    'store-dlsite' =>
-      queryAll.isEmpty &&
-          RegExp(
-            (standardOnly
-                    ? r'^/(?:home|books|soft|eng)'
-                    : r'^/(?:home|maniax|pro|books|soft|eng|ecchi-eng)') +
-                r'/download/(?:split/)?=/product_id/' +
-                escapedId +
-                r'(?:\.html|\.part\d+\.exe|/[^/?#]+)?$',
-          ).hasMatch(uri.path),
-    'store-denpasoft' =>
-      const {'/', '/my-account/downloads/'}.contains(decodedPath) &&
-          queryAll['download_file']?.length == 1 &&
-          queryAll['download_file']!.single == productId &&
-          queryAll.keys.every(_denpasoftQueryKeys.contains),
-    'store-mangagamer' =>
-      queryAll.isEmpty &&
-          RegExp(r'^/user/download/' + escapedId + r'(?:/[^/?#]+)?$')
-              .hasMatch(uri.path),
     _ => false,
   };
   if (!ok) {
@@ -117,12 +87,7 @@ Future<Json> resolveAccountDownload({
       });
       final url = await transport.resolveDownload(
         uri,
-        authorization: authorizationHeaderFor(
-          data,
-          uri,
-          token,
-          cookie: account.cookie,
-        )!,
+        authorization: authorizationHeaderFor(data, uri, token)!,
       );
       return {...product, 'url': url.toString(), 'type': 'https'};
     }
@@ -143,12 +108,7 @@ Future<Json> resolveAccountDownload({
     });
     final url = await transport.resolveDownload(
       uri,
-      authorization: authorizationHeaderFor(
-        data,
-        uri,
-        token,
-        cookie: account.cookie,
-      )!,
+      authorization: authorizationHeaderFor(data, uri, token)!,
     );
     return {
       'id': input['id'],
@@ -173,12 +133,7 @@ Future<Json> resolveAccountDownload({
       resolveUri,
       standardOnly: standardOnly,
     );
-    final auth = authorizationHeaderFor(
-      data,
-      resolveUri,
-      token,
-      cookie: account.cookie,
-    );
+    final auth = authorizationHeaderFor(data, resolveUri, token);
     if (auth == null) throw StateError('No authorization for download');
     final url = await transport.resolveDownload(
       resolveUri,

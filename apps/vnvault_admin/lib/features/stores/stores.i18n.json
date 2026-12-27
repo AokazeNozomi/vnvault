@@ -18,6 +18,7 @@
   "idCatalogOnly": "$id · Catalog only",
   "steamDepotUnavailable": "Server DepotDownloader is not configured",
   "steamUsernameRequired": "Add a Steam username to enable depot downloads",
+  "dlsiteWorkerUnavailable": "Server DLsite worker is not configured",
   "uploads": "View uploads",
   "uploadId": "Upload ID",
   "uploadIdValue": "Upload ID · $id",

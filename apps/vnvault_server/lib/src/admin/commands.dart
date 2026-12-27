@@ -5,6 +5,7 @@ import 'package:vnvault_client/validation.dart';
 
 import '../builds/paths.dart';
 import '../extensions/extensions.dart';
+import '../extensions/manifest.dart';
 import '../library/metadata.dart';
 
 sealed class AdminCommand {
@@ -226,6 +227,11 @@ final class CredentialApprovedCommand extends AdminCommand {
   final String? label;
 }
 
+final class StartStoreOAuthCommand extends AdminCommand {
+  const StartStoreOAuthCommand({required this.id}) : super('startStoreOAuth');
+  final String id;
+}
+
 bool _validReview(Object? value) => value is String && isSha256Hex(value);
 
 String _parseAccount(Map<String, dynamic> request, Never Function() invalid) {
@@ -378,6 +384,9 @@ AdminCommand _parseOperation(
         productIds: products.cast<String>(),
         account: _parseAccount(request, invalid),
       );
+    case 'startStoreOAuth':
+      if (!reference || !extensionIdPattern.hasMatch(id)) invalid();
+      return StartStoreOAuthCommand(id: id);
     case 'cancelDownload':
       if (!reference) invalid();
       return CancelDownloadCommand(id: id);

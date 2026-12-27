@@ -36,6 +36,15 @@ class ExtensionSecretStore {
         : extensionFile(id, 'acct-$accountId.secret');
   }
 
+  File sessionFile(String id, {String accountId = defaultStoreAccountId}) {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    return accountId == defaultStoreAccountId
+        ? extensionFile(id, 'session')
+        : extensionFile(id, 'acct-$accountId.session');
+  }
+
   File purchasesFile(String id, {String accountId = defaultStoreAccountId}) {
     if (!isValidStoreAccountId(accountId)) {
       throw const FormatException('Invalid store account ID');
@@ -182,6 +191,87 @@ class ExtensionSecretStore {
     );
   }
 
+  List<int> _sessionContext(
+    Json data, {
+    String accountId = defaultStoreAccountId,
+  }) {
+    if (!isValidStoreAccountId(accountId)) {
+      throw const FormatException('Invalid store account ID');
+    }
+    return utf8.encode(
+      jsonEncode(
+        accountId == defaultStoreAccountId
+            ? ['session', data['id'], data['repository'], data['authHost']]
+            : [
+                'session',
+                data['id'],
+                data['repository'],
+                data['authHost'],
+                accountId,
+              ],
+      ),
+    );
+  }
+
+  Future<Json?> readSession(
+    Json data, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    final id = data['id'] as String;
+    final file = sessionFile(id, accountId: accountId);
+    if (!await file.exists()) return null;
+    if (secretKey == null) return null;
+    try {
+      final encrypted = jsonDecode(await file.readAsString()) as Json;
+      final box = SecretBox.fromConcatenation(
+        base64Decode(encrypted['value'] as String),
+        nonceLength: 12,
+        macLength: 16,
+      );
+      final decoded = jsonDecode(
+        utf8.decode(
+          await cipher.decrypt(
+            box,
+            secretKey: secretKey!,
+            aad: _sessionContext(data, accountId: accountId),
+          ),
+        ),
+      );
+      return decoded is Json ? decoded : null;
+    } on Object {
+      // Treat corrupt or rotated session caches as absent so the server
+      // silently re-authenticates rather than bricking the account.
+      return null;
+    }
+  }
+
+  Future<void> writeSession(
+    Json data,
+    Json session, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    if (secretKey == null) throw StateError('No extension secret key');
+    final id = data['id'] as String;
+    final file = sessionFile(id, accountId: accountId);
+    final box = await cipher.encrypt(
+      utf8.encode(jsonEncode(session)),
+      secretKey: secretKey!,
+      aad: _sessionContext(data, accountId: accountId),
+    );
+    await persistJson(file, {'value': base64Encode(box.concatenation())});
+  }
+
+  Future<void> deleteSession(
+    String id, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    final file = sessionFile(id, accountId: accountId);
+    if (await file.exists()) await file.delete();
+  }
+
+  Future<void> deleteAllSessions(String id) =>
+      deleteAccountFiles(id, 'session');
+
   Future<void> writeCredential(
     Json data,
     String credential, {
@@ -198,6 +288,7 @@ class ExtensionSecretStore {
     );
     await beforePersist?.call();
     await persistJson(file, {'value': base64Encode(box.concatenation())});
+    await deleteSession(id, accountId: accountId);
   }
 
   Future<void> deleteCredential(
@@ -206,6 +297,7 @@ class ExtensionSecretStore {
   }) async {
     final file = secretFile(id, accountId: accountId);
     if (await file.exists()) await file.delete();
+    await deleteSession(id, accountId: accountId);
   }
 
   Future<void> deleteAccountFiles(String id, String suffix) async {
@@ -221,6 +313,8 @@ class ExtensionSecretStore {
     }
   }
 
-  Future<void> deleteAllCredentials(String id) =>
-      deleteAccountFiles(id, 'secret');
+  Future<void> deleteAllCredentials(String id) async {
+    await deleteAccountFiles(id, 'secret');
+    await deleteAllSessions(id);
+  }
 }

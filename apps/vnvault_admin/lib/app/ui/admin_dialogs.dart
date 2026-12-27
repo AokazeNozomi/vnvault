@@ -9,6 +9,8 @@ import 'admin_chrome.dart';
 const _downloadFailureCodes = [
   'steam_session_required',
   'steam_app_unavailable',
+  'store_session_expired',
+  'dlsite_challenge_required',
   'content_denied',
   'quota_exceeded',
   'timeout',
@@ -18,6 +20,8 @@ const _downloadFailureCodes = [
 String? localizedDownloadFailure(String? code) => switch (code) {
   'steam_session_required' => t.common.downloadSteamSessionRequired,
   'steam_app_unavailable' => t.common.downloadSteamAppUnavailable,
+  'store_session_expired' => t.common.downloadStoreSessionExpired,
+  'dlsite_challenge_required' => t.common.downloadDlsiteChallengeRequired,
   'content_denied' => t.common.downloadContentDenied,
   'quota_exceeded' => t.common.downloadQuotaExceeded,
   'timeout' => t.common.downloadTimeout,

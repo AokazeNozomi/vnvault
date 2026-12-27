@@ -16,6 +16,8 @@
 !extensions/sources/*.js
 !extensions/runtime/build.sh
 !extensions/runtime/worker.c
+!extensions/dlsite_worker/requirements.txt
+!extensions/dlsite_worker/vnvault_dlsite.py
 **/.env*
 **/*.pem
 **/*.key

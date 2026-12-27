@@ -9,6 +9,16 @@ import 'manifest.dart';
 
 final class _Interrupted implements Exception {}
 
+/// Typed non-success HTTP status from an upstream provider, safe to inspect
+/// without exposing response bodies, headers, or URLs.
+final class UpstreamHttpException implements Exception {
+  const UpstreamHttpException(this.statusCode);
+  final int statusCode;
+
+  @override
+  String toString() => 'Upstream HTTP $statusCode';
+}
+
 /// DNS must resolve to public addresses. Connect to the checked address
 /// directly, then negotiate TLS against the original hostname.
 class ProviderTransport {
@@ -42,6 +52,8 @@ class ProviderTransport {
     Duration timeout,
     Future<T> Function(HttpClientResponse) consume, {
     int? fileOffset,
+    ContentType? contentType,
+    Map<String, String>? extraHeaders,
   }) async {
     final client = HttpClient()
       ..autoUncompress = fileOffset == null && !uri.path.endsWith('.json.gz')
@@ -112,16 +124,23 @@ class ProviderTransport {
       );
       if (authorization != null && authorization.startsWith('Steam ')) {
         request.headers.set('x-webapi-key', authorization.substring(6));
-      } else if (authorization != null && authorization.startsWith('Cookie ')) {
-        request.headers.set(
-          HttpHeaders.cookieHeader,
-          authorization.substring(7),
-        );
       } else if (authorization != null) {
         request.headers.set(HttpHeaders.authorizationHeader, authorization);
       }
+      if (extraHeaders != null) {
+        for (final entry in extraHeaders.entries) {
+          final lower = entry.key.toLowerCase();
+          if (lower == HttpHeaders.authorizationHeader ||
+              lower == 'x-webapi-key' ||
+              lower == HttpHeaders.userAgentHeader ||
+              lower == HttpHeaders.cookieHeader) {
+            continue;
+          }
+          request.headers.set(entry.key, entry.value);
+        }
+      }
       if (body != null) {
-        request.headers.contentType = ContentType.json;
+        request.headers.contentType = contentType ?? ContentType.json;
         final bytes = utf8.encode(body);
         request.contentLength = bytes.length;
         request.add(bytes);
@@ -130,6 +149,8 @@ class ProviderTransport {
         await request.close().timeout(const Duration(seconds: 25)),
       );
     } on _Interrupted {
+      rethrow;
+    } on UpstreamHttpException {
       rethrow;
     } on Object {
       throw StateError('Upstream request denied or unsuccessful');
@@ -155,6 +176,9 @@ class ProviderTransport {
       _request(uri, null, authorization, const Duration(seconds: 25), (
         response,
       ) async {
+        if (response.statusCode == HttpStatus.unauthorized) {
+          throw const UpstreamHttpException(HttpStatus.unauthorized);
+        }
         final location = response.headers.value(HttpHeaders.locationHeader);
         if (!{301, 302, 303, 307, 308}.contains(response.statusCode) ||
             location == null ||
@@ -187,17 +211,29 @@ class ProviderTransport {
     Uri uri, {
     String? body,
     String? authorization,
+    ContentType? contentType,
+    Map<String, String>? headers,
     int limit = 3 << 20,
-  }) => _request(uri, body, authorization, const Duration(seconds: 25), (
-    response,
-  ) async {
-    if (response.statusCode != 200) throw StateError('Invalid response');
-    final stream = _bounded(response, limit);
-    final bytes = uri.path.endsWith('.json.gz')
-        ? inflateDump(stream, limit)
-        : stream;
-    return bytes.transform(utf8.decoder).join();
-  });
+  }) => _request(
+    uri,
+    body,
+    authorization,
+    const Duration(seconds: 25),
+    (response) async {
+      final ok = body == null
+          ? response.statusCode == HttpStatus.ok
+          : (response.statusCode == HttpStatus.ok ||
+                response.statusCode == HttpStatus.created);
+      if (!ok) throw UpstreamHttpException(response.statusCode);
+      final stream = _bounded(response, limit);
+      final bytes = uri.path.endsWith('.json.gz')
+          ? inflateDump(stream, limit)
+          : stream;
+      return bytes.transform(utf8.decoder).join();
+    },
+    contentType: contentType,
+    extraHeaders: headers,
+  );
 
   // Feed the decoder small chunks so even extreme compression cannot allocate
   // an unbounded amount of memory before the decoded-size check.

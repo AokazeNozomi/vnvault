@@ -15,13 +15,21 @@ class _PublicMetadata extends ProviderTransport {
     Uri uri, {
     String? body,
     String? authorization,
+    ContentType? contentType,
+    Map<String, String>? headers,
     int limit = 3 << 20,
   }) {
     if (authorization != null || uri != next) {
       throw StateError('Unexpected request in public metadata test');
     }
     next = null;
-    return super.read(uri, body: body, limit: limit);
+    return super.read(
+      uri,
+      body: body,
+      contentType: contentType,
+      headers: headers,
+      limit: limit,
+    );
   }
 }
 

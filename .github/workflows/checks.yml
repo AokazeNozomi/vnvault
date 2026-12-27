@@ -22,7 +22,14 @@ jobs:
             command -v 7zz
             command -v innoextract
             test -x /usr/bin/setsid
-            /usr/bin/setsid -- true'
+            /usr/bin/setsid -- true
+            test -x "$DLSITE_WORKER_BIN"
+            test -s "$DLSITE_WORKER_SCRIPT"
+            "$DLSITE_WORKER_BIN" -I -B -c "from dlsite_async import PlayAPI; import bs4"'
+          docker run --rm --network none --read-only \
+            -v "$PWD/extensions/dlsite_worker:/tests:ro" \
+            --entrypoint /usr/bin/python3 vnvault:check \
+            -I -B /tests/test_vnvault_dlsite.py -v
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: '3.14.4'

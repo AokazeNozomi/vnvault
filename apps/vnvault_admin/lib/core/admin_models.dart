@@ -17,6 +17,7 @@ enum Operation {
   installApproved,
   credentialApproved,
   configureApproved,
+  startStoreOAuth,
   previewCover,
   saveCover,
   removeCover,
@@ -380,6 +381,8 @@ class StoreAccountEntry {
     required this.credentialInvalid,
     required this.canMirror,
     required this.canListUploads,
+    this.authType,
+    this.accountHint,
     this.steamOs,
     this.steamUsername,
     this.privateAppIds = const [],
@@ -392,6 +395,10 @@ class StoreAccountEntry {
     credentialInvalid: json['credentialInvalid'] == true,
     canMirror: json['canMirror'] is bool ? json['canMirror'] as bool : null,
     canListUploads: json['canListUploads'] == true,
+    authType: json['authType'] is String ? json['authType'] as String : null,
+    accountHint: json['accountHint'] is String
+        ? json['accountHint'] as String
+        : null,
     steamOs: json['steamOs'] is String ? json['steamOs'] as String : null,
     steamUsername: json['steamUsername'] is String
         ? json['steamUsername'] as String
@@ -407,11 +414,34 @@ class StoreAccountEntry {
   final bool credentialInvalid;
   final bool? canMirror;
   final bool canListUploads;
+  final String? authType;
+  final String? accountHint;
   final String? steamOs;
   final String? steamUsername;
   final List<String> privateAppIds;
 
   String get displayName => label.isNotEmpty ? label : id;
+}
+
+class StoreOAuthStart {
+  const StoreOAuthStart({
+    required this.authorizeUrl,
+    required this.redirectUri,
+    required this.mode,
+    this.state,
+  });
+
+  factory StoreOAuthStart.fromJson(Json json) => StoreOAuthStart(
+    authorizeUrl: json.field('authorizeUrl'),
+    redirectUri: json.field('redirectUri'),
+    mode: json.field('mode'),
+    state: json['state'] is String ? json['state'] as String : null,
+  );
+
+  final String authorizeUrl;
+  final String redirectUri;
+  final String mode;
+  final String? state;
 }
 
 class InstalledExtension {
@@ -428,6 +458,9 @@ class InstalledExtension {
     required this.credentialInvalid,
     required this.canListUploads,
     this.authHost,
+    this.authMode,
+    this.oauthAvailable,
+    this.dlsiteWorkerAvailable,
     this.canMirror,
     this.steamDepotAvailable,
     this.accounts = const [],
@@ -442,6 +475,13 @@ class InstalledExtension {
     approval: json.field('approval'),
     revision: json.field('revision'),
     authHost: json['authHost'] is String ? json['authHost'] as String : null,
+    authMode: json['authMode'] is String ? json['authMode'] as String : null,
+    oauthAvailable: json['oauthAvailable'] is bool
+        ? json['oauthAvailable'] as bool
+        : null,
+    dlsiteWorkerAvailable: json['dlsiteWorkerAvailable'] is bool
+        ? json['dlsiteWorkerAvailable'] as bool
+        : null,
     enabled: json['enabled'] == true,
     configured: json['configured'] == true,
     credentialInvalid: json['credentialInvalid'] == true,
@@ -461,6 +501,9 @@ class InstalledExtension {
   final String approval;
   final String revision;
   final String? authHost;
+  final String? authMode;
+  final bool? oauthAvailable;
+  final bool? dlsiteWorkerAvailable;
   final bool enabled;
   final bool configured;
   final bool credentialInvalid;

@@ -264,6 +264,8 @@ class AdminService {
           expectedRevision: command.expectedRevision,
         );
         return jsonEncode(<String, dynamic>{});
+      case StartStoreOAuthCommand(:final id):
+        return jsonEncode(await _extensions.startStoreOAuth(id));
       default:
         break;
     }

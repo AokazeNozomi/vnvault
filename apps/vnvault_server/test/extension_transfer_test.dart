@@ -319,7 +319,7 @@ void main() {
   );
 
   test(
-    'cookie authorization sets Cookie header and never Authorization',
+    'cookie header injection is removed',
     () async {
       final signed = await fixture(
         [
@@ -332,18 +332,37 @@ void main() {
         ],
         () => server.resolveDownload(
           url,
-          authorization: 'Cookie sid=abc123; locale=en',
+          authorization: 'Bearer token-value',
         ),
       );
       expect(signed.path, '/archive');
       expect(calls.single.followRedirects, isFalse);
-      expect(
-        calls.single.headers.value(HttpHeaders.cookieHeader),
-        'sid=abc123; locale=en',
-      );
+      expect(calls.single.headers.value(HttpHeaders.cookieHeader), isNull);
       expect(
         calls.single.headers.value(HttpHeaders.authorizationHeader),
-        isNull,
+        'Bearer token-value',
+      );
+    },
+  );
+
+  test(
+    'resolveDownload surfaces UpstreamHttpException(401)',
+    () async {
+      await expectLater(
+        () => fixture(
+          [_Response(401, 0, [])],
+          () => server.resolveDownload(
+            url,
+            authorization: 'Bearer expired',
+          ),
+        ),
+        throwsA(
+          isA<UpstreamHttpException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            401,
+          ),
+        ),
       );
     },
   );

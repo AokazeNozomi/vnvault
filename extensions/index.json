@@ -102,50 +102,26 @@
       "id": "store-dlsite",
       "kind": "store",
       "name": "DLsite",
-      "version": "1.1.0",
+      "version": "2.0.0",
       "hosts": [
         "www.dlsite.com",
         "play.dlsite.com"
       ],
       "authHost": "www.dlsite.com",
       "isAdult": false,
-      "sha256": "74372870175c93eaf5ea5dfc7f59fe364435f1c4b7293ea8304be6d64c2f8355"
-    },
-    {
-      "id": "store-denpasoft",
-      "kind": "store",
-      "name": "Denpasoft / Sekai Project",
-      "version": "1.1.0",
-      "hosts": [
-        "denpasoft.com"
-      ],
-      "authHost": "denpasoft.com",
-      "isAdult": true,
-      "sha256": "f4c18be0fb32a81ffff420722c4ff20c1d7195d8141df43a830aa30f32b2985d"
+      "sha256": "520db3f7944f4cc1563db81869d529cc861decd1baa098de30b2f8777af23e6d"
     },
     {
       "id": "store-jast",
       "kind": "store",
       "name": "JAST USA",
-      "version": "1.1.0",
+      "version": "2.0.0",
       "hosts": [
-        "app.jastusa.com"
+        "app.jaststore.com"
       ],
-      "authHost": "app.jastusa.com",
+      "authHost": "app.jaststore.com",
       "isAdult": false,
-      "sha256": "cbb55a4adc6f9a74f19ffb2e8bbc094b86e4e73d1b0f1bac5b26294440b3709e"
-    },
-    {
-      "id": "store-mangagamer",
-      "kind": "store",
-      "name": "MangaGamer",
-      "version": "1.1.0",
-      "hosts": [
-        "www.mangagamer.com"
-      ],
-      "authHost": "www.mangagamer.com",
-      "isAdult": true,
-      "sha256": "8c0126aa4fd24863f16d4984d585b1ef6a5c990aa0e479c6f3ebf3144e00adce"
+      "sha256": "8b95dd11531f34d87fbcbdef4594a462f47b9d9f6f81f954195c72f495ab4f2f"
     }
   ]
 }

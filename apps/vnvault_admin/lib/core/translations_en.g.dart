@@ -197,6 +197,12 @@ class Translations$common$en {
 	/// en: 'Steam app is unavailable for this account or selected operating system.'
 	String get downloadSteamAppUnavailable => 'Steam app is unavailable for this account or selected operating system.';
 
+	/// en: 'Store sign-in expired or was rejected. Reconnect this account in Stores.'
+	String get downloadStoreSessionExpired => 'Store sign-in expired or was rejected. Reconnect this account in Stores.';
+
+	/// en: 'DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.'
+	String get downloadDlsiteChallengeRequired => 'DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.';
+
 	/// en: 'Blocked by this server's content policy.'
 	String get downloadContentDenied => 'Blocked by this server\'s content policy.';
 
@@ -386,11 +392,62 @@ class Translations$extensions$en {
 	/// en: 'VNDB API token'
 	String get vndbCredentialLabel => 'VNDB API token';
 
-	/// en: 'Token or purchase JSON'
-	String get itchGogCredentialLabel => 'Token or purchase JSON';
+	/// en: 'API key or purchase JSON'
+	String get itchGogCredentialLabel => 'API key or purchase JSON';
 
 	/// en: 'Bearer token'
 	String get bearerCredentialLabel => 'Bearer token';
+
+	/// en: 'OAuth sign-in'
+	String get authMethodOAuth => 'OAuth sign-in';
+
+	/// en: 'Account login'
+	String get authMethodLogin => 'Account login';
+
+	/// en: 'API key'
+	String get authMethodApiKey => 'API key';
+
+	/// en: 'Purchase JSON'
+	String get authMethodPurchaseExport => 'Purchase JSON';
+
+	/// en: 'Start sign-in'
+	String get oauthStartButton => 'Start sign-in';
+
+	/// en: 'Preparing sign-in link…'
+	String get oauthStarting => 'Preparing sign-in link…';
+
+	/// en: 'Could not start OAuth sign-in. Check server configuration.'
+	String get oauthStartFailed => 'Could not start OAuth sign-in. Check server configuration.';
+
+	/// en: 'Open the sign-in URL in your browser, approve access, then paste the authorization code (or full redirect URL) below.'
+	String get oauthInstructions => 'Open the sign-in URL in your browser, approve access, then paste the authorization code (or full redirect URL) below.';
+
+	/// en: 'Copy link'
+	String get oauthCopyUrl => 'Copy link';
+
+	/// en: 'Sign-in URL copied.'
+	String get oauthCopied => 'Sign-in URL copied.';
+
+	/// en: 'Authorization code or redirect URL'
+	String get oauthCodeLabel => 'Authorization code or redirect URL';
+
+	/// en: 'JAST Store email'
+	String get jastEmailLabel => 'JAST Store email';
+
+	/// en: 'DLsite login ID'
+	String get dlsiteLoginIdLabel => 'DLsite login ID';
+
+	/// en: 'Password'
+	String get storePasswordLabel => 'Password';
+
+	/// en: 'Stored encrypted on the server to automatically refresh your session when it expires.'
+	String get storeLoginHelp => 'Stored encrypted on the server to automatically refresh your session when it expires.';
+
+	/// en: 'Signs in with GOG's official OAuth flow. Only a refresh token is stored; no password is saved.'
+	String get gogOAuthHelp => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.';
+
+	/// en: 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.'
+	String get itchOAuthHelp => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.';
 
 	/// en: 'Import metadata'
 	String get importMetadata => 'Import metadata';
@@ -860,6 +917,9 @@ class Translations$stores$en {
 	/// en: 'Add a Steam username to enable depot downloads'
 	String get steamUsernameRequired => 'Add a Steam username to enable depot downloads';
 
+	/// en: 'Server DLsite worker is not configured'
+	String get dlsiteWorkerUnavailable => 'Server DLsite worker is not configured';
+
 	/// en: 'View uploads'
 	String get uploads => 'View uploads';
 
@@ -1010,6 +1070,8 @@ extension on Translations {
 			'common.staleExtensionReview' => 'The extension or its credential changed. Review the current installation before trying again.',
 			'common.downloadSteamSessionRequired' => 'Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.',
 			'common.downloadSteamAppUnavailable' => 'Steam app is unavailable for this account or selected operating system.',
+			'common.downloadStoreSessionExpired' => 'Store sign-in expired or was rejected. Reconnect this account in Stores.',
+			'common.downloadDlsiteChallengeRequired' => 'DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.',
 			'common.downloadContentDenied' => 'Blocked by this server\'s content policy.',
 			'common.downloadQuotaExceeded' => 'Download exceeded the configured file or size limit.',
 			'common.downloadTimeout' => 'Download timed out before completing.',
@@ -1070,8 +1132,25 @@ extension on Translations {
 			'extensions.removeAccount' => 'Remove account',
 			'extensions.removeAccountPrompt' => ({required Object account, required Object id, required Object description}) => 'Remove account ${account} from ${id}? This deletes its saved credential, cached purchases, and any isolated Steam session directory.\n\n${description}',
 			'extensions.vndbCredentialLabel' => 'VNDB API token',
-			'extensions.itchGogCredentialLabel' => 'Token or purchase JSON',
+			'extensions.itchGogCredentialLabel' => 'API key or purchase JSON',
 			'extensions.bearerCredentialLabel' => 'Bearer token',
+			'extensions.authMethodOAuth' => 'OAuth sign-in',
+			'extensions.authMethodLogin' => 'Account login',
+			'extensions.authMethodApiKey' => 'API key',
+			'extensions.authMethodPurchaseExport' => 'Purchase JSON',
+			'extensions.oauthStartButton' => 'Start sign-in',
+			'extensions.oauthStarting' => 'Preparing sign-in link…',
+			'extensions.oauthStartFailed' => 'Could not start OAuth sign-in. Check server configuration.',
+			'extensions.oauthInstructions' => 'Open the sign-in URL in your browser, approve access, then paste the authorization code (or full redirect URL) below.',
+			'extensions.oauthCopyUrl' => 'Copy link',
+			'extensions.oauthCopied' => 'Sign-in URL copied.',
+			'extensions.oauthCodeLabel' => 'Authorization code or redirect URL',
+			'extensions.jastEmailLabel' => 'JAST Store email',
+			'extensions.dlsiteLoginIdLabel' => 'DLsite login ID',
+			'extensions.storePasswordLabel' => 'Password',
+			'extensions.storeLoginHelp' => 'Stored encrypted on the server to automatically refresh your session when it expires.',
+			'extensions.gogOAuthHelp' => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.',
+			'extensions.itchOAuthHelp' => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.',
 			'extensions.importMetadata' => 'Import metadata',
 			'extensions.replaceMetadata' => 'Replace metadata',
 			'extensions.importPurchases' => 'Import purchases',
@@ -1213,6 +1292,7 @@ extension on Translations {
 			'stores.idCatalogOnly' => ({required Object id}) => '${id} · Catalog only',
 			'stores.steamDepotUnavailable' => 'Server DepotDownloader is not configured',
 			'stores.steamUsernameRequired' => 'Add a Steam username to enable depot downloads',
+			'stores.dlsiteWorkerUnavailable' => 'Server DLsite worker is not configured',
 			'stores.uploads' => 'View uploads',
 			'stores.uploadId' => 'Upload ID',
 			'stores.uploadIdValue' => ({required Object id}) => 'Upload ID · ${id}',

@@ -1,21 +1,20 @@
 import 'dart:convert';
 
-import 'package:vnvault_client/validation.dart';
-
-import 'manifest.dart';
 import 'runner.dart';
+import 'store_credential.dart';
 import 'store_policy.dart';
 
 /// An approved export may be the entire catalog, or it may supplement a
 /// linked account. In the latter case it does not grant ownership.
 final class StoreAccount {
-  StoreAccount._(this.token, this.purchases, {this.cookie});
+  StoreAccount._(this.credential);
 
-  final String? token;
-  final String? cookie;
-  final Map<String, Json> purchases;
+  final StoreCredential credential;
 
-  bool get hasSession => token != null || cookie != null;
+  Map<String, Json> get purchases => credential.purchases;
+  bool get hasSession => credential.hasSession;
+  String? get staticToken => credential.staticToken;
+  String? get token => credential.staticToken;
 
   static bool supported(Json data) =>
       data['repository'] == 'bundled' &&
@@ -23,93 +22,18 @@ final class StoreAccount {
       (data['authHost'] == null ||
           BundledStorePolicy.isLinkedStoreId(data['id']));
 
-  static final _number = RegExp(r'^[1-9]\d{0,15}$');
-  static final _token = RegExp(r'^[\x21-\x7e]{1,4096}$');
-
   factory StoreAccount.parse(
     Json data,
-    String credential,
+    String rawCredential,
     Set<String> allowedHosts,
   ) {
     try {
-      if (!supported(data) || utf8.encode(credential).length > 262144) {
+      if (!supported(data) || utf8.encode(rawCredential).length > 262144) {
         throw const FormatException();
       }
-      final linked = data['authHost'] != null;
-      final raw = credential.trimLeft();
-      final String? token;
-      final String? cookie;
-      final List<dynamic> entries;
-      if (raw.startsWith('[')) {
-        token = null;
-        cookie = null;
-        entries = jsonDecode(raw) as List<dynamic>;
-      } else if (linked && raw.startsWith('{')) {
-        final account = jsonDecode(raw) as Json;
-        final hasToken = account.containsKey('token');
-        final hasCookie = account.containsKey('cookie');
-        if (hasToken == hasCookie) {
-          throw const FormatException();
-        }
-        if (hasCookie) {
-          final rawCookie = account['cookie'] as String;
-          final trimmedCookie = rawCookie.trim();
-          if (trimmedCookie.isEmpty || !cookiePattern.hasMatch(rawCookie)) {
-            throw const FormatException();
-          }
-          token = null;
-          cookie = trimmedCookie;
-          entries = account.containsKey('purchases')
-              ? account['purchases'] as List<dynamic>
-              : const [];
-        } else {
-          token = account['token'] as String;
-          cookie = null;
-          entries = account['purchases'] as List<dynamic>;
-        }
-      } else if (linked) {
-        token = credential;
-        cookie = null;
-        entries = const [];
-      } else {
-        throw const FormatException();
-      }
-      if (token != null && !_token.hasMatch(token)) {
-        throw const FormatException();
-      }
-      final numericIds =
-          token != null &&
-          (data['id'] == 'store-gog' || data['id'] == 'store-itch');
-      final purchases = <String, Json>{};
-      for (final row in entries.cast<Json>()) {
-        final id = row['id'] as String;
-        final title = row['title'] as String;
-        if (id.trim().isEmpty ||
-            id.length > 256 ||
-            (numericIds && !_number.hasMatch(id)) ||
-            purchases.containsKey(id) ||
-            title.trim().isEmpty ||
-            title.length > 1024 ||
-            row['isAdult'] is! bool ||
-            !isSha256Hex(row['sha256'] as String)) {
-          throw const FormatException();
-        }
-        if (row.containsKey('uploadId')) {
-          if (data['id'] != 'store-itch' ||
-              token == null ||
-              row.containsKey('url') ||
-              !_number.hasMatch(row['uploadId'] as String)) {
-            throw const FormatException();
-          }
-        } else {
-          validateAllowedHttpsOrigin(
-            Uri.parse(row['url'] as String),
-            allowedHosts,
-          );
-        }
-        purchases[id] = row;
-      }
-      return StoreAccount._(token, purchases, cookie: cookie);
+      return StoreAccount._(
+        StoreCredential.parse(data, rawCredential, allowedHosts),
+      );
     } on Object {
       // Do not let parser errors expose the credential or signed URLs.
       throw const FormatException(

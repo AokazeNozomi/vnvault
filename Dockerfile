@@ -51,16 +51,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf
     unzip -q /tmp/depotdownloader.zip DepotDownloader -d /tmp && \
     chmod 0755 /tmp/DepotDownloader && rm /tmp/depotdownloader.zip
 
+FROM python:3.11-slim-bookworm AS dlsite-worker
+COPY extensions/dlsite_worker/requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir --only-binary=:all: \
+    --target=/opt/dlsite-packages -r /tmp/requirements.txt
+
 FROM debian:bookworm-slim AS runtime
 LABEL org.opencontainers.image.source="https://github.com/AokazeNozomi/vnvault" \
       org.opencontainers.image.description="Self-hosted visual novel library server and launcher" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl libicu72 xdelta3 7zip innoextract && rm -rf /var/lib/apt/lists/* && \
+    ca-certificates curl libicu72 xdelta3 7zip innoextract python3 && rm -rf /var/lib/apt/lists/* && \
     install -d -o 1000 -g 10000 -m 0700 /data /data/extensions /data/inbox /data/steam /scratch
 WORKDIR /opt/vnvault
 COPY --from=worker /vnvault-qjs /usr/local/bin/vnvault-qjs
 COPY --from=depot-downloader /tmp/DepotDownloader /usr/local/bin/DepotDownloader
+COPY --from=dlsite-worker /opt/dlsite-packages/ /usr/local/lib/python3.11/dist-packages/
+COPY extensions/dlsite_worker/vnvault_dlsite.py ./dlsite_worker/vnvault_dlsite.py
+RUN /usr/bin/python3 -I -B -c "from dlsite_async import DlsiteAPI, PlayAPI; import bs4"
 COPY extensions/index.json ./extensions/
 COPY extensions/sources/ ./extensions/sources/
 COPY apps/vnvault_server/migrations/ ./migrations/
@@ -72,6 +80,9 @@ ENV ADMIN_ROOT=/opt/vnvault/web LIBRARY_ROOT=/library \
     EXTENSION_BUNDLED=/opt/vnvault/extensions EXTENSION_ROOT=/data/extensions \
     DEPOT_DOWNLOADER_BIN=/usr/local/bin/DepotDownloader \
     DEPOT_DOWNLOADER_DATA_DIR=/data/steam \
+    DLSITE_WORKER_BIN=/usr/bin/python3 \
+    DLSITE_WORKER_SCRIPT=/opt/vnvault/dlsite_worker/vnvault_dlsite.py \
+    PYTHONDONTWRITEBYTECODE=1 \
     BUILD_DIGEST_CACHE=/data/build-digests.json \
     STORE_INBOX=/data/inbox TMPDIR=/scratch HOME=/data
 USER 1000:10000

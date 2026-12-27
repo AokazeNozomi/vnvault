@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
 import 'package:vnvault_server/src/extensions/account_registry.dart';
+import 'package:vnvault_server/src/extensions/dlsite_worker.dart';
 import 'package:vnvault_server/src/extensions/download_failure.dart';
 import 'package:vnvault_server/src/extensions/extension_locks.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
@@ -17,7 +18,9 @@ import 'package:vnvault_server/src/extensions/secret_store.dart';
 import 'package:vnvault_server/src/extensions/steam_credential.dart';
 import 'package:vnvault_server/src/extensions/steam_depot.dart';
 import 'package:vnvault_server/src/extensions/store_account.dart';
+import 'package:vnvault_server/src/extensions/store_auth.dart';
 import 'package:vnvault_server/src/extensions/store_catalog_cache.dart';
+import 'package:vnvault_server/src/extensions/store_credential.dart';
 import 'package:vnvault_server/src/extensions/store_policy.dart';
 import 'package:vnvault_server/src/extensions/store_sync.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
@@ -25,20 +28,30 @@ import 'package:vnvault_server/src/extensions/transport.dart';
 class _Fixture extends ProviderTransport {
   String? auth;
   Uri? requested;
+  String? lastBody;
+  ContentType? lastContentType;
   Uri? resolved;
   String? resolveAuthorization;
   String signedUrl = 'https://api.example.com/package?opaque=signature';
   Future<String> Function(Uri, String?)? route;
+  Future<String> Function(Uri, String?, String?)? routeWithAuth;
 
   @override
   Future<String> read(
     Uri uri, {
     String? body,
     String? authorization,
+    ContentType? contentType,
+    Map<String, String>? headers,
     int limit = 3 << 20,
   }) async {
     auth = authorization;
     requested = uri;
+    lastBody = body;
+    lastContentType = contentType;
+    if (routeWithAuth != null) {
+      return await routeWithAuth!(uri, body, authorization);
+    }
     return await route?.call(uri, body) ?? 'hello';
   }
 
@@ -154,7 +167,7 @@ void main() {
   );
 
   test(
-    'BundledStorePolicy reports live-session canMirror and Steam honesty',
+    'BundledStorePolicy reports live-session canMirror, DLsite worker and Steam honesty',
     () {
       expect(
         BundledStorePolicy.all.keys,
@@ -163,19 +176,10 @@ void main() {
           'store-gog',
           'store-jast',
           'store-dlsite',
-          'store-mangagamer',
-          'store-denpasoft',
           'store-steam',
         ]),
       );
-      for (final id in [
-        'store-itch',
-        'store-gog',
-        'store-jast',
-        'store-dlsite',
-        'store-mangagamer',
-        'store-denpasoft',
-      ]) {
+      for (final id in ['store-itch', 'store-gog', 'store-jast']) {
         final policy = BundledStorePolicy.all[id]!;
         final data = <String, dynamic>{
           'id': id,
@@ -196,21 +200,47 @@ void main() {
           isTrue,
           reason: '$id live session',
         );
-        final cookieLive = StoreAccount.parse(
-          data,
-          jsonEncode({'cookie': 'sid=abc'}),
-          {'cdn.example.org'},
-        );
         expect(
-          policy.canMirrorFor(
-            standardOnly: true,
-            hasSteamDepot: false,
-            account: cookieLive,
-          ),
-          isTrue,
-          reason: '$id live cookie',
+          () => StoreAccount.parse(data, jsonEncode({'cookie': 'sid=abc'}), {
+            'cdn.example.org',
+          }),
+          throwsFormatException,
         );
       }
+      final dlsite = BundledStorePolicy.all['store-dlsite']!;
+      final dlsiteLogin = StoreAccount.parse(
+        {
+          'id': 'store-dlsite',
+          'kind': 'store',
+          'repository': 'bundled',
+          'authHost': 'www.dlsite.com',
+          'hosts': ['www.dlsite.com', 'play.dlsite.com'],
+        },
+        jsonEncode({
+          'type': 'dlsite_login',
+          'loginId': 'user@example.com',
+          'password': 'secret',
+        }),
+        {'cdn.example.org'},
+      );
+      expect(
+        dlsite.canMirrorFor(
+          standardOnly: true,
+          hasSteamDepot: false,
+          hasDlsiteWorker: false,
+          account: dlsiteLogin,
+        ),
+        isFalse,
+      );
+      expect(
+        dlsite.canMirrorFor(
+          standardOnly: true,
+          hasSteamDepot: false,
+          hasDlsiteWorker: true,
+          account: dlsiteLogin,
+        ),
+        isTrue,
+      );
       final steam = BundledStorePolicy.all['store-steam']!;
       expect(
         steam.canMirrorFor(standardOnly: true, hasSteamDepot: false),
@@ -278,11 +308,11 @@ void main() {
 
     // Other stores still fail closed on empty non-final pages.
     final other = <String, dynamic>{
-      'id': 'store-mangagamer',
+      'id': 'store-itch',
       'kind': 'store',
       'repository': 'bundled',
-      'authHost': 'www.mangagamer.com',
-      'hosts': ['www.mangagamer.com'],
+      'authHost': 'api.itch.io',
+      'hosts': ['api.itch.io'],
       'enabled': true,
       'approval': 'b' * 64,
     };
@@ -752,7 +782,7 @@ void main() {
     expect(rawIndex, isNot(contains('\r')));
     final rows =
         (await manager.repository('bundled'))['extensions'] as List<Json>;
-    expect(rows, hasLength(12));
+    expect(rows, hasLength(10));
     final ids = rows.map((e) => e['id']).toSet();
     expect(
       ids,
@@ -766,9 +796,7 @@ void main() {
         'store-itch',
         'store-gog',
         'store-dlsite',
-        'store-denpasoft',
         'store-jast',
-        'store-mangagamer',
       ]),
     );
     for (final row in rows) {
@@ -865,7 +893,7 @@ void main() {
   );
 
   test(
-    'StoreAccount supports cookie envelopes, rejects CR/LF and redacts safely',
+    'StoreAccount rejects cookie envelopes and supports typed auth credentials',
     () {
       const storeData = <String, dynamic>{
         'id': 'store-dlsite',
@@ -874,42 +902,10 @@ void main() {
         'authHost': 'www.dlsite.com',
         'hosts': ['www.dlsite.com', 'play.dlsite.com'],
       };
-      final liveOnly = StoreAccount.parse(
-        storeData,
-        jsonEncode({'cookie': '  __DLsite_SID=abc123; locale=en_US  '}),
-        {host},
-      );
-      expect(liveOnly.token, isNull);
-      expect(liveOnly.cookie, '__DLsite_SID=abc123; locale=en_US');
-      expect(liveOnly.hasSession, isTrue);
-      expect(liveOnly.purchases, isEmpty);
-
-      final withPurchases = StoreAccount.parse(
-        storeData,
-        jsonEncode({
-          'cookie': 'sid=secret-cookie',
-          'purchases': [
-            approved('RJ01520493', adult: false),
-            approved('RJ09999999', adult: true),
-          ],
-        }),
-        {host},
-      );
-      expect(withPurchases.cookie, 'sid=secret-cookie');
-      expect(withPurchases.redacted(standardOnly: true), [
-        {'id': 'RJ01520493', 'title': 'Approved RJ01520493', 'isAdult': false},
-      ]);
-      expect(
-        jsonEncode(withPurchases.redacted(standardOnly: false)),
-        isNot(contains('hidden')),
-      );
-
       for (final bad in [
         {'cookie': ''},
-        {'cookie': '   '},
+        {'cookie': 'sid=abc'},
         {'cookie': 'sid=bad\r\nX-Injected: 1'},
-        {'cookie': 'sid=bad\nX-Injected: 1'},
-        {'cookie': 'sid=bad\u0000value'},
         {'cookie': 'sid=ok', 'token': 'ambiguous'},
         <String, dynamic>{},
       ]) {
@@ -932,42 +928,59 @@ void main() {
         );
       }
 
-      // Cookie header only on authHost, never on CDN hosts.
-      expect(
-        authorizationHeaderFor(
-          storeData,
-          Uri.https('www.dlsite.com', '/home/api/=/purchases.json'),
-          null,
-          cookie: 'sid=abc',
-        ),
-        'Cookie sid=abc',
+      final itchOAuth = StoreAccount.parse(
+        {
+          'id': 'store-itch',
+          'kind': 'store',
+          'repository': 'bundled',
+          'authHost': 'api.itch.io',
+          'hosts': ['api.itch.io'],
+        },
+        jsonEncode({'type': 'itch_oauth', 'accessToken': 'itch-oauth-tok'}),
+        {host},
       );
+      expect(itchOAuth.credential, isA<ItchOAuthCredential>());
+      expect(itchOAuth.credential.authType, 'oauth');
       expect(
-        authorizationHeaderFor(
-          storeData,
-          Uri.https(host, '/signed-download'),
-          null,
-          cookie: 'sid=abc',
+        BundledStorePolicy.all['store-itch']!.canListUploadsFor(
+          {'version': '1.2.0'},
+          itchOAuth,
         ),
-        isNull,
+        isTrue,
       );
-      expect(
-        authorizationHeaderFor(
-          storeData,
-          Uri.https('www.dlsite.com', '/home/api/=/purchases.json'),
-          jsonEncode({'cookie': 'sid=from-envelope'}),
-        ),
-        'Cookie sid=from-envelope',
+
+      final gogOAuth = StoreAccount.parse(
+        {
+          'id': 'store-gog',
+          'kind': 'store',
+          'repository': 'bundled',
+          'authHost': 'www.gog.com',
+          'hosts': ['www.gog.com'],
+        },
+        jsonEncode({'type': 'gog_oauth', 'refreshToken': 'gog-rt'}),
+        {host},
       );
-      expect(
-        authorizationHeaderFor(
-          storeData,
-          Uri.https('www.dlsite.com', '/home/api/=/purchases.json'),
-          null,
-          cookie: 'sid=bad\r\nvalue',
-        ),
-        isNull,
+      expect(gogOAuth.credential, isA<GogOAuthCredential>());
+      expect(gogOAuth.credential.accountHint, isNull);
+
+      final jastLogin = StoreAccount.parse(
+        {
+          'id': 'store-jast',
+          'kind': 'store',
+          'repository': 'bundled',
+          'authHost': 'app.jaststore.com',
+          'hosts': ['app.jaststore.com'],
+        },
+        jsonEncode({
+          'type': 'jast_login',
+          'email': 'player@example.com',
+          'password': 'secret',
+        }),
+        {host},
       );
+      expect(jastLogin.credential, isA<JastLoginCredential>());
+      expect(jastLogin.credential.accountHint, 'player@example.com');
+
       // Existing Steam, VNDB, and default Bearer headers stay intact.
       expect(
         authorizationHeaderFor(
@@ -1036,11 +1049,11 @@ void main() {
             'id': 'store-jast',
             'kind': 'store',
             'repository': 'bundled',
-            'authHost': 'app.jastusa.com',
+            'authHost': 'app.jaststore.com',
           },
           Uri.https(
-            'app.jastusa.com',
-            '/api/v2/shop/account/user-games-translations',
+            'app.jaststore.com',
+            '/api/v2/shop/account/user-games',
           ),
           'jast-token',
         ),
@@ -1052,7 +1065,7 @@ void main() {
             'id': 'store-jast',
             'kind': 'store',
             'repository': 'bundled',
-            'authHost': 'app.jastusa.com',
+            'authHost': 'app.jaststore.com',
           },
           Uri.https(host, '/cdn/file'),
           'jast-token',
@@ -1712,30 +1725,9 @@ void main() {
     skip: !linux,
   );
 
-  test('resolveUrl enforces per-store paths and blocks dot-segment traversal', () {
+  test('resolveUrl enforces GOG paths and rejects removed/traversal URLs', () {
     for (final (store, product, okUrl) in [
       ('store-gog', '123', 'https://www.gog.com/downloads/game/en1installer0'),
-      (
-        'store-dlsite',
-        'RJ123456',
-        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html',
-      ),
-      (
-        'store-dlsite',
-        'RJ123456',
-        'https://www.dlsite.com/home/download/split/=/product_id/RJ123456/a.zip',
-      ),
-      (
-        'store-denpasoft',
-        'pkg_1',
-        'https://denpasoft.com/my-account/downloads/?download_file=pkg_1&order=wc_1',
-      ),
-      ('store-mangagamer', '12', 'https://www.mangagamer.com/user/download/12'),
-      (
-        'store-mangagamer',
-        '12',
-        'https://www.mangagamer.com/user/download/12/win',
-      ),
     ]) {
       expect(
         () => Extensions.validateResolveUri(
@@ -1761,65 +1753,14 @@ void main() {
       (
         'store-dlsite',
         'RJ123456',
-        'https://www.dlsite.com/home/download/=/product_id/RJ999999.html',
-      ),
-      (
-        'store-dlsite',
-        'RJ123456',
-        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html/extra',
-      ),
-      (
-        'store-dlsite',
-        'RJ123456',
-        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html?action=logout',
-      ),
-      (
-        'store-dlsite',
-        'RJ123456',
-        'https://www.dlsite.com/maniax/download/=/product_id/RJ123456.html',
-      ),
-      ('store-dlsite', 'RJ123456', 'https://www.dlsite.com/home/logout'),
-      (
-        'store-denpasoft',
-        'pkg_1',
-        'https://denpasoft.com/my-account/downloads/?download_file=pkg_10',
+        'https://www.dlsite.com/home/download/=/product_id/RJ123456.html',
       ),
       (
         'store-denpasoft',
         'pkg_1',
-        'https://denpasoft.com/my-account/downloads/?download_file=other&download_file=pkg_1',
+        'https://denpasoft.com/my-account/downloads/?download_file=pkg_1&order=wc_1',
       ),
-      (
-        'store-denpasoft',
-        'pkg_1',
-        'https://denpasoft.com/my-account/downloads/?download_file=pkg_1&empty-cart=1',
-      ),
-      (
-        'store-denpasoft',
-        'pkg_1',
-        'https://denpasoft.com/my-account/customer-log%6fut/?download_file=pkg_1',
-      ),
-      (
-        'store-denpasoft',
-        'pkg_1',
-        'https://denpasoft.com/cart/?download_file=pkg_1',
-      ),
-      (
-        'store-mangagamer',
-        '12',
-        'https://www.mangagamer.com/user/download/123',
-      ),
-      (
-        'store-mangagamer',
-        '12',
-        'https://www.mangagamer.com/user/download/12/a/b',
-      ),
-      (
-        'store-mangagamer',
-        '12',
-        'https://www.mangagamer.com/user/download/12?action=delete',
-      ),
-      ('store-mangagamer', '12', 'https://www.mangagamer.com/user/logout'),
+      ('store-mangagamer', '12', 'https://www.mangagamer.com/user/download/12'),
       ('store-unknown', '12', 'https://example.com/downloads/12'),
     ]) {
       expect(
@@ -1835,13 +1776,7 @@ void main() {
     }
   });
 
-  test('standardOnly fails closed on missing isAdult for stores and marks MangaGamer adult', () async {
-    final index = jsonDecode(
-      await File(p.join(sources.path, 'index.json')).readAsString(),
-    ) as Json;
-    final rows = (index['extensions'] as List<dynamic>).cast<Json>();
-    final mg = rows.singleWhere((r) => r['id'] == 'store-mangagamer');
-    expect(mg['isAdult'], isTrue);
+  test('standardOnly fails closed on missing isAdult for stores', () async {
 
     const extId = 'store-unrated';
     final scripts = await Directory(p.join(temp.path, 'sources')).create();
@@ -2532,8 +2467,6 @@ void main() {
           'store-gog',
           'store-itch',
           'store-jast',
-          'store-denpasoft',
-          'store-mangagamer',
           'store-dlsite',
         ]) {
           await manager.install('bundled', store);
@@ -3448,4 +3381,432 @@ void main() {
       expect(await manifestFile.readAsString(), manifestBefore);
     });
   });
+
+  group('Non-cookie store auth, .session separation and DLsite worker', () {
+    test('session file updates do not change revision and clear with credential', () async {
+      final extRoot = await Directory.systemTemp.createTemp('vnv-sess-');
+      addTearDown(() => extRoot.delete(recursive: true));
+      final secretStore = ExtensionSecretStore(
+        root: extRoot,
+        secretKey: SecretKey(List.filled(32, 9)),
+      );
+      final manager = Extensions(
+        root: extRoot,
+        bundled: sources,
+        worker: ExtensionWorker(''),
+        secretKey: secretStore.secretKey,
+      );
+      await manager.install('bundled', 'store-gog');
+      await manager.setCredential(
+        'store-gog',
+        jsonEncode({'type': 'gog_oauth', 'refreshToken': 'rt-1'}),
+      );
+      String currentRev(Json cat) =>
+          ((cat['extensions'] as List<Json>).singleWhere(
+                (r) => r['id'] == 'store-gog',
+              ))['revision']
+              as String;
+      final revBefore = currentRev(await manager.catalog());
+      final data = <String, dynamic>{
+        'id': 'store-gog',
+        'repository': 'bundled',
+        'authHost': 'www.gog.com',
+      };
+      await secretStore.writeSession(data, {'accessToken': 'at-1'});
+      expect(
+        await secretStore.readSession(data),
+        {'accessToken': 'at-1'},
+      );
+      expect(currentRev(await manager.catalog()), revBefore);
+
+      // Corrupt session fails soft to null instead of throwing.
+      await secretStore.sessionFile('store-gog').writeAsString('{bad');
+      expect(await secretStore.readSession(data), isNull);
+
+      // Replacing credential removes old session.
+      await secretStore.writeSession(data, {'accessToken': 'at-2'});
+      await manager.setCredential(
+        'store-gog',
+        jsonEncode({'type': 'gog_oauth', 'refreshToken': 'rt-2'}),
+      );
+      expect(await secretStore.sessionFile('store-gog').exists(), isFalse);
+      expect(currentRev(await manager.catalog()), isNot(revBefore));
+
+      // Removing credential removes session too.
+      await secretStore.writeSession(data, {'accessToken': 'at-3'});
+      await manager.setCredential('store-gog', '');
+      expect(await secretStore.sessionFile('store-gog').exists(), isFalse);
+    }, skip: !bundled);
+
+    test('StoreAuthClient handles GOG OAuth, itch PKCE single-use state and JAST login', () async {
+      final fixture = _Fixture();
+      var now = DateTime.utc(2026, 12, 27, 12);
+      final auth = StoreAuthClient(
+        itchClientId: 'itch-client-1',
+        transport: fixture,
+        clock: () => now,
+      );
+
+      // GOG start + full redirect URL code exchange + refresh rotation.
+      final gogStart = auth.startGogOAuth();
+      expect(gogStart['authorizeUrl'], contains('https://auth.gog.com/auth'));
+      fixture.route = (uri, body) async {
+        expect(uri.toString(), 'https://auth.gog.com/token');
+        expect(
+          fixture.lastContentType?.mimeType,
+          'application/x-www-form-urlencoded',
+        );
+        if (body!.contains('grant_type=authorization_code')) {
+          expect(body, contains('code=abc123'));
+          return jsonEncode({
+            'access_token': 'gog-at-1',
+            'refresh_token': 'gog-rt-1',
+            'expires_in': 3600,
+          });
+        }
+        return jsonEncode({
+          'access_token': 'gog-at-2',
+          'refresh_token': 'gog-rt-2',
+          'expires_in': 3600,
+        });
+      };
+      final exchanged = await auth.exchangeGogCode(
+        'https://embed.gog.com/on_login_success?origin=client&code=abc123',
+      );
+      expect(exchanged.accessToken, 'gog-at-1');
+      expect(exchanged.refreshToken, 'gog-rt-1');
+      final refreshed = await auth.refreshGogToken('gog-rt-1');
+      expect(refreshed.accessToken, 'gog-at-2');
+      expect(refreshed.refreshToken, 'gog-rt-2');
+
+      // itch.io PKCE single-use state rejects replay.
+      final itchStart = auth.startItchOAuth();
+      expect(itchStart['authorizeUrl'], contains('code_challenge_method=S256'));
+      fixture.route = (uri, body) async {
+        expect(uri.toString(), 'https://api.itch.io/oauth/token');
+        expect(body, contains('code_verifier='));
+        return jsonEncode({'access_token': 'itch-at-1'});
+      };
+      final itchTokens = await auth.exchangeItchCode(
+        'itch-code',
+        itchStart['state'] as String,
+      );
+      expect(itchTokens.accessToken, 'itch-at-1');
+      await expectLater(
+        auth.exchangeItchCode('itch-code', itchStart['state'] as String),
+        throwsFormatException,
+      );
+
+      // JAST login parses JWT exp and maps 401 to store_session_expired.
+      final exp = now.add(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+      final jwt =
+          'h.${base64Url.encode(utf8.encode(jsonEncode({'exp': exp}))).replaceAll('=', '')}.s';
+      fixture.route = (uri, body) async {
+        expect(
+          uri.toString(),
+          'https://app.jaststore.com/api/v2/shop/customers/token',
+        );
+        return jsonEncode({'token': jwt});
+      };
+      final jast = await auth.loginJast('u@example.com', 'pw');
+      expect(jast.token, jwt);
+      expect(jast.expiresAt.millisecondsSinceEpoch ~/ 1000, exp);
+
+      fixture.route = (_, _) async => throw const UpstreamHttpException(401);
+      await expectLater(
+        auth.loginJast('u@example.com', 'wrong'),
+        throwsA(
+          isA<DownloadFailureException>().having(
+            (e) => e.reason,
+            'reason',
+            DownloadFailureReason.storeSessionExpired,
+          ),
+        ),
+      );
+    });
+
+    test('DlsiteWorker maps error codes and Extensions retries once on expired session', () async {
+      final extRoot = await Directory.systemTemp.createTemp('vnv-dlsite-');
+      addTearDown(() => extRoot.delete(recursive: true));
+      final fakeExe = File(p.join(extRoot.path, 'python'))
+        ..writeAsStringSync('stub');
+      final fakeScript = File(p.join(extRoot.path, 'worker.py'))
+        ..writeAsStringSync('stub');
+
+      final calls = <Json>[];
+      var failFirstPurchases = true;
+      var challengeNext = false;
+
+      Future<Process> fakeStart(
+        String executable,
+        List<String> arguments, {
+        required Map<String, String> environment,
+        required bool includeParentEnvironment,
+      }) async {
+        expect(includeParentEnvironment, isFalse);
+        expect(environment['PYTHONDONTWRITEBYTECODE'], '1');
+        expect(arguments, ['-I', '-B', fakeScript.path]);
+        return _FakeDlsiteProcess((req) async {
+          calls.add(req);
+          if (req['op'] == 'login') {
+            if (challengeNext) {
+              return (1, {'ok': false, 'error': 'challenge'});
+            }
+            return (
+              0,
+              {
+                'ok': true,
+                'cookies': [
+                  {
+                    'name': 'sid',
+                    'value': 'v${calls.length}',
+                    'domain': 'play.dlsite.com',
+                    'path': '/',
+                  },
+                ],
+              },
+            );
+          }
+          if (req['op'] == 'purchases') {
+            if (failFirstPurchases) {
+              failFirstPurchases = false;
+              return (1, {'ok': false, 'error': 'session'});
+            }
+            return (
+              0,
+              {
+                'ok': true,
+                'items': [
+                  {'id': 'RJ123456', 'title': 'Safe VN', 'isAdult': false},
+                  {'id': 'RJ999999', 'title': 'Adult VN', 'isAdult': true},
+                ],
+              },
+            );
+          }
+          if (req['op'] == 'download') {
+            final outDir = Directory(req['outputDir'] as String);
+            final data = utf8.encode('archive-bytes');
+            final digest = sha256.convert(data).toString();
+            await File(p.join(outDir.path, digest)).writeAsBytes(data);
+            return (0, {'ok': true, 'sha256': digest, 'bytes': data.length});
+          }
+          return (1, {'ok': false, 'error': 'invalid'});
+        });
+      }
+
+      final worker = DlsiteWorker(
+        executable: fakeExe.path,
+        scriptPath: fakeScript.path,
+        startProcess: fakeStart,
+      );
+      final manager = Extensions(
+        root: extRoot,
+        bundled: sources,
+        worker: ExtensionWorker(''),
+        secretKey: SecretKey(List.filled(32, 3)),
+        standardOnly: true,
+        dlsiteWorker: worker,
+      );
+      await manager.install('bundled', 'store-dlsite');
+      await manager.setCredential(
+        'store-dlsite',
+        jsonEncode({
+          'auth': 'dlsite_login',
+          'loginId': 'user@example.com',
+          'password': 'secret',
+        }),
+      );
+      final cat = await manager.invoke('store-dlsite', 'refresh', {});
+      expect(cat['items'], [
+        {
+          'id': 'RJ123456',
+          'title': 'Safe VN',
+          'isAdult': false,
+          'canDownload': true,
+        },
+      ]);
+      // login (save), purchases (session error), login (retry), purchases (ok)
+      expect(calls.map((c) => c['op']).toList(), [
+        'login',
+        'purchases',
+        'login',
+        'purchases',
+      ]);
+
+      final staged = await manager.download(
+        'store-dlsite',
+        'RJ123456',
+        extRoot,
+        snapshot: cat['snapshot'] as String,
+      );
+      expect(await staged.readAsString(), 'archive-bytes');
+
+      challengeNext = true;
+      await expectLater(
+        worker.login(loginId: 'user@example.com', password: 'secret'),
+        throwsA(
+          isA<DownloadFailureException>().having(
+            (e) => e.reason,
+            'reason',
+            DownloadFailureReason.dlsiteChallengeRequired,
+          ),
+        ),
+      );
+    }, skip: !bundled);
+
+    test('GOG and JAST refresh expired tokens transparently on 401 without bumping revision', () async {
+      final fixture = _Fixture();
+      final extRoot = await Directory.systemTemp.createTemp('vnv-refresh-');
+      addTearDown(() => extRoot.delete(recursive: true));
+      final auth = StoreAuthClient(transport: fixture);
+      final manager = Extensions(
+        root: extRoot,
+        bundled: sources,
+        worker: worker,
+        secretKey: SecretKey(List.filled(32, 4)),
+        allowedHosts: {host},
+        transport: fixture,
+        storeAuth: auth,
+      );
+      await manager.install('bundled', 'store-jast');
+      var jastTokenNum = 0;
+      var failFirstCatalog = true;
+      fixture.routeWithAuth = (uri, body, authorization) async {
+        if (uri.host == 'app.jaststore.com' &&
+            uri.path == '/api/v2/shop/customers/token') {
+          return jsonEncode({'token': 'jast-jwt-${++jastTokenNum}'});
+        }
+        if (uri.host == 'app.jaststore.com' &&
+            uri.path == '/api/v2/shop/account/user-games') {
+          if (failFirstCatalog) {
+            failFirstCatalog = false;
+            throw const UpstreamHttpException(401);
+          }
+          expect(authorization, 'Bearer jast-jwt-2');
+          return jsonEncode({
+            'products': [
+              {
+                'id': 42,
+                'name': 'Safe JAST Game',
+                'isAdult': false,
+                'game': {
+                  'translations': {
+                    'en_US': {'id': 7},
+                  },
+                },
+              },
+            ],
+            'pages': 1,
+          });
+        }
+        if (uri.host == 'app.jaststore.com' &&
+            uri.path == '/api/v2/shop/account/game-translations/7') {
+          return jsonEncode({
+            'gamePathLinks': [
+              {
+                'gameId': 42,
+                'gameLinkId': 99,
+                'platforms': ['windows'],
+                'isOutdated': false,
+              },
+            ],
+          });
+        }
+        if (uri.host == 'app.jaststore.com' &&
+            uri.path == '/api/v2/shop/account/user-games/generate-link') {
+          expect(jsonDecode(body!), {
+            'gameId': 42,
+            'gameLinkId': 99,
+            'downloaded': false,
+          });
+          return jsonEncode({'url': 'https://$host/jast/game.zip'});
+        }
+        throw StateError('Unexpected URI $uri');
+      };
+      await manager.setCredential(
+        'store-jast',
+        jsonEncode({
+          'auth': 'jast_login',
+          'email': 'u@example.com',
+          'password': 'pw',
+        }),
+      );
+      final revBefore =
+          (((await manager.catalog())['extensions'] as List<Json>).singleWhere(
+                (r) => r['id'] == 'store-jast',
+              ))['revision']
+              as String;
+      final cat = await manager.invoke('store-jast', 'refresh', {});
+      expect((cat['items'] as List).single['id'], '42');
+      final revAfter =
+          (((await manager.catalog())['extensions'] as List<Json>).singleWhere(
+                (r) => r['id'] == 'store-jast',
+              ))['revision']
+              as String;
+      expect(revAfter, revBefore);
+
+      final dl = await manager.download(
+        'store-jast',
+        '42',
+        extRoot,
+        snapshot: cat['snapshot'] as String,
+      );
+      expect(fixture.requested?.toString(), 'https://$host/jast/game.zip');
+      expect(fixture.auth, isNull);
+      expect(p.basename(dl.path), '0' * 64);
+    }, skip: !linux || !bundled);
+  });
+}
+
+class _FakeIOSink implements IOSink {
+  _FakeIOSink(this._onClose);
+  final Future<void> Function(String) _onClose;
+  final _bytes = <int>[];
+  final _done = Completer<void>();
+
+  @override
+  void add(List<int> data) => _bytes.addAll(data);
+
+  @override
+  Future<void> close() async {
+    await _onClose(utf8.decode(_bytes));
+    if (!_done.isCompleted) _done.complete();
+  }
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDlsiteProcess implements Process {
+  _FakeDlsiteProcess(this._handler);
+  final Future<(int, Json)> Function(Json) _handler;
+  final _stdout = StreamController<List<int>>();
+  final _stderr = StreamController<List<int>>();
+  final _exit = Completer<int>();
+  late final IOSink _stdin = _FakeIOSink((raw) async {
+    final (code, response) = await _handler(jsonDecode(raw) as Json);
+    _stdout.add(utf8.encode(jsonEncode(response)));
+    await _stdout.close();
+    await _stderr.close();
+    if (!_exit.isCompleted) _exit.complete(code);
+  });
+
+  @override
+  IOSink get stdin => _stdin;
+  @override
+  Stream<List<int>> get stdout => _stdout.stream;
+  @override
+  Stream<List<int>> get stderr => _stderr.stream;
+  @override
+  Future<int> get exitCode => _exit.future;
+  @override
+  int get pid => 12345;
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
+    if (!_exit.isCompleted) _exit.complete(-9);
+    return true;
+  }
 }

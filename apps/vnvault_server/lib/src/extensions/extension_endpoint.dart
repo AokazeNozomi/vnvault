@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:serverpod/serverpod.dart';
 import 'package:vnvault_client/validation.dart';
 
+import 'download_failure.dart';
 import 'extensions.dart';
 
 /// Administrator-only extension setup and provider invocation.
@@ -62,13 +63,17 @@ class ExtensionEndpoint extends Endpoint {
       accountId = rawAccount;
     }
     final cleanInput = Map<String, dynamic>.of(decoded)..remove('account');
-    return jsonEncode(
-      await Extensions.instance.invoke(
-        id,
-        operation,
-        cleanInput,
-        accountId: accountId,
-      ),
-    );
+    try {
+      return jsonEncode(
+        await Extensions.instance.invoke(
+          id,
+          operation,
+          cleanInput,
+          accountId: accountId,
+        ),
+      );
+    } on DownloadFailureException catch (error) {
+      throw InvalidParametersException(error.reason.code);
+    }
   }
 }

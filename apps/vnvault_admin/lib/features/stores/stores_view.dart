@@ -13,25 +13,30 @@ import '../extensions/account_credential_fields.dart';
 import '../extensions/credential_button.dart';
 import '../extensions/extensions_controller.dart';
 import '../extensions/steam_credential_dialog.dart';
+import '../extensions/store_auth_dialog.dart';
 import 'purchase_mirror_dialog.dart';
-import 'store_account_dialog.dart';
 import 'stores_controller.dart';
 
 typedef _SelectedAccount = ({String storeId, String accountId});
 
-String? _steamReadinessHint(
+String? _storeReadinessHint(
   InstalledExtension store, {
   StoreAccountEntry? account,
 }) {
-  if (!store.isBundled || store.id != 'store-steam') return null;
+  if (!store.isBundled) return null;
   final text = t.stores;
-  if (store.steamDepotAvailable == false) {
-    return text.steamDepotUnavailable;
-  }
-  final configured = account?.configured ?? store.configured;
-  final canMirror = account?.canMirror ?? store.canMirror;
-  if (configured && canMirror == false) {
-    return text.steamUsernameRequired;
+  if (store.id == 'store-steam') {
+    if (store.steamDepotAvailable == false) {
+      return text.steamDepotUnavailable;
+    }
+    final configured = account?.configured ?? store.configured;
+    final canMirror = account?.canMirror ?? store.canMirror;
+    if (configured && canMirror == false) {
+      return text.steamUsernameRequired;
+    }
+  } else if (store.id == 'store-dlsite' &&
+      store.dlsiteWorkerAvailable == false) {
+    return text.dlsiteWorkerUnavailable;
   }
   return null;
 }
@@ -43,6 +48,7 @@ String _accountSubtitle(
   final text = t.stores;
   final invalid = account?.credentialInvalid ?? store.credentialInvalid;
   final configured = account?.configured ?? store.configured;
+  final hint = account?.accountHint;
   return [
     !store.enabled
         ? text.disabled
@@ -51,8 +57,9 @@ String _accountSubtitle(
         : configured
         ? text.connected
         : text.noCredential,
+    if (hint != null && hint.isNotEmpty) hint,
     if (store.enabled && !invalid)
-      ?_steamReadinessHint(store, account: account),
+      ?_storeReadinessHint(store, account: account),
   ].join(' · ');
 }
 
@@ -106,11 +113,12 @@ class _StoreViewState extends ConsumerState<StoreView> {
             label: result.label,
           );
     }
-    final result = await showStoreAccountDialog(
+    final result = await showStoreAuthDialog(
       context,
+      extension: store,
       title: t.stores.addAccountTitle(store: store.name),
       description: description,
-      credentialLabel: extensionCredentialLabel(store),
+      showAccountFields: true,
       existingAccountIds: existingIds,
     );
     if (result == null) return null;
@@ -391,7 +399,7 @@ class _OwnedGamesPane extends ConsumerWidget {
             ? store.id
             : '${store.id} · ${currentAccount.displayName}',
         if (catalogOnly) text.catalogOnly,
-        if (catalogOnly) ?_steamReadinessHint(store, account: currentAccount),
+        if (catalogOnly) ?_storeReadinessHint(store, account: currentAccount),
       ].join(' · '),
       children: [
         Fetch(

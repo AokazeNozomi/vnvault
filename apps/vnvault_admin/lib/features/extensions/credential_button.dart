@@ -9,6 +9,7 @@ import '../../core/translations.g.dart';
 import 'account_credential_fields.dart';
 import 'extensions_controller.dart';
 import 'steam_credential_dialog.dart';
+import 'store_auth_dialog.dart';
 
 class CredentialButton extends ConsumerWidget {
   const CredentialButton(
@@ -60,6 +61,26 @@ class CredentialButton extends ConsumerWidget {
       if (extension.isBundled && extension.id == 'store-steam') {
         final result = await showSteamCredentialDialog(
           context,
+          title: text.connectTitle(id: extension.id),
+          description: description,
+          existingAccount: account,
+          accountId: targetAccount,
+          existingAccountIds: existingAccountIds,
+        );
+        if (result == null) return null;
+        return () => ref
+            .read(extensionsControllerProvider.notifier)
+            .setCredential(
+              extension,
+              result.credential,
+              account: result.accountId,
+              label: result.label,
+            );
+      }
+      if (extension.kind == 'store' && !extension.isLocalPurchaseExport) {
+        final result = await showStoreAuthDialog(
+          context,
+          extension: extension,
           title: text.connectTitle(id: extension.id),
           description: description,
           existingAccount: account,

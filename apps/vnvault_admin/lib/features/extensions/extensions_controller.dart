@@ -57,6 +57,13 @@ class ExtensionsController extends _$ExtensionsController {
     }
   }
 
+  Future<StoreOAuthStart> startStoreOAuth(String id) async {
+    final result = await ref
+        .read(adminClientProvider)
+        .execute(Operation.startStoreOAuth, {'id': id});
+    return StoreOAuthStart.fromJson(result);
+  }
+
   Future<void> setCredential(
     InstalledExtension item,
     String credential, {
