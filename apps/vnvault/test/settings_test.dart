@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +11,8 @@ import 'package:vnvault/features/settings/settings_view.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   test('older profiles retain their transport and request 30 fps', () {
     final saved = PreferencesMapper.fromJson('{"webRtc":true}');
@@ -24,8 +24,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     addTearDown(tester.view.reset);
-    final root = Directory.systemTemp.createTempSync('vnvault-settings');
-    addTearDown(() => root.deleteSync(recursive: true));
+    final root = testFolder('vnvault-settings');
     Future<LibrarySession> open() => openLibrarySession(
       origin: Uri.parse('https://books.example'),
       root: root,

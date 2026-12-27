@@ -11,6 +11,7 @@ import 'package:vnvault_host/src/agent.dart';
 import 'package:vnvault_host/src/agent_watchdog.dart';
 
 import 'support/save_ledger.dart';
+import 'support/test_folder.dart';
 
 final class _FakeDisplay implements ManagedDisplay {
   final List<String?> tokens = [];
@@ -150,7 +151,7 @@ final class _Harness {
   onStartGame;
 
   static Future<_Harness> create() async {
-    final root = await Directory.systemTemp.createTemp('vnvault-agent-test-');
+    final root = testFolder('vnvault-agent-test-');
     final saveFile = await File('${root.path}/Saves/slot')
         .create(recursive: true);
     await saveFile.writeAsString('base');
@@ -218,7 +219,6 @@ final class _Harness {
 
   Future<void> dispose() async {
     await server.close(force: true);
-    await root.delete(recursive: true);
   }
 }
 

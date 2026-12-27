@@ -13,6 +13,7 @@ import 'package:vnvault_client/installer.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
 import '../../support/fakes.dart';
+import '../../support/test_folder.dart';
 
 class _FakeBuild extends Fake implements EndpointBuild {
   _FakeBuild(this.handler);
@@ -96,13 +97,6 @@ class _FakeLibrary extends Library {
   }
 }
 
-Future<void> _waitUntil(bool Function() ready) async {
-  for (var i = 0; i < 100 && !ready(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(ready(), isTrue);
-}
-
 void main() {
   late LibraryDatabase libraryDb;
   late WorkDatabase workDb;
@@ -166,13 +160,13 @@ void main() {
       await controller.enqueue(entry: 1, title: 'First');
       await firstStarted.future.timeout(const Duration(seconds: 5));
       await controller.enqueue(entry: 2, title: 'Second', patch: 'en');
-      await _waitUntil(
+      await until(
         () => container.read(transfersControllerProvider).queue.length == 2,
       );
       expect(container.read(transfersControllerProvider).active, 1);
 
       releaseFirst.complete();
-      await _waitUntil(
+      await until(
         () => container.read(transfersControllerProvider).queue.isEmpty,
       );
       expect(installed, [1, 2]);
@@ -208,13 +202,13 @@ void main() {
     await controller.enqueue(entry: 1, title: 'First');
     await firstStarted.future.timeout(const Duration(seconds: 5));
     await controller.enqueue(entry: 2, title: 'Second');
-    await _waitUntil(
+    await until(
       () => container.read(transfersControllerProvider).queue.length == 2,
     );
 
     await controller.cancel(1);
     releaseFirst.complete();
-    await _waitUntil(
+    await until(
       () => container.read(transfersControllerProvider).queue.isEmpty,
     );
     expect(installed, [2]);
@@ -261,19 +255,19 @@ void main() {
         saveRecovery: false,
       ),
     );
-    await _waitUntil(
+    await until(
       () =>
           container.read(transfersControllerProvider).failed &&
           container.read(transfersControllerProvider).queue.isNotEmpty,
     );
     await controller.cancel(2);
-    await _waitUntil(
+    await until(
       () => container.read(transfersControllerProvider).queue.length == 1,
     );
     expect(container.read(transfersControllerProvider).failed, isTrue);
     expect(container.read(transfersControllerProvider).queue.single.entry, 1);
     await controller.cancel(1);
-    await _waitUntil(
+    await until(
       () => container.read(transfersControllerProvider).queue.isEmpty,
     );
     expect(container.read(transfersControllerProvider).failed, isFalse);
@@ -299,7 +293,7 @@ void main() {
       final controller = container.read(transfersControllerProvider.notifier);
 
       await controller.enqueue(entry: 1, title: 'Error Game');
-      await _waitUntil(
+      await until(
         () =>
             container.read(transfersControllerProvider).failed &&
             container
@@ -312,7 +306,7 @@ void main() {
       expect(first.saveRecovery, isFalse);
 
       await controller.enqueue(entry: 2, title: 'Recovery Game');
-      await _waitUntil(
+      await until(
         () =>
             container
                 .read(transfersControllerProvider)

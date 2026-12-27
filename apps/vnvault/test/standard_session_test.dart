@@ -19,6 +19,7 @@ import 'package:vnvault/main.dart';
 import 'support/fakes.dart';
 import 'support/http.dart';
 import 'support/shortcuts.dart';
+import 'support/test_folder.dart';
 
 class _Api {
   _Api(this.server) {
@@ -153,7 +154,7 @@ void main() {
   late _Api second;
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('vnvault-standard-');
+    root = testFolder('vnvault-standard-');
     last = File(p.join(root.path, 'last-server'));
     first = _Api(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
     second = _Api(await HttpServer.bind(InternetAddress.loopbackIPv4, 0))
@@ -163,7 +164,6 @@ void main() {
   tearDown(() async {
     await first.close();
     await second.close();
-    await root.delete(recursive: true);
   });
 
   testWidgets(

@@ -9,6 +9,8 @@ import 'package:vnvault_server/src/library/library_endpoint.dart';
 import 'package:vnvault_server/src/library/metadata.dart';
 import 'package:vnvault_server/src/library/scan.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   test('credentials fail closed and grant library reads only', () {
     const key = '0123456789abcdef0123456789abcdef';
@@ -32,10 +34,7 @@ void main() {
 
   late Directory root;
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('vnvault-test-');
-  });
-  tearDown(() async {
-    await root.delete(recursive: true);
+    root = testFolder('vnvault-test-');
   });
   Future<void> addFile(String name) async {
     await File('${root.path}/$name').create(recursive: true);

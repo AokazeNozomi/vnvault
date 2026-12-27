@@ -17,6 +17,8 @@ import 'package:vnvault_client/src/saves/windows_registry.dart';
 import 'package:vnvault_client/src/storage_paths.dart';
 import 'package:win32/win32.dart' as win;
 
+import 'support/test_folder.dart';
+
 final class _Registry implements SaveRegistry {
   final values = <String, Uint8List>{};
   String? reject;
@@ -99,7 +101,7 @@ void main() {
   late File a;
   late File b;
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-save-test-');
+    temp = testFolder('vnvault-save-test-');
     gameA = await Directory(p.join(temp.path, 'a')).create();
     gameB = await Directory(p.join(temp.path, 'b')).create();
     a = File(p.join(gameA.path, 'Saves', 'main.sav'));
@@ -107,9 +109,6 @@ void main() {
     remote = _Remote();
     first = SaveSync.withRequest(remote.request, 1, gameA.path);
     second = SaveSync.withRequest(remote.request, 1, gameB.path);
-  });
-  tearDown(() async {
-    await temp.delete(recursive: true);
   });
 
   test('offline recovery checks are scoped to the standard profile', () async {

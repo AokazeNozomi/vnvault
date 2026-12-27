@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gstreamer_flutter/selkies_player.dart';
 import 'package:stream_probe/measurements.dart';
 
+import 'support/test_folder.dart';
+
 PlaybackSample _sample(int tick, {bool rtc = false}) => rtc
     ? WebRtcPlaybackSample(
         elapsedMs: tick * 500,
@@ -45,10 +47,7 @@ void main() {
   test(
     'recording is bounded and closed before further frames arrive',
     () async {
-      final dir = await Directory.systemTemp.createTemp(
-        'vnvault-measurements-',
-      );
-      addTearDown(() => dir.delete(recursive: true));
+      final dir = testFolder('vnvault-measurements-');
       final recording = ProbeRecording(dir, audio: false);
       for (var i = 1; i <= ProbeRecording.maxSamples + 3; i++) {
         recording.add(_sample(i));
@@ -74,8 +73,7 @@ void main() {
   );
 
   test('requested rate stays independent of actual decode rate', () async {
-    final dir = await Directory.systemTemp.createTemp('vnvault-rate-');
-    addTearDown(() => dir.delete(recursive: true));
+    final dir = testFolder('vnvault-rate-');
     final recording =
         ProbeRecording(dir, audio: false, frameRate: SelkiesFrameRate.fps60)
           ..add(_sample(1))

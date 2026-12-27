@@ -5,6 +5,7 @@ import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_host/save_recovery.dart';
 
 import 'support/save_ledger.dart';
+import 'support/test_folder.dart';
 
 void main() {
   late Directory root, hosted, inbox;
@@ -15,8 +16,7 @@ void main() {
   final conflict = throwsA(isA<SaveConflict>());
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('hosted-conflict-');
-    addTearDown(() => root.delete(recursive: true));
+    root = testFolder('hosted-conflict-');
     hosted = await root.createTemp('host-');
     inbox = await root.createTemp('inbox-');
     final other = await root.createTemp('desktop-');

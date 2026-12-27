@@ -10,6 +10,7 @@ import 'package:vnvault/features/connections/connection_model.dart';
 
 import '../support/fakes.dart';
 import '../support/http.dart';
+import '../support/test_folder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +22,7 @@ void main() {
   final channelCalls = <String>[];
 
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-ios-');
+    temp = testFolder('vnvault-ios-');
     storedOrigin = null;
     channelCalls.clear();
     api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -48,7 +49,6 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(profileChannel, null);
     await api.close(force: true);
-    await temp.delete(recursive: true);
   });
 
   PointerDownEvent tapAt(Offset position, int ms) => PointerDownEvent(

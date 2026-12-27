@@ -8,6 +8,8 @@ import 'package:test/test.dart';
 import 'package:vnvault_client/installer.dart';
 import 'package:vnvault_client/src/storage_paths.dart';
 
+import 'support/test_folder.dart';
+
 String manifest(Map<String, String> contents) {
   final message = <String, Object>{
     'version': 1,
@@ -42,7 +44,7 @@ void main() {
   setUp(() async {
     stall = null;
     stallBeforeHeaders = false;
-    root = await Directory.systemTemp.createTemp('installer-');
+    root = testFolder('installer-');
     files = ['abcdef', 'text'];
     hits = [];
     redirect = false;
@@ -116,7 +118,6 @@ void main() {
   tearDown(() async {
     stall?.complete();
     await server.close(force: true);
-    await root.delete(recursive: true);
   });
 
   GameInstaller at(

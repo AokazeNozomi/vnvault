@@ -14,6 +14,7 @@ import 'package:vnvault/ui/gamepad.dart';
 import '../../support/fakes.dart';
 import '../../support/native_pad.dart';
 import '../../support/shortcuts.dart';
+import '../../support/test_folder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -26,7 +27,7 @@ void main() {
   late VaultController vault;
 
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-guard-');
+    temp = testFolder('vnvault-guard-');
     disk = DiskVaultStorage(temp);
     runtime = GameRuntime(
       private: true,
@@ -49,7 +50,6 @@ void main() {
     disk.busy = false;
     await vault.lock();
     vault.dispose();
-    await temp.delete(recursive: true);
   });
 
   testWidgets('pausing closes the session and resume cannot reopen it', (

@@ -14,12 +14,13 @@ import 'package:vnvault/features/library/library_model.dart';
 import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   test(
     'Unmatched covers load and an ID plus cover still retries metadata',
     () async {
-      final root = await Directory.systemTemp.createTemp('vnvault-covers');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('vnvault-covers');
       final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => api.close(force: true));
       final requests = <int>[];
@@ -157,8 +158,7 @@ void main() {
   );
 
   test('Matched metadata is searchable after an offline restart', () async {
-    final root = await Directory.systemTemp.createTemp('vnvault-details');
-    addTearDown(() => root.delete(recursive: true));
+    final root = testFolder('vnvault-details');
     final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => api.close(force: true));
     api.listen((request) async {
@@ -269,8 +269,7 @@ void main() {
   test(
     'Mobile private session leaves no files and releases its own lease',
     () async {
-      final root = await Directory.systemTemp.createTemp('vnvault-session');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('vnvault-session');
       final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => api.close(force: true));
       final calls = <String>[];

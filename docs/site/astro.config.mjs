@@ -14,7 +14,7 @@ export default defineConfig({
           'generated/deployment', 'generated/distribution', 'generated/host', 'generated/extensions',
         ] },
         { label: 'Develop', items: [
-          'downloads', 'generated/packaging', 'generated/streaming', 'generated/playback',
+          'downloads', 'generated/testing', 'generated/packaging', 'generated/streaming', 'generated/playback',
         ] },
         { label: 'Reference', items: [
           'generated/rpc',

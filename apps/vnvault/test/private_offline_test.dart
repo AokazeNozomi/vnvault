@@ -22,6 +22,7 @@ import 'package:vnvault/main.dart';
 
 import 'support/http.dart';
 import 'support/shortcuts.dart';
+import 'support/test_folder.dart';
 
 const _password = 'example passphrase';
 const _token = 'fixture-login';
@@ -82,7 +83,7 @@ void main() {
   LibrarySession? session;
   final origin = Uri.parse('https://example.invalid/library/');
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-offline-');
+    temp = testFolder('vnvault-offline-');
     volume = _Volume(await Directory(p.join(temp.path, 'mounted')).create());
     runtime = _Runtime();
     vault = VaultController(
@@ -97,7 +98,6 @@ void main() {
   tearDown(() async {
     await vault.lock();
     vault.dispose();
-    await temp.delete(recursive: true);
   });
 
   Future<LibrarySession> open(VaultSession vaultSession) async =>

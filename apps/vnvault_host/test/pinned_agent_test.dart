@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:vnvault_host/src/agent_watchdog.dart';
 import 'package:vnvault_host/src/linux_proc.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   group('PinnedAgent', () {
     test(
@@ -123,8 +125,7 @@ void main() {
   test(
     'readProcessStat decodes non-UTF8 Shift-JIS names with parentheses',
     () async {
-      final directory = await Directory.systemTemp.createTemp('vnvault-stat-');
-      addTearDown(() => directory.delete(recursive: true));
+      final directory = testFolder('vnvault-stat-');
       // Shift-JIS bytes for a process name containing spaces and parentheses.
       final bytes = <int>[
         ...ascii.encode('12345 ('),

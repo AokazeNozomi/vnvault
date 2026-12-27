@@ -5,6 +5,8 @@ import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/runner.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
 
+import 'support/test_folder.dart';
+
 /// Permit one reviewed public metadata request per operation. Exercise the
 /// production transport and worker without sending credentials or fetching art.
 class _PublicMetadata extends ProviderTransport {
@@ -69,8 +71,7 @@ void main() {
       }
 
       setUp(() async {
-        state = await Directory.systemTemp.createTemp('metadata-live-');
-        addTearDown(() => state.delete(recursive: true));
+        state = testFolder('metadata-live-');
         transport = _PublicMetadata();
       });
 

@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/extensions/transport.dart';
 
+import 'support/test_folder.dart';
+
 /// Exercise the production request, response, staging and digest paths without
 /// an external account, DNS or a publicly bound HTTP origin.
 class _Headers implements HttpHeaders {
@@ -111,10 +113,9 @@ void main() {
   late List<_Request> calls;
 
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('store-transfer-');
+    temp = testFolder('store-transfer-');
     calls = [];
   });
-  tearDown(() async => temp.delete(recursive: true));
 
   Future<T> fixture<T>(
     List<_Response> responses,

@@ -15,6 +15,7 @@ import 'package:win32/win32.dart' as win;
 
 import 'support/fakes.dart';
 import 'support/shortcuts.dart';
+import 'support/test_folder.dart';
 
 Directory _shortDirectory(Directory original) => using((arena) {
   final input = win.PCWSTR(original.path.toNativeUtf16(allocator: arena));
@@ -80,10 +81,9 @@ void main() {
     Future<bool> clear() => DesktopVaultStorage.startupReady(runtime: runtime);
 
     setUp(() async {
-      runtime = await Directory.systemTemp.createTemp('vnvault-startup-');
+      runtime = testFolder('vnvault-startup-');
       folder = Directory(p.join(runtime.path, 'vnvault'));
     });
-    tearDown(() => runtime.delete(recursive: true));
 
     test('a fresh start leaves no files or directories', () async {
       expect(await clear(), isTrue);
@@ -317,8 +317,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     addTearDown(tester.view.reset);
-    final standard = Directory.systemTemp.createTempSync('vnvault-startup-');
-    addTearDown(() => standard.deleteSync(recursive: true));
+    final standard = testFolder('vnvault-startup-');
     final storage = UnusedVaultStorage();
     final slow = Completer<bool>();
     final retry = Completer<bool>();

@@ -6,14 +6,14 @@ import 'package:vnvault_client/installer.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
 import 'support/api_key_provider.dart';
+import 'support/test_folder.dart';
 
 /// Runs only against the disposable game created by tool/check_server.sh.
 void main() {
   test(
     'RPC manifests install over HTTP, repair a patch and roll back offline',
     () async {
-      final root = await Directory.systemTemp.createTemp('install-rpc-');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('install-rpc-');
       const key = EnvApiKeyProvider();
       final client = Client('http://127.0.0.1:8080/')..authKeyProvider = key;
       addTearDown(client.close);

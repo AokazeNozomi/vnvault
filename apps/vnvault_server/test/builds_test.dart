@@ -12,6 +12,8 @@ import 'package:vnvault_server/src/builds/paths.dart';
 import 'package:vnvault_server/src/builds/reviewed_patch.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   late Directory root;
   late BuildCatalog catalog;
@@ -37,14 +39,13 @@ void main() {
         }),
       );
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('builds-');
+    root = testFolder('builds-');
     catalog = BuildCatalog.forRoot(root);
     route = BuildFiles(root: root, authorize: (_, _) async => null);
     await write('Series/One/game.exe', '123456');
   });
   tearDown(() async {
     await catalog.dispose();
-    await root.delete(recursive: true);
   });
 
   test(
@@ -1101,9 +1102,8 @@ void main() {
 
   group('persistent build digest cache', () {
     test('persists relative-path digests across instances and invalidates on stamp change', () async {
-      final cacheDir = await Directory.systemTemp.createTemp('digest-cache-');
+      final cacheDir = testFolder('digest-cache-');
       final cacheFile = File('${cacheDir.path}/build-digests.json');
-      addTearDown(() => cacheDir.delete(recursive: true));
 
       final cachedCatalog = BuildCatalog.forRoot(
         root,
@@ -1148,9 +1148,8 @@ void main() {
     test(
       'ignores corrupt or symlinked cache files and coalesces concurrent saves',
       () async {
-        final cacheDir = await Directory.systemTemp.createTemp('digest-bad-');
+        final cacheDir = testFolder('digest-bad-');
         final cacheFile = File('${cacheDir.path}/bad.json');
-        addTearDown(() => cacheDir.delete(recursive: true));
 
         await cacheFile.writeAsString('{not valid json');
         await catalog.dispose();

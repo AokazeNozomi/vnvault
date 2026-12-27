@@ -40,8 +40,11 @@ final class _Renderer extends Fake implements RTCVideoRenderer {
 
 final class _Peer extends Fake implements RTCPeerConnection {
   Completer<RTCSessionDescription>? answerGate;
+  Completer<void>? answerEntered;
   Completer<void>? localDescGate;
+  Completer<void>? localDescEntered;
   Completer<void>? candidateGate;
+  Completer<void>? candidateEntered;
   bool setLocalCalled = false;
   int candidatesAdded = 0;
   bool disposed = false;
@@ -64,6 +67,9 @@ final class _Peer extends Fake implements RTCPeerConnection {
   Future<RTCSessionDescription> createAnswer([
     Map<String, dynamic>? constraints,
   ]) async {
+    if (answerEntered case final entered? when !entered.isCompleted) {
+      entered.complete();
+    }
     if (answerGate != null) return answerGate!.future;
     return RTCSessionDescription('v=0', 'answer');
   }
@@ -71,12 +77,18 @@ final class _Peer extends Fake implements RTCPeerConnection {
   @override
   Future<void> setLocalDescription(RTCSessionDescription description) async {
     setLocalCalled = true;
+    if (localDescEntered case final entered? when !entered.isCompleted) {
+      entered.complete();
+    }
     await localDescGate?.future;
   }
 
   @override
   Future<void> addCandidate(RTCIceCandidate candidate) async {
     candidatesAdded++;
+    if (candidateEntered case final entered? when !entered.isCompleted) {
+      entered.complete();
+    }
     await candidateGate?.future;
   }
 
@@ -210,14 +222,16 @@ void main() {
           'sdp': {'type': 'offer', 'sdp': 'v=0'},
         })}',
       );
-      await pumpEventQueue();
       return (rtc: rtc, peer: peer, sent: sent, server: server);
     }
 
     test('awaits createAnswer and skips setLocalDescription/send', () async {
-      final peer = _Peer()..answerGate = Completer<RTCSessionDescription>();
+      final peer = _Peer()
+        ..answerGate = Completer<RTCSessionDescription>()
+        ..answerEntered = Completer<void>();
       final fixture = await openWithPeer(peer);
       addTearDown(() => fixture.server.close(force: true));
+      await peer.answerEntered!.future.timeout(const Duration(seconds: 5));
       final closing = fixture.rtc.close();
       await pumpEventQueue();
       expect(peer.disposed, isFalse);
@@ -230,9 +244,12 @@ void main() {
     });
 
     test('awaits setLocalDescription and skips send/candidates', () async {
-      final peer = _Peer()..localDescGate = Completer<void>();
+      final peer = _Peer()
+        ..localDescGate = Completer<void>()
+        ..localDescEntered = Completer<void>();
       final fixture = await openWithPeer(peer);
       addTearDown(() => fixture.server.close(force: true));
+      await peer.localDescEntered!.future.timeout(const Duration(seconds: 5));
       final closing = fixture.rtc.close();
       await pumpEventQueue();
       expect(peer.disposed, isFalse);
@@ -244,9 +261,12 @@ void main() {
     });
 
     test('awaits in-flight addCandidate and skips remaining', () async {
-      final peer = _Peer()..candidateGate = Completer<void>();
+      final peer = _Peer()
+        ..candidateGate = Completer<void>()
+        ..candidateEntered = Completer<void>();
       final fixture = await openWithPeer(peer);
       addTearDown(() => fixture.server.close(force: true));
+      await peer.candidateEntered!.future.timeout(const Duration(seconds: 5));
       final closing = fixture.rtc.close();
       await pumpEventQueue();
       expect(peer.disposed, isFalse);

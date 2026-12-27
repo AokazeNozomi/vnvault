@@ -46,6 +46,7 @@ const guides = {
   packaging: 'tool/package-desktop.md',
   streaming: 'apps/stream_probe/README.md',
   playback: 'packages/gstreamer_flutter/README.md',
+  testing: 'docs/testing.md',
 };
 const targets = new Map(Object.entries(guides).map(([slug, path]) => [path, '/generated/' + slug + '/']));
 targets.set('docs/extensions/index.schema.json', '/index.schema.json');

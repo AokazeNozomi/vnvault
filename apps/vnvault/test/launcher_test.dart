@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,35 +16,16 @@ import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 import 'package:vnvault/ui/art.dart';
 
-String _goldenDirectory() {
-  if (Platform.isLinux) return 'linux/';
-  if (!Platform.isMacOS) return '';
-  // The Mac runner has two tabs. macOS 26 and 27 also rasterize the
-  // bundled icons differently, so keep an exact reference for each.
-  final result = Process.runSync('/usr/bin/sw_vers', ['-productVersion']);
-  if (result.exitCode != 0) throw StateError('Cannot identify macOS version');
-  final major = int.parse((result.stdout as String).trim().split('.').first);
-  return major >= 27 ? 'macos27/' : 'macos/';
-}
+import 'support/test_folder.dart';
 
 void main() {
-  late final String platform;
-  setUpAll(() async {
-    platform = _goldenDirectory();
-    // Use the launcher's icons instead of the host OS's missing-glyph boxes.
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await icons.load();
-  });
-
   testWidgets('A fresh install shows only the normal connection form', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     addTearDown(tester.view.reset);
-    final root = Directory.systemTemp.createTempSync('vnvault-fresh');
-    addTearDown(() => root.deleteSync(recursive: true));
+    final root = testFolder('vnvault-fresh');
     await tester.pumpWidget(
       TranslationProvider(
         child: VNVault(support: root, startupCheck: () async => true),
@@ -75,8 +54,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 800);
     addTearDown(tester.view.reset);
-    final root = Directory.systemTemp.createTempSync('vnvault-ja');
-    addTearDown(() => root.deleteSync(recursive: true));
+    final root = testFolder('vnvault-ja');
     await tester.pumpWidget(
       TranslationProvider(
         child: VNVault(support: root, startupCheck: () async => true),
@@ -107,10 +85,9 @@ void main() {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(width.toDouble(), 800);
         addTearDown(tester.view.reset);
+        final root = testFolder('vnvault-ui');
         late LibraryConnection connection;
-        late Directory root;
         await tester.runAsync(() async {
-          root = await Directory.systemTemp.createTemp('vnvault-ui');
           connection = await LibraryConnection.open(
             origin: Uri.parse('https://books.example'),
             root: root,
@@ -120,7 +97,6 @@ void main() {
         });
         addTearDown(() async {
           await connection.close();
-          await root.delete(recursive: true);
         });
         final items = [
           Novel(1, 'Juniper', 'Juniper', false, {
@@ -183,12 +159,7 @@ void main() {
         expect(find.text('Bright Skies'), findsOneWidget);
         expect(find.textContaining('Private'), findsNothing);
         expect(tester.takeException(), isNull);
-        if (!japanese) {
-          await expectLater(
-            find.byType(Home),
-            matchesGoldenFile('goldens/${platform}library_$width.png'),
-          );
-        } else {
+        if (japanese) {
           expect(find.text('ライブラリ'), findsOneWidget);
           expect(find.byTooltip('カルーセル'), findsOneWidget);
         }

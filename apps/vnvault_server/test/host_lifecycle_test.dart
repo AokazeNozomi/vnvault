@@ -10,6 +10,7 @@ import 'package:vnvault_server/src/play/broker.dart';
 
 import '../../vnvault_host/test/support/managed_child.dart';
 import '../../vnvault_host/test/support/save_ledger.dart';
+import 'support/test_folder.dart';
 
 /// Exercise the real agent, broker, save client and process supervisor.
 /// Only the Selkies control plane, RPC routing and durable ledger are fixtures.
@@ -176,8 +177,7 @@ final class _Fixture {
 void main() {
   test('unconfigured games never touch the display on boot or exit', () async {
     final fixture = _Fixture();
-    final root = await Directory.systemTemp.createTemp('host-unconfigured-');
-    addTearDown(() => root.delete(recursive: true));
+    final root = testFolder('host-unconfigured-');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     server.listen(fixture.handle);
@@ -192,8 +192,7 @@ void main() {
   for (final child in ['agent_watchdog', 'game_supervisor']) {
     test('failed $child cannot turn close into a false success', () async {
       final fixture = _Fixture();
-      final root = await Directory.systemTemp.createTemp('host-failure-');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('host-failure-');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen(fixture.handle);
@@ -256,8 +255,7 @@ void main() {
   ]) {
     test('viewer loss and $failure preserve hosted progress', () async {
       final fixture = _Fixture();
-      final root = await Directory.systemTemp.createTemp('host-lifecycle-');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('host-lifecycle-');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen(fixture.handle);

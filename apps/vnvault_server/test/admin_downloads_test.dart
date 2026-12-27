@@ -20,6 +20,8 @@ import 'package:vnvault_server/src/extensions/runner.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
+import 'support/test_folder.dart';
+
 class _FakeSession implements Session {
   @override
   Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
@@ -194,15 +196,11 @@ void main() {
     }
 
     setUp(() async {
-      final temp = await Directory.systemTemp.createTemp('vnvault-inbox-');
+      final temp = testFolder('vnvault-inbox-');
       root = Directory(await temp.resolveSymbolicLinks());
       library = await Directory('${root.path}/library').create();
       destination = await Directory('${root.path}/inbox').create();
       inbox = StoreInbox(destination, library);
-    });
-
-    tearDown(() async {
-      await root.delete(recursive: true);
     });
 
     Future<List<Map<String, Object>>> items() async =>
@@ -729,9 +727,10 @@ void main() {
           }),
         );
         expect(lookedUp, ['managed/WarmGame']);
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        await catalog.flushDigestCache();
-        expect(await cacheFile.exists(), isTrue);
+        await until(() async {
+          await catalog.flushDigestCache();
+          return cacheFile.existsSync();
+        }, reason: 'Digest cache should persist after promoteStaged');
         expect(
           await cacheFile.readAsString(),
           contains('"managed/WarmGame/game.exe"'),

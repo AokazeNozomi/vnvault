@@ -1,10 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault/ui/glass_controls.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
+
+import 'support/test_folder.dart';
 
 void main() {
   for (final size in [const Size(402, 874), const Size(1376, 1032)]) {
@@ -14,8 +14,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
-        final root = Directory.systemTemp.createTempSync('vnvault-layout-');
-        addTearDown(() => root.deleteSync(recursive: true));
+        final root = testFolder('vnvault-layout-');
         await tester.pumpWidget(
           TranslationProvider(
             child: VNVault(support: root, startupCheck: () async => true),

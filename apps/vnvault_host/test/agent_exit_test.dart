@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   test('lost response reader stops the game during resume', () async {
     final worker = await Process.start(Platform.resolvedExecutable, [
@@ -35,8 +37,7 @@ void main() {
   });
 
   test('abrupt host exit also terminates the detached game tree', () async {
-    final root = await Directory.systemTemp.createTemp('vnvault-exit-');
-    addTearDown(() => root.delete(recursive: true));
+    final root = testFolder('vnvault-exit-');
     final display = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => display.close(force: true));
     var connected = false;
@@ -94,23 +95,28 @@ wait
     });
     host.stdin.writeln('attach');
     final child = File('${root.path}/child');
-    Future<void> until(bool Function() predicate) async {
-      for (var i = 0; i < 500; i++) {
-        if (predicate()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      throw TimeoutException('Timed out waiting for supervised processes');
-    }
-
-    await until(() => child.existsSync() && child.lengthSync() > 0);
+    final leader = File('${root.path}/leader');
+    await until(
+      () =>
+          child.existsSync() &&
+          child.lengthSync() > 0 &&
+          leader.existsSync() &&
+          leader.lengthSync() > 0,
+      timeout: const Duration(seconds: 10),
+      interval: const Duration(milliseconds: 20),
+      reason: 'Timed out waiting for supervised processes',
+    );
     final processes = [
-      for (final name in ['leader', 'child'])
-        int.parse(File('${root.path}/$name').readAsStringSync().trim()),
+      for (final file in [leader, child])
+        int.parse(file.readAsStringSync().trim()),
     ];
     expect(host.kill(ProcessSignal.sigkill), isTrue);
     await host.exitCode;
     await until(
       () => processes.every((id) => !Directory('/proc/$id').existsSync()),
+      timeout: const Duration(seconds: 10),
+      interval: const Duration(milliseconds: 20),
+      reason: 'Timed out waiting for supervised processes to exit',
     );
     expect(Directory('/proc/${witness.pid}').existsSync(), isTrue);
   });

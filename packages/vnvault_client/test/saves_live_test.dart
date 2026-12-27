@@ -7,14 +7,14 @@ import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
 import 'support/api_key_provider.dart';
+import 'support/test_folder.dart';
 
 /// Only run in the isolated smoke environment with a disposable game 1.
 void main() {
   test(
     'PostgreSQL arbitrates concurrent commits and restores both branches',
     () async {
-      final temp = await Directory.systemTemp.createTemp('save-rpc-');
-      addTearDown(() => temp.delete(recursive: true));
+      final temp = testFolder('save-rpc-');
       final client = Client('http://127.0.0.1:8080/')
         ..authKeyProvider = const EnvApiKeyProvider();
       addTearDown(client.close);

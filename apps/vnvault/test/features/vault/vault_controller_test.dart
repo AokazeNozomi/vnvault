@@ -10,6 +10,7 @@ import 'package:vnvault/features/vault/sleep_watch.dart';
 import 'package:vnvault/features/vault/vault_controller.dart';
 
 import '../../support/fakes.dart';
+import '../../support/test_folder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,7 +23,7 @@ void main() {
   late VaultController vault;
 
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-');
+    temp = testFolder('vnvault-');
     disk = DiskVaultStorage(temp);
     runtime = GameRuntime(
       private: true,
@@ -45,7 +46,6 @@ void main() {
     disk.busy = false;
     await vault.lock();
     vault.dispose();
-    await temp.delete(recursive: true);
   });
 
   group('sleep protection before mount', () {

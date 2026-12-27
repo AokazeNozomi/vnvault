@@ -15,6 +15,8 @@ import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault_client/saves.dart' show SaveRecoveryRequired;
 
+import 'support/test_folder.dart';
+
 const _key = 'HKEY_CURRENT_USER/Software/Studio/Example';
 const _manifest =
     '''
@@ -78,11 +80,10 @@ Future<Launcher> _open(Directory root, {bool private = false}) async {
 void main() {
   late Directory root;
   setUp(() {
-    root = Directory.systemTemp.createTempSync('vnvault-save-locations-');
+    root = testFolder('vnvault-save-locations-');
     // macOS exposes its temporary folder through the /var symlink. Use
     // the physical fixture path for manifests that reject linked ancestors.
     if (Platform.isMacOS) root = Directory(root.resolveSymbolicLinksSync());
-    addTearDown(() => root.deleteSync(recursive: true));
   });
 
   for (final version in [1, 2]) {

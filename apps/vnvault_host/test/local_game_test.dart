@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   test('failed spawn is distinguishable from a worker crash', () async {
     final result = await Process.run(Platform.resolvedExecutable, [
@@ -20,8 +22,7 @@ void main() {
 
   for (final end in ['stop', 'eof', 'natural']) {
     test('local worker waits for the detached game until $end', () async {
-      final root = await Directory.systemTemp.createTemp('vnvault-local-');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('vnvault-local-');
       final marker = File('${root.path}/pid');
       final boot = File('${root.path}/bootstrap');
       final worker = await Process.start(
@@ -57,13 +58,20 @@ echo stopped
       });
       expect(await events.moveNext(), isTrue);
       expect(events.current, 'ready');
-      for (var i = 0; i < 200 && !marker.existsSync(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await until(
+        () =>
+            marker.existsSync() &&
+            marker.lengthSync() > 0 &&
+            boot.existsSync() &&
+            boot.lengthSync() > 0,
+        reason: 'Detached game and bootstrap markers should appear',
+      );
       final child = int.parse(marker.readAsStringSync().trim());
       final leader = int.parse(boot.readAsStringSync().trim());
-      expect(Directory('/proc/$leader').existsSync(), isFalse);
+      await until(
+        () => !Directory('/proc/$leader').existsSync(),
+        reason: 'Bootstrap leader should exit',
+      );
       expect(Directory('/proc/$child').existsSync(), isTrue);
       switch (end) {
         case 'stop':

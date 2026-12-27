@@ -7,6 +7,7 @@ import 'package:vnvault/features/launcher/windows_job.dart';
 import 'package:vnvault/features/vault/vault_controller.dart';
 
 import '../../support/fakes.dart';
+import '../../support/test_folder.dart';
 
 // Exercise a bootstrapper which exits, leaving an orphaned game in its own
 // session with no current directory or open files inside the mount.
@@ -52,7 +53,7 @@ void main() {
   late VaultController vault;
 
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-runtime-');
+    temp = testFolder('vnvault-runtime-');
     disk = DiskVaultStorage(temp);
     runtime = GameRuntime(
       private: true,
@@ -72,21 +73,6 @@ void main() {
   tearDown(() async {
     await vault.lock();
     vault.dispose();
-    for (var attempt = 0; ; attempt++) {
-      try {
-        await temp.delete(recursive: true);
-        break;
-      } on FileSystemException catch (error) {
-        // On Windows, handles held briefly by the system scanner can outlive
-        // a terminated process. Never suppress a persistent sharing violation.
-        if (!Platform.isWindows ||
-            error.osError?.errorCode != 32 ||
-            attempt >= 20) {
-          rethrow;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-    }
   });
 
   test(
@@ -146,7 +132,6 @@ void main() {
       '127.0.0.1',
     ]);
     addTearDown(game.stop);
-    await Future<void>.delayed(const Duration(milliseconds: 300));
     await game.stop();
     expect(await game.exitCode, 1);
     await game.stop();
@@ -274,11 +259,12 @@ void main() {
           profile: const _HelperProfile(),
         );
         final ready = File(p.join(install.path, 'ready'));
-        for (var i = 0; i < 100 && !await ready.exists(); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-        expect(await ready.exists(), isTrue);
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await until(
+          ready.exists,
+          timeout: const Duration(seconds: 5),
+          interval: const Duration(milliseconds: 50),
+          reason: 'Orphaned game fixture did not become ready',
+        );
         expect(runtime.running, isTrue);
         await vault.lock();
         expect(await File(p.join(install.path, 'stopped')).exists(), isTrue);
@@ -313,8 +299,7 @@ void main() {
   test('private profile paths must not follow a link', () async {
     final install = await Directory(p.join(temp.path, 'game')).create();
     await File(p.join(install.path, 'game.exe')).create();
-    final target = await Directory.systemTemp.createTemp('vnvault-other-');
-    addTearDown(() => target.delete(recursive: true));
+    final target = testFolder('vnvault-other-');
     final prefix = await Directory(p.join(temp.path, 'prefix')).create();
     final link = Platform.isWindows
         ? p.join(prefix.path, 'profile')

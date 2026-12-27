@@ -7,6 +7,8 @@ import 'package:vnvault/app/session_coordinator.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
 
+import 'support/test_folder.dart';
+
 class _BusyRuntime extends GameRuntime {
   _BusyRuntime() : super(private: true);
   int attempts = 0;
@@ -20,9 +22,8 @@ class _BusyRuntime extends GameRuntime {
 void main() {
   late Directory temp;
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-connection-');
+    temp = testFolder('vnvault-connection-');
   });
-  tearDown(() => temp.delete(recursive: true));
 
   test('panic interrupts the live authentication request', () async {
     final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

@@ -8,13 +8,7 @@ import 'package:test/test.dart';
 import 'package:vnvault_host/linux_game.dart';
 import 'package:vnvault_host/src/linux_proc.dart';
 
-Future<void> _waitFor(bool Function() condition) async {
-  for (var i = 0; i < 300; i++) {
-    if (condition()) return;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  throw TimeoutException('Timed out waiting for the fixture');
-}
+import 'support/test_folder.dart';
 
 String? _state(int id) {
   final stat = readProcessStat('/proc/$id');
@@ -35,7 +29,10 @@ void main() {
             await spawned.exitCode.timeout(const Duration(seconds: 8));
           });
           signal(ProcessSignal.sigstop);
-          await _waitFor(() => _state(spawned.supervisorPid) == 'T');
+          await until(
+            () => _state(spawned.supervisorPid) == 'T',
+            timeout: const Duration(seconds: 3),
+          );
           throw StateError('Interrupted registration');
         },
       ),
@@ -59,7 +56,7 @@ void main() {
     late LinuxGame game;
 
     setUp(() async {
-      root = await Directory.systemTemp.createTemp('vnvault-process-');
+      root = testFolder('vnvault-process-');
       child = File('${root.path}/helper.pid');
       tick = File('${root.path}/clock');
       addTearDown(() async {
@@ -72,7 +69,6 @@ void main() {
             Process.killPid(id, ProcessSignal.sigkill);
           }
         }
-        await root.delete(recursive: true);
       });
       // This helper starts a second session, outlives a short-lived launcher,
       // and ignores TERM. Neither a process-group signal nor a leader-only
@@ -98,7 +94,10 @@ while [ ! -e done ]; do sleep .025; done
       addTearDown(game.stop);
       expect(child.existsSync(), isFalse);
       await game.resume();
-      await _waitFor(() => tick.existsSync() && tick.lengthSync() >= 2);
+      await until(
+        () => tick.existsSync() && tick.lengthSync() >= 2,
+        timeout: const Duration(seconds: 3),
+      );
     });
 
     test('pause and resume include helpers in a different session', () async {
@@ -110,7 +109,10 @@ while [ ! -e done ]; do sleep .025; done
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(tick.lengthSync(), mark);
       await game.resume();
-      await _waitFor(() => tick.lengthSync() > mark);
+      await until(
+        () => tick.lengthSync() > mark,
+        timeout: const Duration(seconds: 3),
+      );
       await game.suspend();
       await game.stop();
       expect(_state(game.id), isNull);

@@ -11,13 +11,14 @@ import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   late Directory temp;
   late Uri origin;
   late List<String> calls;
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('vnvault-identity-');
-    addTearDown(() => temp.delete(recursive: true));
+    temp = testFolder('vnvault-identity-');
     calls = [];
     final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => api.close(force: true));

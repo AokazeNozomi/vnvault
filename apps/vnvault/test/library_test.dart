@@ -11,6 +11,8 @@ import 'package:vnvault/features/library/library_model.dart';
 import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 
+import 'support/test_folder.dart';
+
 void main() {
   test('alternate titles retain only distinct nonempty provider names', () {
     final novel = Novel(2, 'Tide', 'tide', false, {
@@ -205,8 +207,7 @@ void main() {
   test(
     'migrating the work queue preserves the old pause reason and patch',
     () async {
-      final root = await Directory.systemTemp.createTemp('vnvault-upgrade-');
-      addTearDown(() => root.delete(recursive: true));
+      final root = testFolder('vnvault-upgrade-');
       final file = File(p.join(root.path, 'work.sqlite'));
       final previous = WorkDatabase(file);
       await previous.customStatement('DROP TABLE downloads');
@@ -234,8 +235,7 @@ void main() {
     },
   );
   test('Preferences, metadata and paused work survive offline restarts and stay isolated by account', () async {
-    final root = await Directory.systemTemp.createTemp('vnvault-catalog');
-    addTearDown(() => root.delete(recursive: true));
+    final root = testFolder('vnvault-catalog');
     Future<LibrarySession> open(String account) => openLibrarySession(
       origin: Uri.parse('https://library.example'),
       root: root,
