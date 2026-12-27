@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
-import 'package:vnvault_server/src/extensions/transport.dart';
+import 'package:vnvault_client/validation.dart';
+import 'package:vnvault_server/src/extensions/domain/types.dart';
+import 'package:vnvault_server/src/extensions/runtime/provider_transport.dart';
 
 import 'support/test_folder.dart';
 
@@ -239,9 +241,19 @@ void main() {
         ],
       ]) {
         calls.clear();
+        final isOversize =
+            responses.length == 1 && responses.first.contentLength > (32 << 30);
         await expectLater(
           fixture(responses, () => server.download(url, hash, temp)),
-          throwsStateError,
+          isOversize
+              ? throwsA(
+                  isA<DownloadFailureException>().having(
+                    (e) => e.reason,
+                    'reason',
+                    DownloadFailureReason.quotaExceeded,
+                  ),
+                )
+              : throwsStateError,
         );
         expect(calls, hasLength(responses.length));
         expect(await temp.list().toList(), isEmpty);

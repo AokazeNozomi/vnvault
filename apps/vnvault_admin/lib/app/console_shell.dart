@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/operations.dart';
 import '../core/translations.g.dart';
 import '../features/extensions/extensions_controller.dart';
 import '../features/extensions/extensions_view.dart';
@@ -8,39 +9,16 @@ import '../features/keys/keys_controller.dart';
 import '../features/keys/keys_view.dart';
 import '../features/library/library_controller.dart';
 import '../features/library/library_view.dart';
+import '../features/library/metadata_lookup_dialog.dart';
 import '../features/overview/overview_controller.dart';
 import '../features/overview/overview_view.dart';
 import '../features/storage/storage_controller.dart';
 import '../features/storage/storage_view.dart';
 import '../features/stores/stores_controller.dart';
 import '../features/stores/stores_view.dart';
-import 'ui/admin_chrome.dart';
-import 'ui/admin_dialogs.dart';
-
-enum Section {
-  overview(Icons.space_dashboard_outlined),
-  library(Icons.library_books_outlined),
-  extensions(Icons.extension_outlined),
-  stores(Icons.storefront_outlined),
-  sessions(Icons.desktop_windows_outlined),
-  jobs(Icons.pending_actions_outlined),
-  storage(Icons.storage_outlined),
-  keys(Icons.vpn_key_outlined);
-
-  const Section(this.icon);
-  final IconData icon;
-
-  String get label => switch (this) {
-    overview => t.common.overview,
-    library => t.common.library,
-    extensions => t.common.extensions,
-    stores => t.common.stores,
-    sessions => t.common.sessions,
-    jobs => t.common.jobs,
-    storage => t.common.storage,
-    keys => t.common.keys,
-  };
-}
+import '../ui/admin_chrome.dart';
+import '../ui/admin_dialogs.dart';
+import '../ui/error_reason.dart';
 
 class ConsoleShell extends ConsumerStatefulWidget {
   const ConsoleShell({required this.username, required this.logout, super.key});
@@ -196,7 +174,16 @@ class _ConsoleShellState extends ConsumerState<ConsoleShell> {
                           child: switch (selected) {
                             Section.library => const LibraryView(),
                             Section.keys => const KeyView(),
-                            Section.extensions => const ExtensionView(),
+                            Section.extensions => ExtensionView(
+                              onLookupMetadata: (dialogContext, extension) =>
+                                  showDialog<void>(
+                                    context: dialogContext,
+                                    builder: (_) => MetadataLookupDialog(
+                                      provider: extension.id,
+                                      name: extension.name,
+                                    ),
+                                  ),
+                            ),
                             Section.stores => const StoreView(),
                             Section.storage => const StorageView(),
                             Section.overview => OverviewView(

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:gamepads/gamepads.dart';
 
+import '../core/platform.dart';
+
 /// A Steam Input keyboard layout already drives Flutter's normal shortcuts.
 /// Accept only one source of launcher navigation for each session.
 bool nativeNavigationFor(Map<String, String> environment) =>
@@ -16,9 +18,7 @@ bool nativeNavigationFor(Map<String, String> environment) =>
             !environment.containsKey('SteamGameId'),
     };
 
-final useNativeGamepad =
-    (Platform.isWindows || Platform.isLinux) &&
-    nativeNavigationFor(Platform.environment);
+final useNativeGamepad = isDesktop && nativeNavigationFor(Platform.environment);
 
 /// Inside a player, the stream receives the controller directly. Only the
 /// launcher's detach shortcut stays active, including during decoder startup.

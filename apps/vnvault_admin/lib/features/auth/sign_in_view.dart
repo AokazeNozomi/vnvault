@@ -1,12 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/admin_client.dart';
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
-import '../../core/admin_models.dart';
 import '../../core/translations.g.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/error_reason.dart';
+import 'admin_client.dart';
 import 'auth_controller.dart';
+import 'auth_model.dart';
 
 final _validSetupUsername = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
 

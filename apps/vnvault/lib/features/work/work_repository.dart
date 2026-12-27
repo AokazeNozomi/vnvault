@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -6,24 +5,10 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../connections/connection_controller.dart';
-
 part 'work_repository.g.dart';
 
 @Riverpod(keepAlive: true)
-WorkDatabase workDatabase(Ref ref) {
-  final connection = ref.watch(connectionProvider);
-  final db = WorkDatabase.forHome(
-    connection.home,
-    inMemory: connection.inMemory,
-  );
-  Future<void>? closing;
-  Future<void> close() => closing ??= db.close();
-
-  connection.registerCleanup(close);
-  ref.onDispose(() => unawaited(close()));
-  return db;
-}
+WorkDatabase workDatabase(Ref ref) => throw StateError('No server selected');
 
 class Downloads extends Table {
   IntColumn get entry => integer()();

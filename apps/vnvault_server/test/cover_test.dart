@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:serverpod/serverpod.dart' show Session;
 import 'package:test/test.dart';
-import 'package:vnvault_server/src/extensions/transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/provider_transport.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/library/cover.dart';
 
@@ -153,25 +153,66 @@ void main() {
   );
 
   test(
-    'previewCover returns existing cover version for optimistic locking',
+    'CoverService.preview returns existing cover version and propagates standardOnly',
     () async {
-      final result = await reviewCover(
-        _FakeSession(),
-        'previewCover',
-        {'id': 1, 'game': '11', 'index': 0},
+      bool? seenStandardOnly;
+      final service = CoverService(
         findEntry: (_, id) async => LibraryEntry(
           id: id,
           folder: 'Game',
           executable: 'game.exe',
           title: 'Game',
         ),
-        readOldCover: (_, _) async => {'version': 'nonce-abc123'},
+        readExistingCover: (_, _, {transaction, standardOnly}) async {
+          seenStandardOnly = standardOnly;
+          return {'version': 'nonce-abc123'};
+        },
         coverReview: review,
         standardOnlyOverride: true,
       );
+      final result = await service.preview(
+        _FakeSession(),
+        id: 1,
+        game: '11',
+        index: 0,
+      );
+      expect(seenStandardOnly, isTrue);
       expect(result['version'], 'nonce-abc123');
       expect(result['standardOnly'], isTrue);
       expect(result['bytes'], 'BwgJ');
+
+      // When coverReview is provided alone, inherit its standardOnly policy.
+      final unrestrictedReview = CoverReview(
+        transport: images,
+        standardOnly: false,
+        lookup: (id) async => {
+          'id': id,
+          'artwork': [
+            {'sexual': 0, 'thumbnail': thumb, 'violence': null},
+          ],
+        },
+      );
+      final unrestrictedService = CoverService(
+        findEntry: (_, id) async => LibraryEntry(
+          id: id,
+          folder: 'Game',
+          executable: 'game.exe',
+          title: 'Game',
+        ),
+        readExistingCover: (_, _, {transaction, standardOnly}) async {
+          seenStandardOnly = standardOnly;
+          return null;
+        },
+        coverReview: unrestrictedReview,
+      );
+      final unrestrictedResult = await unrestrictedService.preview(
+        _FakeSession(),
+        id: 1,
+        game: '11',
+        index: 0,
+      );
+      expect(seenStandardOnly, isFalse);
+      expect(unrestrictedResult['standardOnly'], isFalse);
     },
   );
 }

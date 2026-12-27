@@ -6,6 +6,7 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  path: ^1.9.1
   vnvault_client: ^0.1.0
 
 dev_dependencies:

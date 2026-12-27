@@ -2,9 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'linux_proc.dart';
-
-export 'linux_proc.dart' show childSignal;
+import 'linux_process.dart';
 
 /// Run in a dedicated process that can never own unrelated applications.
 /// A double-forked helper is reparented here even if it has called setsid().

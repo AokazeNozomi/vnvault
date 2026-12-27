@@ -2,9 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/validation.dart';
 
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
 import '../../core/translations.g.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/admin_dialogs.dart';
 import 'library_controller.dart';
 import 'title_details_dialog.dart';
 
@@ -96,14 +96,16 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                   icon: Icons.book_outlined,
                   subtitle: '${entry.folder} / ${entry.executable}',
                   actions: [
-                    OutlinedButton.icon(
-                      onPressed: () => showDialog<void>(
-                        context: context,
-                        builder: (_) => TitleDetailsDialog(entry),
+                    if (entry.id != null)
+                      OutlinedButton.icon(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) =>
+                              TitleDetailsDialog(entry, entryId: entry.id!),
+                        ),
+                        icon: const Icon(Icons.tune, size: 18),
+                        label: Text(text.manage),
                       ),
-                      icon: const Icon(Icons.tune, size: 18),
-                      label: Text(text.manage),
-                    ),
                   ],
                 ),
               const Divider(),

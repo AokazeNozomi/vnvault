@@ -133,66 +133,6 @@ class Endpoints extends _is.EndpointDispatch {
               (endpoints['extension'] as _if6jbfdb.ExtensionEndpoint)
                   .repository(session, params['url']),
         ),
-        'install': _is.MethodConnector(
-          name: 'install',
-          params: {
-            'url': _is.ParameterDescription(
-              name: 'url',
-              type: _is.getType<String>(),
-              nullable: false,
-            ),
-            'id': _is.ParameterDescription(
-              name: 'id',
-              type: _is.getType<String>(),
-              nullable: false,
-            ),
-          },
-          call: (_is.Session session, Map<String, dynamic> params) async =>
-              (endpoints['extension'] as _if6jbfdb.ExtensionEndpoint).install(
-                session,
-                params['url'],
-                params['id'],
-              ),
-        ),
-        'configure': _is.MethodConnector(
-          name: 'configure',
-          params: {
-            'id': _is.ParameterDescription(
-              name: 'id',
-              type: _is.getType<String>(),
-              nullable: false,
-            ),
-            'action': _is.ParameterDescription(
-              name: 'action',
-              type: _is.getType<String>(),
-              nullable: false,
-            ),
-          },
-          call: (_is.Session session, Map<String, dynamic> params) async =>
-              (endpoints['extension'] as _if6jbfdb.ExtensionEndpoint).configure(
-                session,
-                params['id'],
-                params['action'],
-              ),
-        ),
-        'credential': _is.MethodConnector(
-          name: 'credential',
-          params: {
-            'id': _is.ParameterDescription(
-              name: 'id',
-              type: _is.getType<String>(),
-              nullable: false,
-            ),
-            'credential': _is.ParameterDescription(
-              name: 'credential',
-              type: _is.getType<String>(),
-              nullable: false,
-            ),
-          },
-          call: (_is.Session session, Map<String, dynamic> params) async =>
-              (endpoints['extension'] as _if6jbfdb.ExtensionEndpoint)
-                  .credential(session, params['id'], params['credential']),
-        ),
         'invoke': _is.MethodConnector(
           name: 'invoke',
           params: {

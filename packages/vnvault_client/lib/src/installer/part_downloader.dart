@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../../validation.dart';
 import 'build_manifest.dart';
+import 'install_session.dart';
 import 'install_storage.dart';
 
 /// Resumable, hash-verified single-part downloader with bounded retry handling.
@@ -17,13 +18,10 @@ final class PartDownloader {
   final Future<String?> Function() authorization;
 
   Future<void> fetch(
-    HttpClient client,
-    String version,
+    InstallSession session,
     int index,
     BuildPart part,
     File cache,
-    void Function() check,
-    void Function(int) progress,
   ) async {
     final origin = validateSecureOrigin(webBase);
     final url = origin.replace(
@@ -32,7 +30,7 @@ final class PartDownloader {
         'api',
         'v1',
         'files',
-        version,
+        session.version,
         '$index',
       ],
     );
@@ -43,7 +41,7 @@ final class PartDownloader {
     }
     var retries = 0;
     while (true) {
-      check();
+      session.checkCancelled();
       await storage.guardPath(cache.parent, cache.path);
       var start = await cache.exists() ? await cache.length() : 0;
       if (start >= part.size) {
@@ -55,7 +53,7 @@ final class PartDownloader {
         throw StateError('Credentials required');
       }
       await storage.guardPath(cache.parent, cache.path);
-      final request = await client.getUrl(url);
+      final request = await session.client.getUrl(url);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.authorizationHeader, credential);
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
@@ -75,7 +73,7 @@ final class PartDownloader {
         }
         await response.timeout(const Duration(seconds: 30)).drain<void>();
         for (var i = 0; i < seconds; i++) {
-          check();
+          session.checkCancelled();
           await Future<void>.delayed(const Duration(seconds: 1));
         }
         continue;
@@ -100,12 +98,12 @@ final class PartDownloader {
       try {
         await sink.addStream(
           response.timeout(const Duration(seconds: 30)).map((chunk) {
-            check();
+            session.checkCancelled();
             if (chunk.length > part.size - received) {
               throw const HttpException('Exceeded file size');
             }
             received += chunk.length;
-            progress(received);
+            session.reportPartProgress(received);
             return chunk;
           }),
         );
@@ -114,7 +112,7 @@ final class PartDownloader {
       }
       if (received != part.size) throw const HttpException('Incomplete file');
       await storage.guardPath(cache.parent, cache.path);
-      if (await isVerifiedPart(cache, part, check)) return;
+      if (await isVerifiedPart(cache, part, session.checkCancelled)) return;
       await cache.delete();
       if (start == 0) break;
     }

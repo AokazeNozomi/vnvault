@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:vnvault_client/validation.dart';
 
-import '../extensions/download_failure.dart';
-import '../random_token.dart';
+import '../extensions/domain/types.dart';
+import '../filesystem/build_paths.dart';
+import '../filesystem/random_token.dart';
 
 typedef Purchase = ({
   String store,
@@ -89,7 +90,6 @@ class DownloadQueue {
   final _jobs = <DownloadJob>[];
   bool _running = false;
   static const _limit = 100;
-  static final _store = RegExp(r'^store-[a-z][a-z0-9-]{0,53}$');
 
   Iterable<Map<String, Object>> get jobs =>
       _jobs.reversed.map((j) => j.toJson());
@@ -104,7 +104,7 @@ class DownloadQueue {
     String account = defaultStoreAccountId,
   }) {
     final pending = _jobs.where((j) => !j._result.isCompleted);
-    if (!_store.hasMatch(store) ||
+    if (!storeIdPattern.hasMatch(store) ||
         !isValidStoreAccountId(account) ||
         !isSha256Hex(snapshot) ||
         products.isEmpty ||
@@ -114,7 +114,7 @@ class DownloadQueue {
           (id) =>
               id.trim().isEmpty ||
               id.length > 512 ||
-              id.contains(RegExp(r'[\x00-\x1f\x7f]')),
+              controlCharactersPattern.hasMatch(id),
         )) {
       throw const FormatException('Invalid download selection');
     }

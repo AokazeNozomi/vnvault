@@ -9,7 +9,6 @@ import 'package:vnvault_client/vnvault_client.dart';
 
 import '../../core/origins.dart';
 import '../../core/preferences.dart';
-import '../launcher/runtime.dart';
 import 'artwork_client.dart';
 import 'profile_location.dart';
 
@@ -69,7 +68,6 @@ class LibraryConnection {
   LibraryConnection._(
     this.origin,
     this.home,
-    this.runtime,
     this.preferences,
     this._token,
     this.client,
@@ -78,17 +76,17 @@ class LibraryConnection {
     this.verifyCleanup, {
     required this.private,
     required this.inMemory,
+    this._stopRuntime,
     List<Future<void> Function()> cleanups = const [],
   }) {
     _cleanups.addAll(cleanups);
     if (_token.key.isEmpty) artwork.close();
-    final direct = origin.scheme == 'http' && origin.port == 8080;
     installer = GameInstaller(
       root: Directory(p.join(home.path, 'games')),
       trustedMount: trustedMount,
       verifyStorage: verifyStorage,
       verifyCleanup: verifyCleanup,
-      webBase: direct ? origin.replace(port: 8082) : origin,
+      webBase: _isDirectLocal(origin) ? origin.replace(port: 8082) : origin,
       authorization: () async =>
           await _token.authHeaderValue ?? (throw StateError('Disconnected')),
     );
@@ -105,7 +103,7 @@ class LibraryConnection {
   final Directory? trustedMount;
   final Future<void> Function()? verifyStorage;
   final Future<void> Function()? verifyCleanup;
-  final GameRuntime runtime;
+  final Future<void> Function()? _stopRuntime;
   Preferences preferences;
   final _Token _token;
   final Client client;
@@ -119,30 +117,27 @@ class LibraryConnection {
   final _cleanups = <Future<void> Function()>[];
   final _completedCleanups = <int>{};
 
-  void registerCleanup(Future<void> Function() close) {
-    _cleanups.add(close);
-  }
+  static bool _isDirectLocal(Uri origin) =>
+      origin.scheme == 'http' && origin.port == 8080;
 
-  static Client _rpc(Uri origin, _Token token, Duration timeout) {
-    final direct = origin.scheme == 'http' && origin.port == 8080;
-    return Client(
-      (direct ? origin : origin.resolve('api/rpc/')).toString(),
-      connectionTimeout: timeout,
-      httpClientOverride: _Client(token),
-    )..authKeyProvider = token;
-  }
+  static Client _rpc(Uri origin, _Token token, Duration timeout) => Client(
+    (_isDirectLocal(origin) ? origin : origin.resolve('api/rpc/')).toString(),
+    connectionTimeout: timeout,
+    httpClientOverride: _Client(token),
+  )..authKeyProvider = token;
 
   static Future<LibraryConnection> open({
     required Uri origin,
     required Directory root,
     required String key,
-    required GameRuntime runtime,
     bool private = false,
     bool inMemory = false,
     String account = 'Player',
     ConnectionAttempt? attempt,
     Future<void> Function()? verifyStorage,
     Future<void> Function()? verifyCleanup,
+    Future<void> Function(Directory home)? preparePrivateProfile,
+    Future<void> Function()? stopRuntime,
     ConnectionStoreSetup? prepareStores,
   }) async {
     attempt?._check();
@@ -180,7 +175,6 @@ class LibraryConnection {
       connection = LibraryConnection._(
         safe,
         home,
-        runtime,
         preferences,
         token,
         client,
@@ -189,14 +183,15 @@ class LibraryConnection {
         verifyCleanup,
         private: private,
         inMemory: inMemory,
+        stopRuntime: stopRuntime,
         cleanups: cleanups,
       );
       attempt?._abort = connection._closeClients;
       attempt?._check();
       await verifyStorage?.call();
       attempt?._check();
-      if (private && !inMemory && !runtime.locked) {
-        runtime.usePrivateProfile(home);
+      if (private && !inMemory && preparePrivateProfile != null) {
+        await preparePrivateProfile(home);
       }
       if (owner != null && !inMemory) {
         await location.remember(owner, () => attempt?._check());
@@ -207,8 +202,9 @@ class LibraryConnection {
       if (connection == null) {
         token.key = '';
         client.close();
-        await Future.wait(cleanups.map((close) => close()));
+        await _runCleanupsList(cleanups, <int>{});
       } else {
+        connection.closed = true;
         connection._closeClients();
         await connection._runCleanups();
       }
@@ -262,20 +258,37 @@ class LibraryConnection {
   bool _clientsClosed = false;
   void _closeClients() {
     if (_clientsClosed) return;
-    if (!closed) artwork.close();
+    artwork.close();
     _token.key = '';
     controlClient.close();
     client.close();
     _clientsClosed = true;
   }
 
-  Future<void> _runCleanups() async {
-    for (var i = 0; i < _cleanups.length; i++) {
-      if (_completedCleanups.contains(i)) continue;
-      await _cleanups[i]();
-      _completedCleanups.add(i);
+  static Future<void> _runCleanupsList(
+    List<Future<void> Function()> cleanups,
+    Set<int> completed,
+  ) async {
+    Object? firstError;
+    StackTrace? firstTrace;
+    for (var i = 0; i < cleanups.length; i++) {
+      if (completed.contains(i)) continue;
+      try {
+        await cleanups[i]();
+        completed.add(i);
+      } catch (error, trace) {
+        if (firstError == null) {
+          firstError = error;
+          firstTrace = trace;
+        }
+      }
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError, firstTrace!);
     }
   }
+
+  Future<void> _runCleanups() => _runCleanupsList(_cleanups, _completedCleanups);
 
   Future<void> close() =>
       _closing ??= _close().onError((Object error, StackTrace trace) {
@@ -285,11 +298,11 @@ class LibraryConnection {
       });
 
   Future<void> _close() async {
-    if (!closed) artwork.close();
+    artwork.close();
     closed = true;
     await Future.wait(_leases.keys.toList().map(detach));
     _closeClients();
-    await runtime.stopAll();
+    await _stopRuntime?.call();
     await Future.wait(_pending.toList());
     await _runCleanups();
   }

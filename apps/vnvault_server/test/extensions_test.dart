@@ -5,10 +5,10 @@ import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'package:vnvault_server/src/extensions/download_failure.dart';
+import 'package:vnvault_client/validation.dart';
+import 'package:vnvault_server/src/extensions/domain/types.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
-import 'package:vnvault_server/src/extensions/runner.dart';
-import 'package:vnvault_server/src/extensions/steam_depot.dart';
+import 'package:vnvault_server/src/extensions/stores/steam_depot.dart';
 
 import 'support/extension_fixtures.dart';
 import 'support/test_folder.dart';
@@ -1517,6 +1517,10 @@ void main() {
       };
 
       final synced = await standard.invoke(store, 'refresh', {});
+      expect(
+        seenOwnedUrls.where((url) => !url.contains('input_json')),
+        hasLength(1),
+      );
       expect(
         seenOwnedUrls.any(
           (url) =>

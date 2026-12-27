@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/auth/access.dart';
+import 'package:vnvault_server/src/auth/http_auth.dart';
+import 'package:vnvault_server/src/auth/oidc.dart';
 import 'package:vnvault_server/src/auth/policy.dart';
+import 'package:vnvault_server/src/play/agent_budget.dart';
 
 void main() {
   test('polling a host is independent of NAT and bulk save limits', () {
@@ -104,6 +108,7 @@ void main() {
       'https://books.example/foo',
       'https://books.example/?',
       'https://books.example/#x',
+      r'https://books.example\evil',
     ]) {
       expect(() => canonicalOrigin(bad), throwsStateError, reason: bad);
     }
@@ -244,6 +249,28 @@ void main() {
         }).owner,
         identity.owner,
       );
+      expect(
+        validateClaims(
+          signed,
+          issuer: issuer,
+          client: 'client',
+          nonce: 'expected',
+          accessToken: null,
+          now: 1000,
+        ).owner,
+        identity.owner,
+      );
+      expect(
+        () => validateClaims(
+          {...signed, 'at_hash': atHash},
+          issuer: issuer,
+          client: 'client',
+          nonce: 'expected',
+          accessToken: null,
+          now: 1000,
+        ),
+        throwsFormatException,
+      );
       for (final changes in <Map<String, Object?>>[
         {'iss': 'https://other.example'},
         {'sub': ''},
@@ -322,5 +349,37 @@ void main() {
       await slow.logout(discoveryTimeout: const Duration(milliseconds: 20)),
       isNull,
     );
+  });
+
+  test('OIDC coalesces concurrent discovery and JWKS fetches', () async {
+    const env = {
+      'OIDC_ISSUER': 'https://issuer.example',
+      'OIDC_CLIENT_ID': 'fixture',
+      'OIDC_CLIENT_SECRET': 'secret',
+    };
+    var discoveryCalls = 0;
+    final discoveryGate = Completer<void>();
+    final oidc = Oidc(
+      env,
+      Uri.parse('https://books.example'),
+      fetchJson: (url, {form}) async {
+        discoveryCalls++;
+        await discoveryGate.future;
+        return {
+          'issuer': 'https://issuer.example',
+          'authorization_endpoint': 'https://issuer.example/authorize',
+          'token_endpoint': 'https://issuer.example/token',
+          'jwks_uri': 'https://issuer.example/jwks',
+          'end_session_endpoint': 'https://issuer.example/logout',
+        };
+      },
+    );
+    final first = oidc.logout();
+    final second = oidc.logout();
+    discoveryGate.complete();
+    final results = await Future.wait([first, second]);
+    expect(discoveryCalls, 1);
+    expect(results.first?.path, '/logout');
+    expect(results.last?.path, '/logout');
   });
 }

@@ -64,7 +64,7 @@ final class StoreProvider
   }
 }
 
-String _$storeHash() => r'59cf50d690a43704446ba8276436f2f8efacdaaa';
+String _$storeHash() => r'b95d1a11b7517e3036233aab03c8646d358ab571';
 
 final class StoreFamily extends $Family
     with
@@ -120,7 +120,7 @@ final class StoresControllerProvider
   }
 }
 
-String _$storesControllerHash() => r'c34cd9f79755d873e0bd637165c1b8fea871dae4';
+String _$storesControllerHash() => r'5133d5a51b1607afbd2e74a65872aa9047531206';
 
 abstract class _$StoresController extends $Notifier<void> {
   void build();

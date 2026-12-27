@@ -1,13 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
-import '../../core/admin_models.dart';
 import '../../core/formatting.dart';
 import '../../core/translations.g.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/admin_dialogs.dart';
+import '../../ui/error_reason.dart';
 import 'promote_dialog.dart';
 import 'storage_controller.dart';
+import 'storage_model.dart';
 
 class StorageView extends ConsumerStatefulWidget {
   const StorageView({super.key});
@@ -41,7 +42,7 @@ class _StorageViewState extends ConsumerState<StorageView> {
           .read(storageControllerProvider.notifier)
           .checkStaged(file, remove: true);
       if (!mounted) return;
-      if (!ok) throw StateError(text.deletionFailed);
+      if (!ok) throw AdminMessageException(text.deletionFailed);
       if (page > 1) setState(() => page = 1);
       notify(context, text.removed);
     };

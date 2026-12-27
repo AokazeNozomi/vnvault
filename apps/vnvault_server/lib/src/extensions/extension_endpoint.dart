@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'package:serverpod/serverpod.dart';
 import 'package:vnvault_client/validation.dart';
 
-import 'download_failure.dart';
+import 'domain/manifest.dart';
+import 'domain/types.dart';
 import 'extensions.dart';
 
 /// Administrator-only extension setup and provider invocation.
@@ -19,32 +20,15 @@ class ExtensionEndpoint extends Endpoint {
   Future<String> repository(Session session, String url) async =>
       jsonEncode(await Extensions.instance.repository(url));
 
-  /// This older contract cannot carry the reviewed manifest and source hashes.
-  /// Keep the route for older clients, but never act on an unpinned request.
-  Future<String> install(Session session, String url, String id) async =>
-      throw InvalidParametersException(
-        'Use admin.execute with installApproved',
-      );
-
-  Future<String> configure(Session session, String id, String action) async =>
-      throw InvalidParametersException(
-        'Use admin.execute with configureApproved',
-      );
-
-  Future<String> credential(
-    Session session,
-    String id,
-    String credential,
-  ) async => throw InvalidParametersException(
-    'Use admin.execute with credentialApproved',
-  );
-
   Future<String> invoke(
     Session session,
     String id,
     String operation,
     String input,
   ) async {
+    if (!extensionIdPattern.hasMatch(id)) {
+      throw InvalidParametersException('Invalid extension input');
+    }
     final Object? decoded;
     try {
       decoded = jsonDecode(input);
@@ -74,6 +58,8 @@ class ExtensionEndpoint extends Endpoint {
       );
     } on DownloadFailureException catch (error) {
       throw InvalidParametersException(error.reason.code);
+    } on FormatException {
+      throw InvalidParametersException('Invalid extension input');
     }
   }
 }

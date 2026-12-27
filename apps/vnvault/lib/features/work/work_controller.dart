@@ -1,31 +1,40 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/installer.dart' show SaveRecoveryRequired;
 
 import '../connections/connection_controller.dart';
-import '../launcher/launcher_controller.dart';
 import '../library/library_controller.dart';
-import '../library/library_repository.dart';
 import 'work_repository.dart';
 
 part 'work_controller.g.dart';
 
-typedef Transfers = ({
-  List<Download> queue,
-  int? active,
-  double? progress,
-  bool failed,
-});
+typedef Transfers = ({List<Download> queue, int? active, double? progress});
+
+typedef ExtraSaveFilesForEntry = Future<List<String>> Function(
+  int id,
+  Directory release,
+  String executable,
+);
+
+@Riverpod(keepAlive: true)
+ExtraSaveFilesForEntry extraSaveFiles(Ref ref) =>
+    (id, release, executable) async => const [];
 
 @Riverpod(keepAlive: true)
 class TransfersController extends _$TransfersController {
-  final _cancelled = <int>{};
+  ({int id, Object token})? _activeRun;
   bool _running = false;
   bool _rescan = false;
+  int _buildGeneration = 0;
 
   @override
   Transfers build() {
+    _buildGeneration++;
+    _activeRun = null;
+    _running = false;
+    _rescan = false;
     ref.watch(connectionProvider);
     final jobs = ref.watch(workDatabaseProvider);
     final subscription = jobs.watchAll().listen(
@@ -38,7 +47,7 @@ class TransfersController extends _$TransfersController {
     Timer.run(() {
       if (ref.mounted) unawaited(reconcile());
     });
-    return (queue: const [], active: null, progress: null, failed: false);
+    return (queue: const [], active: null, progress: null);
   }
 
   void _onQueueChanged(List<Download> queue) {
@@ -51,7 +60,6 @@ class TransfersController extends _$TransfersController {
       queue: queue,
       active: active,
       progress: active == null ? null : state.progress,
-      failed: queue.any((d) => d.paused),
     );
   }
 
@@ -63,7 +71,6 @@ class TransfersController extends _$TransfersController {
     final connection = ref.read(connectionProvider);
     final jobs = ref.read(workDatabaseProvider);
     if (connection.busy(entry)) throw StateError('Game is running');
-    _cancelled.remove(entry);
     await connection.track(
       () => jobs.enqueue(
         Download(
@@ -81,7 +88,7 @@ class TransfersController extends _$TransfersController {
   Future<void> cancel(int id) async {
     final server = ref.read(connectionProvider);
     final jobs = ref.read(workDatabaseProvider);
-    _cancelled.add(id);
+    if (_activeRun?.id == id) _activeRun = null;
     await server.track(() => jobs.remove(id));
     if (ref.mounted) {
       final remaining = state.queue.where((item) => item.entry != id).toList();
@@ -90,7 +97,6 @@ class TransfersController extends _$TransfersController {
         queue: remaining,
         active: active,
         progress: active == null ? null : state.progress,
-        failed: remaining.any((item) => item.paused),
       );
       unawaited(reconcile());
     }
@@ -101,32 +107,37 @@ class TransfersController extends _$TransfersController {
       _rescan = true;
       return;
     }
+    final generation = _buildGeneration;
     final server = ref.read(connectionProvider);
     final jobs = ref.read(workDatabaseProvider);
-    final database = ref.read(libraryDatabaseProvider);
+    final resolveExtraSaves = ref.read(extraSaveFilesProvider);
     if (server.closed) return;
     _running = true;
     try {
       await server.track(() async {
-        while (!server.closed && ref.mounted) {
+        while (!server.closed && ref.mounted && _buildGeneration == generation) {
           _rescan = false;
           final queue = await jobs.all();
-          if (server.closed || !ref.mounted) return;
+          if (server.closed || !ref.mounted || _buildGeneration != generation) {
+            return;
+          }
           final task = server.online
-              ? queue
-                    .where((d) => !d.paused && !_cancelled.contains(d.entry))
-                    .firstOrNull
+              ? queue.where((d) => !d.paused).firstOrNull
               : null;
-          state = (
-            queue: queue,
-            active: task?.entry,
-            progress: null,
-            failed: queue.any((d) => d.paused),
-          );
-          if (task == null) break;
+          if (task == null) {
+            _activeRun = null;
+            state = (queue: queue, active: null, progress: null);
+            break;
+          }
           final id = task.entry;
+          final token = Object();
+          _activeRun = (id: id, token: token);
+          state = (queue: queue, active: id, progress: null);
           bool cancelled() =>
-              server.closed || !ref.mounted || _cancelled.contains(id);
+              server.closed ||
+              !ref.mounted ||
+              _buildGeneration != generation ||
+              _activeRun?.token != token;
           try {
             await server.exclusive(id, () async {
               final manifest = await server.controlClient.build.manifest(
@@ -139,13 +150,7 @@ class TransfersController extends _$TransfersController {
                 expectedId: id,
                 expectedPatch: task.patch,
                 extraSaveFiles: (release, executable) =>
-                    Launcher.extraSaveFiles(
-                      server,
-                      database,
-                      id,
-                      release,
-                      executable,
-                    ),
+                    resolveExtraSaves(id, release, executable),
                 cancelled: cancelled,
                 onProgress: (done, total) {
                   if (!cancelled()) {
@@ -153,7 +158,6 @@ class TransfersController extends _$TransfersController {
                       queue: state.queue,
                       active: id,
                       progress: total > 0 ? (done / total).clamp(0, 1) : null,
-                      failed: state.failed,
                     );
                   }
                 },
@@ -161,7 +165,9 @@ class TransfersController extends _$TransfersController {
             });
             if (!cancelled()) {
               await jobs.remove(id);
-              await ref.read(libraryProvider.notifier).refresh(local: true);
+              if (!cancelled()) {
+                await ref.read(libraryProvider.notifier).refresh(local: true);
+              }
             }
           } on Object catch (error) {
             if (!cancelled()) {
@@ -172,6 +178,10 @@ class TransfersController extends _$TransfersController {
                 ),
               );
             }
+          } finally {
+            if (_buildGeneration == generation && _activeRun?.token == token) {
+              _activeRun = null;
+            }
           }
         }
       });
@@ -179,8 +189,14 @@ class TransfersController extends _$TransfersController {
       // Closing the connection or database while reconciling must not leak an
       // unhandled async error from unawaited(reconcile()).
     } finally {
-      _running = false;
-      if (_rescan && ref.mounted && !server.closed) unawaited(reconcile());
+      if (_buildGeneration == generation) {
+        _activeRun = null;
+        _running = false;
+        if (ref.mounted && (state.active != null || state.progress != null)) {
+          state = (queue: state.queue, active: null, progress: null);
+        }
+        if (_rescan && ref.mounted && !server.closed) unawaited(reconcile());
+      }
     }
   }
 }

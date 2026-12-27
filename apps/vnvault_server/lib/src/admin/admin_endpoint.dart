@@ -1,7 +1,6 @@
 import 'package:serverpod/serverpod.dart';
 
-import '../extensions/download_failure.dart';
-import '../extensions/extensions.dart';
+import '../extensions/domain/types.dart';
 import 'operations.dart';
 
 class AdminEndpoint extends Endpoint {
@@ -20,6 +19,8 @@ class AdminEndpoint extends Endpoint {
       throw InvalidParametersException('stale_extension_review');
     } on DownloadFailureException catch (error) {
       throw InvalidParametersException(error.reason.code);
+    } on FormatException {
+      throw InvalidParametersException('Invalid admin operation');
     }
   }
 }

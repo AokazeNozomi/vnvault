@@ -5,57 +5,77 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/preferences.dart';
+import '../../core/platform.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
 import 'settings_controller.dart';
 
-class SettingsView extends ConsumerStatefulWidget {
-  const SettingsView({super.key, required this.onDisconnect});
-  final Future<void> Function() onDisconnect;
-  static const _revision = String.fromEnvironment('VNV_REVISION');
+class ProtonPathField extends StatefulWidget {
+  const ProtonPathField({
+    required this.initialValue,
+    required this.label,
+    required this.onCommit,
+    super.key,
+  });
+
+  final String initialValue;
+  final String label;
+  final ValueChanged<String> onCommit;
 
   @override
-  ConsumerState<SettingsView> createState() => _SettingsViewState();
+  State<ProtonPathField> createState() => _ProtonPathFieldState();
 }
 
-class _SettingsViewState extends ConsumerState<SettingsView> {
-  static const _protonDebounceDuration = Duration(milliseconds: 400);
-  Timer? _protonTimer;
-  String? _pendingProtonPath;
-  Future<void> Function(Preferences Function(Preferences current))?
-  _pendingUpdate;
+class _ProtonPathFieldState extends State<ProtonPathField> {
+  static const _debounceDuration = Duration(milliseconds: 400);
+  Timer? _timer;
+  String? _pendingPath;
+  ValueChanged<String>? _pendingCommit;
 
-  void _scheduleProtonPath(String raw) {
-    final path = raw.trim();
-    final update = ref.read(settingsProvider.notifier).update;
-    _pendingProtonPath = path;
-    _pendingUpdate = update;
-    _protonTimer?.cancel();
-    _protonTimer = Timer(_protonDebounceDuration, _flushProtonPath);
+  void _schedule(String raw) {
+    _pendingPath = raw.trim();
+    _pendingCommit = widget.onCommit;
+    _timer?.cancel();
+    _timer = Timer(_debounceDuration, _flush);
   }
 
-  void _flushProtonPath() {
-    _protonTimer?.cancel();
-    _protonTimer = null;
-    final path = _pendingProtonPath;
-    final update = _pendingUpdate;
-    _pendingProtonPath = null;
-    _pendingUpdate = null;
-    if (path != null && update != null) {
-      unawaited(update((current) => current.copyWith(protonPath: path)));
+  void _flush({bool defer = false}) {
+    _timer?.cancel();
+    _timer = null;
+    final path = _pendingPath;
+    final commit = _pendingCommit;
+    _pendingPath = null;
+    _pendingCommit = null;
+    if (path == null || commit == null) return;
+    if (defer) {
+      Future.microtask(() => commit(path));
+    } else {
+      commit(path);
     }
   }
 
   @override
   void dispose() {
-    _flushProtonPath();
+    _flush(defer: true);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => TextFormField(
+    initialValue: widget.initialValue,
+    decoration: InputDecoration(labelText: widget.label),
+    onChanged: _schedule,
+  );
+}
+
+class SettingsView extends ConsumerWidget {
+  const SettingsView({super.key, required this.onDisconnect});
+  final Future<void> Function() onDisconnect;
+  static const _revision = String.fromEnvironment('VNV_REVISION');
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(settingsProvider);
     final update = ref.read(settingsProvider.notifier).update;
     final server = ref.read(connectionProvider);
@@ -121,7 +141,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 surfaceStyle: GlassSurfaceStyle.solid,
                 height: 36,
                 label: context.t.disconnect,
-                onPressed: widget.onDisconnect,
+                onPressed: onDisconnect,
               ),
             ),
           ],
@@ -192,7 +212,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
           ],
         ),
-        if (Platform.isLinux || Platform.isWindows)
+        if (isDesktop)
           GlassGroupedSection(
             margin: const EdgeInsets.only(top: 16, bottom: 8),
             surfaceStyle: GlassSurfaceStyle.solid,
@@ -227,12 +247,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 if (!p.wine)
                   Padding(
                     padding: const EdgeInsets.all(16),
-                    child: TextFormField(
+                    child: ProtonPathField(
                       initialValue: p.protonPath,
-                      decoration: InputDecoration(
-                        labelText: context.t.protonPath,
+                      label: context.t.protonPath,
+                      onCommit: (path) => unawaited(
+                        update((current) => current.copyWith(protonPath: path)),
                       ),
-                      onChanged: _scheduleProtonPath,
                     ),
                   ),
               ],

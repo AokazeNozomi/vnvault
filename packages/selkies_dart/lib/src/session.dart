@@ -91,6 +91,7 @@ final class SelkiesSession {
 
   Timer? _keyframeDeadline;
   bool _explicitAccess = false;
+  bool _finishing = false;
   final _keyframes = KeyframeRequests();
   int _pressesAtRequest = 0;
   int? _frame;
@@ -254,7 +255,8 @@ final class SelkiesSession {
   }
 
   void _finish(String reason) {
-    if (_ended.isCompleted) return;
+    if (_finishing || _ended.isCompleted) return;
+    _finishing = true;
     _tick?.cancel();
     _keyframeDeadline?.cancel();
     _keyframeDeadline = null;

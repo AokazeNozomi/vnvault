@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_model.dart';
-import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault_client/installer.dart';
@@ -98,17 +97,14 @@ class _FakeLibrary extends Library {
 }
 
 void main() {
-  late LibraryDatabase libraryDb;
   late WorkDatabase workDb;
 
   setUp(() {
-    libraryDb = LibraryDatabase.memory();
     workDb = WorkDatabase.memory();
   });
 
   tearDown(() async {
     await workDb.close();
-    await libraryDb.close();
   });
 
   ProviderContainer createContainer({
@@ -118,7 +114,6 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         connectionProvider.overrideWithValue(connection),
-        libraryDatabaseProvider.overrideWithValue(libraryDb),
         workDatabaseProvider.overrideWithValue(workDb),
         libraryProvider.overrideWith(() => library ?? _FakeLibrary()),
       ],
@@ -171,7 +166,10 @@ void main() {
       );
       expect(installed, [1, 2]);
       expect(library.refreshes, 2);
-      expect(container.read(transfersControllerProvider).failed, isFalse);
+      expect(
+        container.read(transfersControllerProvider).queue.any((d) => d.paused),
+        isFalse,
+      );
     },
   );
 
@@ -256,21 +254,28 @@ void main() {
       ),
     );
     await until(
-      () =>
-          container.read(transfersControllerProvider).failed &&
-          container.read(transfersControllerProvider).queue.isNotEmpty,
+      () => container
+          .read(transfersControllerProvider)
+          .queue
+          .any((d) => d.paused),
     );
     await controller.cancel(2);
     await until(
       () => container.read(transfersControllerProvider).queue.length == 1,
     );
-    expect(container.read(transfersControllerProvider).failed, isTrue);
+    expect(
+      container.read(transfersControllerProvider).queue.any((d) => d.paused),
+      isTrue,
+    );
     expect(container.read(transfersControllerProvider).queue.single.entry, 1);
     await controller.cancel(1);
     await until(
       () => container.read(transfersControllerProvider).queue.isEmpty,
     );
-    expect(container.read(transfersControllerProvider).failed, isFalse);
+    expect(
+      container.read(transfersControllerProvider).queue.any((d) => d.paused),
+      isFalse,
+    );
   });
 
   test(
@@ -294,12 +299,10 @@ void main() {
 
       await controller.enqueue(entry: 1, title: 'Error Game');
       await until(
-        () =>
-            container.read(transfersControllerProvider).failed &&
-            container
-                .read(transfersControllerProvider)
-                .queue
-                .any((d) => d.paused),
+        () => container
+            .read(transfersControllerProvider)
+            .queue
+            .any((d) => d.paused),
       );
       final first = container.read(transfersControllerProvider).queue.single;
       expect(first.paused, isTrue);
@@ -321,7 +324,68 @@ void main() {
           .firstWhere((d) => d.entry == 2);
       expect(second.paused, isTrue);
       expect(second.saveRecovery, isTrue);
-      expect(container.read(transfersControllerProvider).failed, isTrue);
+    },
+  );
+
+  test(
+    'cancelling and immediately re-enqueueing keeps the new row and runs it',
+    () async {
+      final firstStarted = Completer<void>();
+      final releaseFirst = Completer<void>();
+      final installedPatches = <String>[];
+      var attempt = 0;
+      final connection = _FakeConnection(
+        client: _FakeClient(_FakeBuild((id, patch) async => 'manifest-$patch')),
+        installer: _FakeInstaller(({
+          required manifest,
+          expectedId,
+          expectedPatch,
+          required cancelled,
+          required onProgress,
+        }) async {
+          final current = ++attempt;
+          if (current == 1) {
+            firstStarted.complete();
+            await releaseFirst.future;
+          }
+          if (!cancelled()) installedPatches.add(expectedPatch ?? '');
+          return File('installed-$expectedId');
+        }),
+      );
+      final library = _FakeLibrary();
+      final container = createContainer(
+        connection: connection,
+        library: library,
+      );
+      final controller = container.read(transfersControllerProvider.notifier);
+
+      await controller.enqueue(entry: 1, title: 'Novel', patch: 'old');
+      await firstStarted.future.timeout(const Duration(seconds: 5));
+
+      await controller.cancel(1);
+      // Simulate immediate re-enqueue before the cancelled run exits exclusive().
+      await workDb.enqueue(
+        const Download(
+          entry: 1,
+          title: 'Novel',
+          patch: 'new',
+          paused: false,
+          saveRecovery: false,
+        ),
+      );
+      unawaited(controller.reconcile());
+      // Now the cancelled first run returns; it must NOT delete the new SQLite row.
+      releaseFirst.complete();
+
+      await until(() => installedPatches.isNotEmpty);
+      await until(
+        () =>
+            container.read(transfersControllerProvider).active == null &&
+            container.read(transfersControllerProvider).queue.isEmpty,
+      );
+      expect(installedPatches, ['new']);
+      expect(container.read(transfersControllerProvider).progress, isNull);
+      expect(library.refreshes, 1);
     },
   );
 }

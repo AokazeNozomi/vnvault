@@ -1,11 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
-import '../../core/admin_models.dart';
 import '../../core/translations.g.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/error_reason.dart';
 import 'library_controller.dart';
+import 'library_model.dart';
 
 /// A lookup returns a selected provider ID to the library review flow.
 class MetadataLookupDialog extends ConsumerStatefulWidget {

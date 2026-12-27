@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/validation.dart';
+import 'package:vnvault_client/vnvault_client.dart'
+    show ServerpodClientBadRequest, ServerpodClientHttpException;
 
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
-import '../../core/admin_models.dart';
+import '../../core/operations.dart';
 import '../../core/translations.g.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/admin_dialogs.dart';
+import '../../ui/error_reason.dart';
 import 'stores_controller.dart';
+import 'stores_model.dart';
 
 enum _Stage { choose, review, submitting, downloading, finished }
 
@@ -62,6 +66,22 @@ class _PurchaseMirrorDialogState extends ConsumerState<PurchaseMirrorDialog> {
           );
       if (result.count != batch.length) throw StateError('Unconfirmed');
       if (mounted) notify(context, text.queued(count: batch.length));
+    } on ServerpodClientBadRequest catch (error) {
+      if (mounted) notify(context, errorReason(error), error: true);
+    } on ServerpodClientHttpException catch (error) {
+      if (mounted) {
+        final message = (error.statusCode == 400 || error.statusCode == 403)
+            ? errorReason(error)
+            : text.unknownQueue;
+        notify(context, message, error: true);
+      }
+    } on AdminError catch (error) {
+      if (mounted) {
+        final message = (error.status == 400 || error.status == 403)
+            ? errorReason(error)
+            : text.unknownQueue;
+        notify(context, message, error: true);
+      }
     } on Object {
       // A network failure need not mean the server rejected the request.
       if (mounted) notify(context, text.unknownQueue, error: true);

@@ -2,8 +2,9 @@ import 'dart:convert';
 
 import 'package:serverpod/serverpod.dart';
 
-import '../random_token.dart';
+import '../filesystem/random_token.dart';
 import 'access.dart';
+import 'http_auth.dart';
 import 'store.dart';
 
 class AuthRoutes extends Route {

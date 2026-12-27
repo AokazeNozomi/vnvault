@@ -18,14 +18,41 @@ final sha256HexPattern = RegExp(r'^[0-9a-f]{64}$');
 /// Returns true when [value] is a 64-character lowercase hexadecimal SHA-256 digest.
 bool isSha256Hex(String value) => sha256HexPattern.hasMatch(value);
 
+/// Fixed, non-secret download failure reasons safe to expose over RPC and in
+/// job history without leaking paths, provider payloads, or credentials.
+enum DownloadFailureReason {
+  steamSessionRequired('steam_session_required'),
+  steamAppUnavailable('steam_app_unavailable'),
+  storeSessionExpired('store_session_expired'),
+  dlsiteChallengeRequired('dlsite_challenge_required'),
+  contentDenied('content_denied'),
+  quotaExceeded('quota_exceeded'),
+  timeout('timeout'),
+  failed('failed');
+
+  const DownloadFailureReason(this.code);
+  final String code;
+
+  static DownloadFailureReason? fromCode(String? code) {
+    if (code == null) return null;
+    for (final value in values) {
+      if (value.code == code) return value;
+    }
+    return null;
+  }
+}
+
 /// Default account identifier for single-account and legacy store installations.
 const defaultStoreAccountId = 'default';
 
 /// Maximum trimmed length for a human-readable store account label.
-const maxStoreAccountLabelLength = 64;
+const _maxStoreAccountLabelLength = 64;
 
 /// Matches a canonical lowercase store account slug (1 to 32 characters).
-final storeAccountIdPattern = RegExp(r'^[a-z0-9][a-z0-9-]{0,31}$');
+final _storeAccountIdPattern = RegExp(r'^[a-z0-9][a-z0-9-]{0,31}$');
+
+/// Maximum number of configured accounts per store.
+const maxStoreAccounts = 16;
 
 /// Maximum number of private Steam App IDs stored on a Steam credential.
 const maxSteamPrivateAppIds = 100;
@@ -46,11 +73,11 @@ final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
 
 /// Returns true when [value] is a valid store account identifier.
 bool isValidStoreAccountId(String value) =>
-    storeAccountIdPattern.hasMatch(value);
+    _storeAccountIdPattern.hasMatch(value);
 
 /// Returns true when [value] is a safe display label for a store account.
 bool isValidStoreAccountLabel(String value) =>
-    value.trim().length <= maxStoreAccountLabelLength &&
+    value.trim().length <= _maxStoreAccountLabelLength &&
     !_controlChars.hasMatch(value);
 
 /// Derives a unique, valid store account slug from [label].
@@ -92,6 +119,13 @@ bool isPortableName(String name, {int maxLength = 255}) =>
     !name.endsWith(' ') &&
     !_invalidNameChars.hasMatch(name) &&
     !_reservedWindowsName.hasMatch(name);
+
+/// Returns true when [value] is a non-empty forward-slash relative path whose
+/// segments are all valid portable names.
+bool isPortablePath(String value) =>
+    value.isNotEmpty &&
+    value.length <= 2048 &&
+    value.split('/').every(isPortableName);
 
 /// Parses and validates Playnite import rows (`[{"folder": ..., "vndbId": ...}]`).
 ///
@@ -140,18 +174,45 @@ List<Map<String, String>> parsePlayniteMatches(
   return result;
 }
 
-/// Validates an HTTP(S) origin URI.
+/// Validates a secure origin URI.
 ///
-/// Accepts only `https` or loopback `http` (`127.0.0.1`, `::1`, `localhost`)
-/// with a non-empty host and no userInfo, query parameters or fragment.
-Uri validateSecureOrigin(Uri uri) {
-  const local = {'127.0.0.1', '::1', 'localhost'};
+/// Accepts `https` or loopback `http` (`127.0.0.1`, `::1`, and `localhost`
+/// when [allowLocalhost] is true), plus `wss` and loopback `ws` when
+/// [allowWebSocket] is true. Rejects empty hosts, embedded credentials, `@` in
+/// authority, backslashes, invalid ports, query parameters, fragments, and
+/// non-root paths when [allowPath] is false.
+///
+/// [allowPath] defaults to `true` to keep existing callers (such as
+/// `parseServerOrigin` and `PartDownloader`) backward compatible.
+Uri validateSecureOrigin(
+  Uri uri, {
+  bool allowPath = true,
+  bool allowLocalhost = true,
+  bool allowWebSocket = false,
+}) {
+  final raw = uri.toString();
+  final rawLower = raw.toLowerCase();
+  final local = allowLocalhost
+      ? const {'127.0.0.1', '::1', 'localhost'}
+      : const {'127.0.0.1', '::1'};
+  final secureScheme = allowWebSocket
+      ? (uri.scheme == 'https' || uri.scheme == 'wss')
+      : uri.scheme == 'https';
+  final localScheme = allowWebSocket
+      ? (uri.scheme == 'http' || uri.scheme == 'ws')
+      : uri.scheme == 'http';
+  final invalidPort = uri.hasPort && (uri.port < 1 || uri.port > 65535);
+  final invalidPath = !allowPath && uri.path.isNotEmpty && uri.path != '/';
   if (uri.host.isEmpty ||
       uri.hasFragment ||
       uri.hasQuery ||
       uri.userInfo.isNotEmpty ||
-      !(uri.scheme == 'https' ||
-          uri.scheme == 'http' && local.contains(uri.host))) {
+      uri.authority.contains('@') ||
+      raw.contains('\\') ||
+      rawLower.contains('%5c') ||
+      invalidPort ||
+      invalidPath ||
+      !(secureScheme || (localScheme && local.contains(uri.host)))) {
     throw const FormatException('A secure web origin is required');
   }
   return uri;

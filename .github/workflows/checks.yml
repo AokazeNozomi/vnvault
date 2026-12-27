@@ -27,6 +27,7 @@ jobs:
             test -s "$DLSITE_WORKER_SCRIPT"
             "$DLSITE_WORKER_BIN" -I -B -c "from dlsite_async import PlayAPI; import bs4"'
           docker run --rm --network none --read-only \
+            --tmpfs /scratch:rw,nosuid,nodev,mode=1777 \
             -v "$PWD/extensions/dlsite_worker:/tests:ro" \
             --entrypoint /usr/bin/python3 vnvault:check \
             -I -B /tests/test_vnvault_dlsite.py -v

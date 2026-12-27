@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/vault/vault_controller.dart';
+import 'package:vnvault/features/vault/vault_guard_view.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
 import 'package:vnvault/ui/gamepad.dart';

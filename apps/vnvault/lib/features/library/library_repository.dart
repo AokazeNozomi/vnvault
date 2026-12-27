@@ -1,31 +1,19 @@
-import 'dart:async';
 import 'dart:io';
 
+import 'package:dart_mappable/dart_mappable.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/preferences.dart';
-import '../connections/connection_controller.dart';
+import '../../core/stores.dart';
 
 part 'library_repository.g.dart';
 
 @Riverpod(keepAlive: true)
-LibraryDatabase libraryDatabase(Ref ref) {
-  final connection = ref.watch(connectionProvider);
-  final db = LibraryDatabase.forHome(
-    connection.home,
-    private: connection.private,
-    inMemory: connection.inMemory,
-  );
-  Future<void>? closing;
-  Future<void> close() => closing ??= db.close();
-
-  connection.registerCleanup(close);
-  ref.onDispose(() => unawaited(close()));
-  return db;
-}
+LibraryDatabase libraryDatabase(Ref ref) =>
+    throw StateError('No server selected');
 
 class Titles extends Table {
   IntColumn get entry => integer()();
@@ -56,7 +44,8 @@ class SaveMappings extends Table {
 }
 
 @DriftDatabase(tables: [Titles, ProfileOptions, SaveMappings])
-class LibraryDatabase extends _$LibraryDatabase {
+class LibraryDatabase extends _$LibraryDatabase
+    implements PreferencesStore, SaveMappingStore {
   LibraryDatabase(File file)
     : super(
         DatabaseConnection(
@@ -101,10 +90,31 @@ class LibraryDatabase extends _$LibraryDatabase {
       }
     },
   );
+  @override
+  Future<TitleEntry?> titleEntry(int id) async {
+    final row = await title(id);
+    return row == null ? null : (name: row.name, folder: row.folder);
+  }
+
+  @override
+  Future<SavedMapping?> loadMapping(int id, String folder) async {
+    final row = await mapping(id, folder);
+    return row == null
+        ? null
+        : SavedMapping(
+            manifestPath: row.manifestPath,
+            manifestTitle: row.manifestTitle,
+            manifestDigest: row.manifestDigest,
+            extraDirectories: row.extraDirectories,
+            registryValues: row.registryValues,
+          );
+  }
+
   Future<SaveMapping?> mapping(int id, String folder) =>
       (select(saveMappings)
             ..where((r) => r.entry.equals(id) & r.folder.equals(folder)))
           .getSingleOrNull();
+  @override
   Future<void> setMapping(
     int id,
     String folder,
@@ -133,11 +143,17 @@ class LibraryDatabase extends _$LibraryDatabase {
 
   Future<Preferences> preferences() async {
     final saved = await select(profileOptions).getSingleOrNull();
-    return saved == null
-        ? const Preferences()
-        : PreferencesMapper.fromJson(saved.preferences);
+    if (saved == null) return const Preferences();
+    try {
+      return PreferencesMapper.fromJson(saved.preferences);
+    } on FormatException {
+      return const Preferences();
+    } on MapperException {
+      return const Preferences();
+    }
   }
 
+  @override
   Future<void> save(Preferences value) => into(
     profileOptions,
   ).insertOnConflictUpdate(ProfileOption(slot: 0, preferences: value.toJson()));

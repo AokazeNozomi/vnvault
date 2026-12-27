@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:vnvault_host/src/game_supervisor.dart' show childSignal;
+import 'package:vnvault_host/src/linux_process.dart' show childSignal;
 
 /// Scope fault injection to a directly owned helper in this test's agent.
 /// Linux records children against the thread that created them.

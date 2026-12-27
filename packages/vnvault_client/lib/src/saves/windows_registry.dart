@@ -8,8 +8,6 @@ import 'package:win32/win32.dart' as win;
 
 import 'save_registry.dart';
 
-export 'save_registry.dart';
-
 const _maxBinaryBytes = 65536;
 const _maxStringUtf16Bytes = _maxBinaryBytes * 2 + 2;
 

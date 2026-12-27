@@ -31,12 +31,12 @@
     const files = new Map();
     const wantedUpload = selected?.uploadId ?? (input.uploadId != null ? String(input.uploadId) : null);
     for (const key of keys(1, input.id)) {
+      if (!valid(key.id) || String(key.game_id) !== input.id ||
+          String(key.game?.id) !== input.id) continue;
       const blockedSensitive = key.game.sensitive == null
         ? !selected
         : key.game.sensitive !== false;
-      if (!valid(key.id) || String(key.game_id) !== input.id ||
-          String(key.game?.id) !== input.id ||
-          (input.standardOnly && blockedSensitive)) continue;
+      if (input.standardOnly && blockedSensitive) continue;
       if (operation === 'download' && selected && !selected.uploadId) return {id: input.id};
       const {uploads} = get('games/' + input.id + '/uploads?download_key_id=' + key.id);
       let firstOwned = null;

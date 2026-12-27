@@ -8,30 +8,25 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'src/save_paths.dart';
-import 'src/save_recovery.dart';
 import 'src/saves/ludusavi_rules.dart';
 import 'src/saves/save_archive.dart';
+import 'src/saves/save_marker_store.dart';
+import 'src/saves/save_remote_client.dart';
 import 'src/saves/save_scanner.dart';
 import 'src/saves/save_transaction.dart';
 import 'src/storage_paths.dart';
-import 'validation.dart';
 import 'vnvault_client.dart';
 
 export 'src/save_recovery.dart' show SaveRecoveryRequired;
 export 'src/saves/ludusavi_rules.dart' show LudusaviRules;
 export 'src/saves/save_archive.dart' show SaveConflict, SaveSnapshot;
 export 'src/saves/save_registry.dart' show SaveRegistry;
+export 'src/saves/save_remote_client.dart' show SaveRequest;
 export 'src/saves/save_scanner.dart' show ludusaviRules;
-
-typedef SaveRequest = Future<String> Function(int id, String request);
-typedef _Version = ({String id, String digest});
 
 /// Configuration for a [SaveSync] session.
 final class SaveSyncConfig {
@@ -64,6 +59,22 @@ final class SaveSyncConfig {
   final Set<String> packagedFiles;
   final Map<String, String> locations;
   final LudusaviRules? rules;
+
+  SaveSyncConfig copyWith({String? profile}) => SaveSyncConfig(
+    prefix: prefix,
+    windowsProfile: windowsProfile,
+    title: title,
+    wineUser: wineUser,
+    stateDirectory: stateDirectory,
+    trustedMount: trustedMount,
+    verifyStorage: verifyStorage,
+    verifyCleanup: verifyCleanup,
+    profile: profile ?? this.profile,
+    extraDirectories: extraDirectories,
+    packagedFiles: packagedFiles,
+    locations: locations,
+    rules: rules,
+  );
 }
 
 /// Create once per game session. Keep stateDirectory on the same side of the
@@ -80,29 +91,18 @@ final class SaveSync {
          (game, body) => client.save.sync(game, body),
          id,
          gameDirectory,
-         config: SaveSyncConfig(
-           prefix: config.prefix,
-           windowsProfile: config.windowsProfile,
-           title: config.title,
-           wineUser: config.wineUser,
-           stateDirectory: config.stateDirectory,
-           trustedMount: config.trustedMount,
-           verifyStorage: config.verifyStorage,
-           verifyCleanup: config.verifyCleanup,
+         config: config.copyWith(
            profile: '${client.host}|${config.profile ?? "default"}',
-           extraDirectories: config.extraDirectories,
-           packagedFiles: config.packagedFiles,
-           locations: config.locations,
-           rules: config.rules,
          ),
        );
 
   SaveSync.withRequest(
-    this._send,
+    SaveRequest send,
     this.id,
     String gameDirectory, {
     SaveSyncConfig config = const SaveSyncConfig(),
-  }) : _paths = StoragePaths(
+  }) : _remote = SaveRemoteClient(send, id),
+       _paths = StoragePaths(
          config.trustedMount,
          verifyStorage: config.verifyStorage,
          verifyCleanup: config.verifyCleanup,
@@ -110,16 +110,19 @@ final class SaveSync {
        _windowsProfile = config.windowsProfile ?? config.rules?.windowsProfile,
        _game = p.normalize(p.absolute(gameDirectory)),
        _packaged = PackagedFiles(gameDirectory, config.packagedFiles),
-       _rules = config.rules,
-       _state = File(
+       _rules = switch (config.rules) {
+         final ParsedLudusaviRules parsed => parsed,
+         null => null,
+       },
+       _extra = Map.of(config.locations),
+       _markerFile = File(
          p.join(
            p.absolute(
              config.stateDirectory ?? p.join(gameDirectory, '.vnvault-sync'),
            ),
            '${sha256.convert(utf8.encode(jsonEncode([config.profile ?? 'default', id])))}.json',
          ),
-       ),
-       _extra = Map.of(config.locations) {
+       ) {
     if (id < 1) throw ArgumentError('Invalid game ID');
     final redirected = _windowsProfile;
     final rules = _rules;
@@ -171,16 +174,17 @@ final class SaveSync {
     }
   }
 
-  final SaveRequest _send;
+  final SaveRemoteClient _remote;
   final int id;
   final StoragePaths _paths;
   final String? _windowsProfile;
-  final File _state;
+  final File _markerFile;
+  late final SaveMarkerStore _markers = SaveMarkerStore(_markerFile, _paths);
   final String _game;
   final PackagedFiles _packaged;
   final Map<String, String> _extra;
-  final LudusaviRules? _rules;
-  _Version? _launched;
+  final ParsedLudusaviRules? _rules;
+  SaveMarkerVersion? _launched;
   bool _started = false;
   bool _busy = false;
 
@@ -194,162 +198,27 @@ final class SaveSync {
     }
   }
 
-  Future<Map<String, dynamic>> _request(Map<String, Object?> input) async {
-    final result =
-        jsonDecode(await _send(id, jsonEncode(input))) as Map<String, dynamic>;
-    if (result.containsKey('error')) throw StateError('Save request rejected');
-    return result;
-  }
+  Future<List<SaveSnapshot>> history() => _remote.history();
 
-  Future<List<SaveSnapshot>> history() async {
-    final value = await _request({'op': 'history'});
-    final data = (value['history'] as List<dynamic>)
-        .cast<Map<String, dynamic>>();
-    return data.map(SaveSnapshot.fromMap).toList();
-  }
-
-  // A second device can publish a new version while a confirmation dialog
-  // is open. Never promote the selected save on top of an unseen version.
-  Future<List<SaveSnapshot>> _checkedHistory(
-    List<SaveSnapshot>? reviewed,
-  ) async {
-    final all = await history();
-    if (reviewed != null &&
-        reviewed.where((s) => s.current).firstOrNull?.id !=
-            all.where((s) => s.current).firstOrNull?.id) {
-      throw const SaveConflict();
-    }
-    return all;
-  }
-
-  Future<_Version?> _base() async {
-    await _verifyState();
-    if (!await _state.exists()) return null;
-    if (await _state.length() > 512) {
-      throw const FormatException('Invalid local save marker');
-    }
-    final marker =
-        jsonDecode(await _state.readAsString()) as Map<String, dynamic>;
-    final version = (
-      id: marker['id'] as String,
-      digest: marker['digest'] as String,
-    );
-    if (!isSha256Hex(version.id) || !isSha256Hex(version.digest)) {
-      throw const FormatException('Invalid local save marker');
-    }
-    return version;
-  }
-
-  Future<void> _verifyState({bool create = false}) async {
-    await _paths.verify();
-    await _paths.check(_state.path, createParents: create);
-    if (await FileSystemEntity.type(
-          '${_state.path}.restore',
-          followLinks: false,
-        ) !=
-        FileSystemEntityType.notFound) {
-      throw const SaveRecoveryRequired();
-    }
-  }
-
-  Future<SaveSnapshot> _mark(SaveSnapshot snapshot) async {
-    if (snapshot.conflict || !snapshot.current) {
-      throw SaveConflict(preserved: snapshot);
-    }
-    await _verifyState(create: true);
-    final temp = File('${_state.path}.${saveNonce()}.part');
-    await _paths.check(temp.path);
-    await temp.create(exclusive: true);
-    try {
-      await temp.writeAsString(
-        jsonEncode({'id': snapshot.id, 'digest': snapshot.digest}),
-        flush: true,
-      );
-      await _paths.check(temp.path);
-      await _verifyState();
-      await temp.rename(_state.path);
-    } catch (_) {
-      await _paths.verifyForCleanup();
-      await _paths.check(temp.path);
-      if (await temp.exists()) await temp.delete();
-      rethrow;
-    }
-    return snapshot;
-  }
-
-  Future<SaveSnapshot> _upload(SaveArchive archive, String? parent) async {
-    await _verifyState();
-    final start = await _request({
-      'op': 'begin',
-      'bytes': archive.data.length,
-      'digest': archive.digest,
-      'files': archive.items.length,
-      'parent': parent,
-    });
-    final revision = start['id'] as String;
-    if (!isSha256Hex(revision)) {
-      throw const FormatException('Invalid save revision');
-    }
-    for (var at = 0; at < archive.data.length; at += saveChunkSize) {
-      final bytes = Uint8List.sublistView(
-        archive.data,
-        at,
-        min(archive.data.length, at + saveChunkSize),
-      );
-      await _request({
-        'op': 'write',
-        'id': revision,
-        'part': at ~/ saveChunkSize,
-        'payload': base64Encode(bytes),
-      });
-    }
-    await _verifyState();
-    final record = SaveSnapshot.fromMap(
-      await _request({'op': 'commit', 'id': revision}),
-    );
-    if (record.digest != archive.digest || record.id != revision) {
-      throw const FormatException('Save upload failed');
-    }
-    return record;
-  }
-
-  Future<SaveArchive> _download(SaveSnapshot snapshot) async {
-    final bytes = BytesBuilder(copy: false);
-    for (var at = 0; at < snapshot.bytes; at += saveChunkSize) {
-      final response = await _request({
-        'op': 'read',
-        'id': snapshot.id,
-        'part': at ~/ saveChunkSize,
-      });
-      final chunk = base64Decode(response['payload'] as String);
-      if (chunk.length != min(saveChunkSize, snapshot.bytes - at)) {
-        throw const FormatException('Invalid save block');
-      }
-      bytes.add(chunk);
-    }
-    final data = bytes.takeBytes();
-    if (sha256.convert(data).toString() != snapshot.digest) {
-      throw const FormatException('Save integrity check failed');
-    }
-    return SaveArchive.unpack(data, snapshot.files);
-  }
+  Future<SaveSnapshot> _upload(SaveArchive archive, String? parent) =>
+      _remote.upload(archive, parent, verifyState: _markers.verify);
 
   Future<SaveSnapshot?> beforeLaunch() => _runExclusive(() async {
     if (_started) throw StateError('A game session is already open');
-    final base = await _base();
+    final base = await _markers.read();
     final snapshots = await history();
     final remote = snapshots.where((s) => s.current).firstOrNull;
     final roots = await _locations();
     final local = await readSaveArchive(roots);
     SaveSnapshot? selected;
     if (remote == null) {
-      if (local != null) selected = await _mark(await _upload(local, null));
+      if (local != null) selected = await _markers.write(await _upload(local, null));
     } else if (local?.digest == remote.digest) {
-      selected = await _mark(remote);
+      selected = await _markers.write(remote);
     } else if (local == null || local.digest == base?.digest) {
-      final incoming = await _download(remote);
+      final incoming = await _remote.download(remote);
       await SaveTransaction(roots, local, incoming).execute();
-      selected = await _mark(remote);
+      selected = await _markers.write(remote);
     } else {
       // Retrying the same unresolved conflict must not consume more quota.
       if (base?.id != remote.id) {
@@ -358,7 +227,7 @@ final class SaveSync {
             .firstOrNull;
         if (branch != null) throw SaveConflict(preserved: branch);
       }
-      selected = await _mark(await _upload(local, base?.id));
+      selected = await _markers.write(await _upload(local, base?.id));
     }
     _launched = selected == null
         ? null
@@ -375,7 +244,7 @@ final class SaveSync {
     _started = false;
     final local = await readSaveArchive(await _locations());
     if (local == null || local.digest == _launched?.digest) return null;
-    return _mark(await _upload(local, _launched?.id));
+    return _markers.write(await _upload(local, _launched?.id));
   });
 
   Future<SaveSnapshot> keepLocal({List<SaveSnapshot>? reviewedHistory}) =>
@@ -383,14 +252,14 @@ final class SaveSync {
         if (_started) {
           throw StateError('Close the game before resolving a save');
         }
-        final all = await _checkedHistory(reviewedHistory);
+        final all = await _remote.checkedHistory(reviewedHistory);
         final remote = all.where((s) => s.current).firstOrNull;
         final local = await readSaveArchive(await _locations());
         if (local == null) throw StateError('No local saves');
         if (remote != null && local.digest == remote.digest) {
-          return _mark(remote);
+          return _markers.write(remote);
         }
-        return _mark(await _upload(local, remote?.id));
+        return _markers.write(await _upload(local, remote?.id));
       });
 
   /// Promote a prior snapshot as a new version. Preserve divergent local
@@ -400,29 +269,32 @@ final class SaveSync {
     List<SaveSnapshot>? reviewedHistory,
   }) => _runExclusive(() async {
     if (_started) throw StateError('Close the game before restoring a save');
-    final all = await _checkedHistory(reviewedHistory);
+    final all = await _remote.checkedHistory(reviewedHistory);
     final head = all.singleWhere((s) => s.current);
     final source = all.singleWhere((s) => s.id == revision);
     final roots = await _locations();
-    final incoming = await _download(source);
+    final incoming = await _remote.download(source);
     await roots.resolveExactKinds();
     roots.validateArchive(incoming);
     final local = await readSaveArchive(roots);
     if (local != null && !all.any((s) => s.digest == local.digest)) {
       await _upload(local, null);
     }
+    // Commit on the server before swapping local disk: divergent local saves
+    // are already uploaded above, and mutating local files first would risk
+    // an unsafe rollback if the network drops or the commit conflicts.
     // Promoting a past version checks its parent at commit. Restoring the
     // current version has no commit, so check again after the download.
-    if (source.current) await _checkedHistory(all);
+    if (source.current) await _remote.checkedHistory(all);
     final selected = source.current ? head : await _upload(incoming, head.id);
     if (!selected.current) throw SaveConflict(preserved: selected);
     await SaveTransaction(roots, local, incoming).execute();
-    return _mark(selected);
+    return _markers.write(selected);
   });
 
   /// Check only the state location for a pending restore. Safe for offline
   /// launch and updates even when automatic synchronization is disabled.
-  Future<void> checkRecovery() => _verifyState();
+  Future<void> checkRecovery() => _markers.verify();
 
   /// Check approved filesystem roots without opening any saves or registry
   /// values and without contacting the server.
@@ -442,7 +314,7 @@ final class SaveSync {
   }
 
   Future<SaveLocations> _locations({bool embeddedOnly = false}) async {
-    await _verifyState();
+    await _markers.verify();
     await _paths.check(_game);
     if (_windowsProfile case final String profile) await _paths.check(profile);
     final game = Directory(_game);
@@ -481,7 +353,7 @@ final class SaveSync {
       if (p.dirname(root) == root ||
           p.equals(root, _game) ||
           p.isWithin(root, _game) ||
-          p.isWithin(root, _state.path) ||
+          p.isWithin(root, _markers.path) ||
           roots.values.any((other) => p.isWithin(root, other))) {
         throw ArgumentError('Overlapping save locations');
       }
@@ -509,7 +381,7 @@ final class SaveSync {
       files,
       rules?.registry ?? const {},
       rules?.store,
-      _state.path,
+      _markers.path,
       _packaged,
       _paths,
     );

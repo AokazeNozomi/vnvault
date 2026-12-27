@@ -6,14 +6,14 @@ import 'package:vnvault_client/linux_profile.dart';
 import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_client/vnvault_client.dart' show Client;
 
-import '../heartbeat.dart';
-import '../linux_game.dart';
-import '../save_recovery.dart';
-import '../selkies_display.dart';
-import '../session.dart';
 import 'agent_watchdog.dart' as watchdog_lib;
+import 'heartbeat.dart';
+import 'linux_game.dart';
+import 'save_recovery.dart';
+import 'selkies_display.dart';
+import 'session.dart';
 
-typedef GameStarter = Future<ManagedGame> Function(
+typedef _GameStarter = Future<ManagedGame> Function(
   List<String> command, {
   Map<String, String> environment,
   String? workingDirectory,
@@ -119,7 +119,7 @@ final class Agent {
   final ManagedDisplay display;
   final watchdog_lib.HostWatchdog watchdog;
   final SaveRecovery? recovery;
-  final GameStarter _startGame;
+  final _GameStarter _startGame;
   final int Function() _requestStartMs;
   final Future<bool> Function(String path) _executableExists;
   final Duration _idlePollDelay;

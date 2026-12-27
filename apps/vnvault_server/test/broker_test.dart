@@ -64,6 +64,34 @@ void main() {
         ),
       ),
     );
+    for (final badEndpoint in [
+      'http://127.0.0.1:8080/ws',
+      'https://host.invalid/ws',
+      'ws://host.invalid/ws',
+      'wss://host.invalid\\evil',
+    ]) {
+      expect(
+        () => HostBroker(
+          jsonEncode([
+            {
+              'id': 'desk',
+              'owner': 'a',
+              'name': 'Desk',
+              'endpoint': badEndpoint,
+              'secret': secret,
+            },
+          ]),
+        ),
+        throwsFormatException,
+        reason: badEndpoint,
+      );
+    }
+  });
+
+  test('poll rejects non-object JSON reports with FormatException', () {
+    for (final raw in ['[]', 'null', '42', '"str"']) {
+      expect(() => broker.poll('desk', raw), throwsFormatException, reason: raw);
+    }
   });
 
   test('a failed detach cannot leave an uncontrolled game running', () async {

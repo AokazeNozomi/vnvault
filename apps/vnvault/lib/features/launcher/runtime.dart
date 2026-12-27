@@ -3,12 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/linux_profile.dart';
 
+import '../../core/platform.dart';
 import 'steam.dart';
 import 'windows_job.dart';
 
 export 'steam.dart' show SteamGame;
+
+part 'runtime.g.dart';
+
+@Riverpod(keepAlive: true)
+GameRuntime gameRuntime(Ref ref) => throw StateError('No server selected');
 
 typedef LaunchProfile = LinuxProfile;
 
@@ -22,7 +29,7 @@ class GameProcess {
 class GameRuntime {
   GameRuntime({this.private = false, this._linuxSupervisor});
 
-  static bool get supported => Platform.isWindows || Platform.isLinux;
+  static bool get supported => isDesktop;
   final bool private;
   final String? _linuxSupervisor;
   final _games = <GameProcess>{};
@@ -74,12 +81,12 @@ class GameRuntime {
 
   /// Narrow launch paths, including the Linux home and XDG folders, to the
   /// selected owner. Switching accounts requires releasing the old session.
-  void usePrivateProfile(Directory profile) {
+  Future<void> usePrivateProfile(Directory profile) async {
     final mount = _allowedRoot;
     if (mount == null ||
         !p.equals(profile.parent.absolute.path, mount.absolute.path) ||
         !p.isWithin(mount.absolute.path, profile.absolute.path) ||
-        FileSystemEntity.typeSync(profile.path, followLinks: false) !=
+        await FileSystemEntity.type(profile.path, followLinks: false) !=
             FileSystemEntityType.directory) {
       throw StateError('Invalid private profile');
     }

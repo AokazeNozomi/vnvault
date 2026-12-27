@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:vnvault_host/linux_game.dart';
-import 'package:vnvault_host/selkies_display.dart';
-import 'package:vnvault_host/session.dart';
+import 'package:vnvault_host/src/linux_game.dart';
+import 'package:vnvault_host/src/selkies_display.dart';
+import 'package:vnvault_host/src/session.dart';
 
 /// Minimal parent fixture for `agent_exit_test.dart` so abrupt-exit cleanup
 /// stays exercised without keeping the legacy standalone CLI prototype.

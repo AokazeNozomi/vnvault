@@ -31,20 +31,7 @@ final class SelkiesSignaling {
       tokenInProtocol: false,
       attempt: attempt,
     );
-    socket.pingInterval = const Duration(seconds: 10);
-    final hello = jsonEncode({
-      'client_type': 'controller',
-      'client_slot': 1,
-      'client_strict_viewer': false,
-      if (auth case SelkiesTokenAuth(:final token)) 'client_token': token,
-      'display_id': 'primary',
-      'display_position': 'right',
-      'page_size': [1280, 800],
-      'fullcolor_codecs': <String>[],
-      'tenbit_codecs': <String>[],
-    });
-    socket.add('HELLO client $hello');
-    return SelkiesSignaling._(socket);
+    return startSelkiesSignaling(socket, auth: auth);
   }
 
   /// One consumer. Handle offers in order before applying later ICE updates.
@@ -54,7 +41,9 @@ final class SelkiesSignaling {
         throw const FormatException('Unexpected signaling message');
       }
       if (line == 'HELLO') {
-        _socket.add('SESSION server');
+        if (_socket.readyState == WebSocket.open) {
+          _socket.add('SESSION server');
+        }
       } else if (line.startsWith('SESSION_OK ')) {
         _peer = line.substring('SESSION_OK '.length);
       } else if (line.startsWith('ERROR') || line.startsWith('KILL ')) {
@@ -76,4 +65,34 @@ final class SelkiesSignaling {
   }
 
   void close() => unawaited(_socket.close().catchError((Object _) {}));
+}
+
+/// Sends the initial signaling HELLO over an already-upgraded [socket],
+/// closing [socket] if the handshake cannot be sent.
+SelkiesSignaling startSelkiesSignaling(
+  WebSocket socket, {
+  required SelkiesAuth auth,
+}) {
+  try {
+    socket.pingInterval = const Duration(seconds: 10);
+    final hello = jsonEncode({
+      'client_type': 'controller',
+      'client_slot': 1,
+      'client_strict_viewer': false,
+      if (auth case SelkiesTokenAuth(:final token)) 'client_token': token,
+      'display_id': 'primary',
+      'display_position': 'right',
+      'page_size': [1280, 800],
+      'fullcolor_codecs': <String>[],
+      'tenbit_codecs': <String>[],
+    });
+    if (socket.readyState != WebSocket.open) {
+      throw const WebSocketException('Signaling socket closed before HELLO');
+    }
+    socket.add('HELLO client $hello');
+    return SelkiesSignaling._(socket);
+  } on Object {
+    unawaited(socket.close().catchError((Object _) {}));
+    rethrow;
+  }
 }

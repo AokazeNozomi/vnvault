@@ -5,9 +5,9 @@ import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
 import '../../core/translations.g.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/error_reason.dart';
 import 'library_controller.dart';
 
 /// Keep each rating attached to exactly the rendition the operator inspected.

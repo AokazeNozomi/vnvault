@@ -74,6 +74,28 @@
   if (!['catalog', 'sync'].includes(operation)) {
     throw Error('Unsupported operation');
   }
+  if (operation === 'sync' && input.cursor && typeof input.cursor === 'object' &&
+      Array.isArray(input.cursor.privateIds) &&
+      Number.isInteger(input.cursor.offset) && input.cursor.offset >= 0) {
+    const remainingIds = parsePrivateIds(input.cursor.privateIds);
+    const offset = input.cursor.offset;
+    const chunk = remainingIds.slice(offset, offset + PRIVATE_PAGE_SIZE);
+    const rows = [];
+    for (const id of chunk) {
+      const details = lookupAppDetails(id);
+      rows.push({
+        id,
+        title: details.title,
+        playtime: 0,
+        isAdult: details.isAdult,
+      });
+    }
+    api.emitBatch(rows);
+    const nextOffset = offset + PRIVATE_PAGE_SIZE;
+    return nextOffset < remainingIds.length
+      ? {more: true, cursor: {privateIds: remainingIds, offset: nextOffset}}
+      : {more: false};
+  }
   const url = 'https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?include_appinfo=1&include_played_free_games=1&skip_unvetted_apps=0&steamid=' + input.steamId;
   const { response } = JSON.parse(api.http(url));
   if (!response || typeof response !== 'object') throw Error('Library unavailable');
@@ -97,7 +119,18 @@
         isAdult: hasAdult(g.content_descriptorids),
       };
     }));
-    return { more: page < ownedPages || privateIds.length > 0 };
+    if (page < ownedPages) {
+      return {more: true};
+    }
+    const ownedSet = new Set(games.map(g => String(g.appid)));
+    const missingPrivateIds = privateIds.filter(id => !ownedSet.has(id));
+    if (missingPrivateIds.length === 0) {
+      return {more: false};
+    }
+    return {
+      more: true,
+      cursor: {privateIds: missingPrivateIds, offset: 0},
+    };
   }
   const ownedSet = new Set(games.map(g => String(g.appid)));
   const chunkIndex = page - ownedPages - 1;

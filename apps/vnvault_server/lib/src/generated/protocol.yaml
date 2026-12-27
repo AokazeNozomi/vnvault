@@ -6,9 +6,6 @@ build:
 extension:
   - catalog:
   - repository:
-  - install:
-  - configure:
-  - credential:
   - invoke:
 library:
   - profile:

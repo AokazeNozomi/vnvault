@@ -105,7 +105,7 @@ class ProfileLocation {
       await next.writeAsString(_selector(owner), flush: true);
       await verifyStorage?.call();
       checkActive();
-      next.renameSync(_pointer.path);
+      await next.rename(_pointer.path);
     } catch (_) {
       await (verifyCleanup ?? verifyStorage)?.call();
       await next.delete();

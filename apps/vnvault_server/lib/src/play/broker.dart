@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:vnvault_client/validation.dart';
 
-import '../auth/policy.dart';
-import '../random_token.dart';
+import '../filesystem/random_token.dart';
+import 'agent_budget.dart';
 
 String _nonce() => randomBase64UrlToken(24, false);
 
@@ -69,7 +70,11 @@ class HostBroker {
     if (host == null || report.length > 4096) {
       throw StateError('Host unavailable');
     }
-    return jsonEncode(host.report(jsonDecode(report) as Map<String, dynamic>));
+    final decoded = jsonDecode(report);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid host report');
+    }
+    return jsonEncode(host.report(decoded));
   }
 
   String saveOwner(String id, String secret, int entry) {
@@ -150,22 +155,32 @@ class _Host {
     : id = config['id'] as String,
       name = config['name'] as String,
       account = config['owner'] as String,
-      endpoint = Uri.parse(config['endpoint'] as String),
+      endpoint = _parseEndpoint(config['endpoint']),
       secret = sha256.convert(utf8.encode(config['secret'] as String)) {
     if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(id) ||
         (config['secret'] as String).length < 32 ||
         (config['secret'] as String).length > 512 ||
-        account.trim().isEmpty ||
-        endpoint.host.isEmpty ||
-        endpoint.hasQuery ||
-        endpoint.hasFragment ||
-        endpoint.userInfo.isNotEmpty ||
-        !(endpoint.scheme == 'wss' ||
-            endpoint.scheme == 'ws' &&
-                {'127.0.0.1', '::1'}.contains(endpoint.host))) {
+        account.trim().isEmpty) {
       throw const FormatException('Invalid host configuration');
     }
   }
+
+  static Uri _parseEndpoint(Object? raw) {
+    if (raw is! String || raw.contains('\\')) {
+      throw const FormatException('Invalid host configuration');
+    }
+    final uri = Uri.tryParse(raw);
+    if (uri == null || (uri.scheme != 'wss' && uri.scheme != 'ws')) {
+      throw const FormatException('Invalid host configuration');
+    }
+    return validateSecureOrigin(
+      uri,
+      allowPath: true,
+      allowLocalhost: false,
+      allowWebSocket: true,
+    );
+  }
+
   final String id, name, account;
   final Uri endpoint;
   final Digest secret;
@@ -244,7 +259,10 @@ class _Host {
     if (!online && entry != null) {
       state = 'unknown';
       lease = null;
-      pending?.answer.completeError(StateError('Host disconnected'));
+      final activePending = pending;
+      if (activePending != null && !activePending.answer.isCompleted) {
+        activePending.answer.completeError(StateError('Host disconnected'));
+      }
       pending = null;
     }
     heartbeat();

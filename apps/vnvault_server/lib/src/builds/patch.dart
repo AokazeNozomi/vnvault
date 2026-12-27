@@ -6,9 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 import 'package:vnvault_client/validation.dart';
 
-import 'archive_extractor.dart';
-import 'paths.dart';
-import 'safe_fs.dart';
+import '../filesystem/build_paths.dart';
+import '../filesystem/safe_filesystem.dart';
+import 'archives/archive_extractor.dart';
 
 /// Ordered overlays are chosen by the library operator. A set can pin a known
 /// base release by SHA-256 before any layer is applied.
@@ -46,9 +46,9 @@ class PatchPlan {
     if (layers.isEmpty ||
         layers.length > 16 ||
         layers.toSet().length != layers.length ||
-        layers.any((s) => !portableName(s) || isRecipe(s)) ||
+        layers.any((s) => !isPortableName(s) || isRecipe(s)) ||
         required.entries.any(
-          (e) => !portablePath(e.key) || !isSha256Hex(e.value),
+          (e) => !isPortablePath(e.key) || !isSha256Hex(e.value),
         )) {
       throw const FormatException('Invalid patch set');
     }

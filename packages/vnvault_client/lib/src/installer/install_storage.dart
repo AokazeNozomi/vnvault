@@ -168,7 +168,6 @@ final class GameStorage {
     try {
       await paths.verify();
       await storage.guardPath(storage.root, game.path, createParents: true);
-      await storage.guardPath(storage.root, game.path);
       await game.create();
       final lock = File(path.join(game.path, 'install.lock'));
       await guard(lock.path);
@@ -192,23 +191,13 @@ final class GameStorage {
     await paths.verify();
     await guard(exe.path);
     if (!await exe.exists()) throw StateError('Missing executable');
-    final pointer = File(path.join(game.path, 'next.json'));
-    await guard(pointer.path);
-    if (await pointer.exists()) await pointer.delete();
-    try {
-      await pointer.writeAsString(
-        jsonEncode({'current': next, 'previous': prior}),
-        flush: true,
-      );
-      await paths.verify();
-      await guard(path.join(game.path, 'state.json'));
-      await pointer.rename(path.join(game.path, 'state.json'));
-    } catch (_) {
-      await paths.verifyForCleanup();
-      await guard(pointer.path);
-      if (await pointer.exists()) await pointer.delete();
-      rethrow;
-    }
+    await paths.writeStringAtomic(
+      path.join(game.path, 'state.json'),
+      jsonEncode({'current': next, 'previous': prior}),
+      tempFile: File(path.join(game.path, 'next.json')),
+      exclusive: false,
+      checkPath: guard,
+    );
     return exe;
   }
 

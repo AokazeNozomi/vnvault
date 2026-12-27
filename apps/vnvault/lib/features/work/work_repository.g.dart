@@ -617,4 +617,4 @@ final class WorkDatabaseProvider
   }
 }
 
-String _$workDatabaseHash() => r'44757de207a92fbdc3b3d7c244df28561fecf2ce';
+String _$workDatabaseHash() => r'44369b35d2d9b703a68ece528a1f59c4d5ba9b5d';

@@ -3,14 +3,16 @@ import 'dart:convert';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../core/platform.dart';
 import '../connections/connection_controller.dart';
-import '../launcher/runtime.dart';
 import 'library_model.dart';
 import 'library_repository.dart';
 
 part 'library_controller.g.dart';
 
 typedef Catalog = ({List<Novel> novels, bool refreshing, bool stale});
+
+enum _PendingRefresh { none, local, online, metadata }
 
 bool _deepEquals(Object? a, Object? b) {
   if (identical(a, b) || a == b) return true;
@@ -34,16 +36,32 @@ bool _deepEquals(Object? a, Object? b) {
 @Riverpod(keepAlive: true)
 class Library extends _$Library {
   bool _running = false;
-  bool _reloadLocal = false;
+  _PendingRefresh _pendingRefresh = _PendingRefresh.none;
   int _revision = 0;
+
+  void _recordPending(_PendingRefresh mode) {
+    if (mode.index > _pendingRefresh.index) _pendingRefresh = mode;
+  }
+
   @override
   Future<Catalog> build() async {
+    _running = false;
+    _pendingRefresh = _PendingRefresh.none;
     final server = ref.watch(connectionProvider);
     final database = ref.watch(libraryDatabaseProvider);
     final novels = await server.track(() => _read(server, database));
-    if (server.online) {
+    if (server.online) _recordPending(_PendingRefresh.online);
+    if (_pendingRefresh != _PendingRefresh.none) {
       Timer.run(() {
-        if (ref.mounted) unawaited(refresh());
+        if (!ref.mounted || _pendingRefresh == _PendingRefresh.none) return;
+        final next = _pendingRefresh;
+        _pendingRefresh = _PendingRefresh.none;
+        unawaited(
+          refresh(
+            local: next == _PendingRefresh.local,
+            metadataRefresh: next == _PendingRefresh.metadata,
+          ),
+        );
       });
     }
     return (novels: novels, refreshing: false, stale: !server.online);
@@ -60,8 +78,7 @@ class Library extends _$Library {
     for (final t in titles) {
       if (server.closed) break;
       final installed =
-          GameRuntime.supported &&
-          await server.installer.executable(t.entry) != null;
+          isDesktop && await server.installer.executable(t.entry) != null;
       final decoded = Novel.decode(t.metadata);
       final prior = byId[t.entry];
       if (prior != null &&
@@ -97,13 +114,18 @@ class Library extends _$Library {
     bool metadataRefresh = false,
   }) async {
     final server = ref.read(connectionProvider);
-    final database = ref.read(libraryDatabaseProvider);
+    if (server.closed) return;
+    final requested = metadataRefresh
+        ? _PendingRefresh.metadata
+        : local
+        ? _PendingRefresh.local
+        : _PendingRefresh.online;
     final previous = state.asData?.value;
-    if (previous == null || server.closed) return;
-    if (_running) {
-      _reloadLocal |= local;
+    if (previous == null || _running) {
+      _recordPending(requested);
       return;
     }
+    final database = ref.read(libraryDatabaseProvider);
     _running = true;
     final missing = <int>{};
     state = AsyncData((
@@ -184,9 +206,15 @@ class Library extends _$Library {
       }
     } finally {
       _running = false;
-      if (_reloadLocal && ref.mounted && !server.closed) {
-        _reloadLocal = false;
-        await refresh(local: true);
+      if (_pendingRefresh != _PendingRefresh.none &&
+          ref.mounted &&
+          !server.closed) {
+        final next = _pendingRefresh;
+        _pendingRefresh = _PendingRefresh.none;
+        await refresh(
+          local: next == _PendingRefresh.local,
+          metadataRefresh: next == _PendingRefresh.metadata,
+        );
       }
     }
   }

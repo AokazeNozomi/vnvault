@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:vnvault_client/saves.dart';
-import 'package:vnvault_host/save_recovery.dart';
+import 'package:vnvault_host/src/save_recovery.dart';
 
 import 'support/save_ledger.dart';
 import 'support/test_folder.dart';
@@ -99,6 +99,25 @@ void main() {
     final unsafe = await hosted.createTemp('inbox-');
     await expectLater(
       SaveRecovery.open(unsafe.path, 'player', [hosted.path]),
+      throwsStateError,
+    );
+  });
+
+  test('accepts trailing separator on recovery directory path', () async {
+    final withSlash = await SaveRecovery.open(
+      '${inbox.path}${Platform.pathSeparator}',
+      'player',
+      ['${hosted.path}${Platform.pathSeparator}'],
+    );
+    final history = await desktop.history();
+    final selected = await withSlash.beforeLaunch(host);
+    expect(selected?.id, history.singleWhere((s) => s.current).id);
+    await expectLater(
+      SaveRecovery.open(
+        '${hosted.path}${Platform.pathSeparator}',
+        'player',
+        [hosted.path],
+      ),
       throwsStateError,
     );
   });

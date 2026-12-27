@@ -1,7 +1,7 @@
 import 'package:serverpod/serverpod.dart';
 
+import '../saves/store.dart';
 import 'broker.dart';
-import '../saves/save_endpoint.dart';
 
 class PlayEndpoint extends Endpoint {
   @override

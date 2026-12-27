@@ -2,13 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:vnvault_client/linux_profile.dart';
+import 'package:vnvault_client/validation.dart';
 import 'package:vnvault_client/vnvault_client.dart'
     show Client, ClientAuthKeyProvider;
-import 'package:vnvault_host/linux_game.dart';
-import 'package:vnvault_host/save_recovery.dart';
-import 'package:vnvault_host/selkies_display.dart';
 import 'package:vnvault_host/src/agent.dart';
 import 'package:vnvault_host/src/agent_watchdog.dart' as watchdog;
+import 'package:vnvault_host/src/linux_game.dart';
+import 'package:vnvault_host/src/save_recovery.dart';
+import 'package:vnvault_host/src/selkies_display.dart';
 
 String _env(String name) {
   final value = Platform.environment[name];
@@ -16,20 +17,29 @@ String _env(String name) {
   return value;
 }
 
+Uri _parseRpcBase(String raw) {
+  // Dart's Uri parser rewrites backslashes to forward slashes, so reject them
+  // on the raw string before parsing.
+  final parsed = raw.contains('\\') ? null : Uri.tryParse(raw);
+  if (parsed == null || !parsed.path.endsWith('/')) {
+    throw StateError('Use a trusted HTTPS RPC base URL ending in /');
+  }
+  try {
+    return validateSecureOrigin(
+      parsed,
+      allowPath: true,
+      allowLocalhost: false,
+      allowWebSocket: false,
+    );
+  } on FormatException {
+    throw StateError('Use a trusted HTTPS RPC base URL ending in /');
+  }
+}
+
 Future<void> main(List<String> args) async {
   if (args.firstOrNull == supervisorFlag) return superviseGame(args.sublist(1));
   if (args.firstOrNull == watchdog.watchdogFlag) return watchdog.main();
-  final endpoint = Uri.parse(_env('RPC_BASE'));
-  if (!endpoint.path.endsWith('/') ||
-      endpoint.host.isEmpty ||
-      endpoint.userInfo.isNotEmpty ||
-      endpoint.hasQuery ||
-      endpoint.hasFragment ||
-      !(endpoint.scheme == 'https' ||
-          endpoint.scheme == 'http' &&
-              {'127.0.0.1', '::1'}.contains(endpoint.host))) {
-    throw StateError('Use a trusted HTTPS RPC base URL ending in /');
-  }
+  final endpoint = _parseRpcBase(_env('RPC_BASE'));
   final allowed =
       (jsonDecode(
         await File(_env('HOST_TITLES')).readAsString(),

@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault_client/saves.dart' show SaveRecoveryRequired;
+import 'package:vnvault_client/saves.dart'
+    show SaveConflict, SaveRecoveryRequired;
 
 import '../../i18n/strings.g.dart';
-import 'launcher_controller.dart';
+import 'save_locations.dart';
 
 extension SaveLocationMessage on SaveLocationError {
   String message(Translations t) => switch (this) {
@@ -13,14 +14,23 @@ extension SaveLocationMessage on SaveLocationError {
   };
 }
 
+String describeLauncherError(Object error, Translations t) => switch (error) {
+  SaveConflict() => t.conflict,
+  SaveRecoveryRequired() => t.saveRecoveryRequired,
+  SaveLocationError() => error.message(t),
+  _ => t.error,
+};
+
 class SaveLocationsDialog extends StatefulWidget {
   const SaveLocationsDialog({
-    required this.launcher,
+    required this.supportsRegistry,
+    required this.onReview,
     required this.current,
     super.key,
   });
 
-  final Launcher launcher;
+  final bool supportsRegistry;
+  final Future<SaveReview> Function(SaveLocations input) onReview;
   final SaveLocations current;
 
   @override
@@ -32,8 +42,7 @@ class _SaveLocationsDialogState extends State<SaveLocationsDialog> {
   late String _title = widget.current.title;
   late String _folders = widget.current.folders;
   late String _registry = widget.current.registry;
-  late bool _includeRegistry =
-      widget.launcher.supportsRegistry && _registry.isNotEmpty;
+  late bool _includeRegistry = widget.supportsRegistry && _registry.isNotEmpty;
   bool _busy = false;
   String? _error;
   SaveReview? _review;
@@ -48,7 +57,7 @@ class _SaveLocationsDialogState extends State<SaveLocationsDialog> {
       if (_includeRegistry && _registry.trim().isEmpty) {
         throw SaveLocationError.registry;
       }
-      _review = await widget.launcher.reviewLocations(
+      _review = await widget.onReview(
         SaveLocations(
           path: _path.trim(),
           title: _title.trim(),
@@ -56,12 +65,8 @@ class _SaveLocationsDialogState extends State<SaveLocationsDialog> {
           registry: _includeRegistry ? _registry.trim() : '',
         ),
       );
-    } on SaveLocationError catch (error) {
-      if (mounted) _error = error.message(context.t);
-    } on SaveRecoveryRequired {
-      if (mounted) _error = context.t.saveRecoveryRequired;
-    } on Object {
-      if (mounted) _error = context.t.error;
+    } on Object catch (error) {
+      if (mounted) _error = describeLauncherError(error, context.t);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -111,7 +116,7 @@ class _SaveLocationsDialogState extends State<SaveLocationsDialog> {
                     (text) => _folders = text,
                     multiline: true,
                   ),
-                  if (widget.launcher.supportsRegistry) ...[
+                  if (widget.supportsRegistry) ...[
                     CheckboxListTile(
                       value: _includeRegistry,
                       contentPadding: EdgeInsets.zero,

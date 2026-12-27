@@ -130,6 +130,22 @@ void main() {
     expect(entries.map((entry) => entry.folder), ['ValidGame']);
   });
 
+  test('does not skip Patchwork.exe while still skipping helper binaries', () async {
+    for (final name in [
+      'Patchwork/Patchwork.exe',
+      'Patchwork/Unins000.exe',
+      'Patchwork/Setup.exe',
+      'Patchwork/Patcher.exe',
+      'Patchwork/Installer.exe',
+      'Patchwork/Updater.exe',
+      'Patchwork/CrashReporter.exe',
+    ]) {
+      await addFile(name);
+    }
+    final entries = await scan(root);
+    expect(entries.map((entry) => entry.executable), ['Patchwork.exe']);
+  });
+
   test('loadProviderDetails fetches distinct VNDB IDs concurrently without poisoning retry', () async {
     final inFlight = <String>{};
     final retryAfter = <String, DateTime>{};

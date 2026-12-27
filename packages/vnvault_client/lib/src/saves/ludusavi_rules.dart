@@ -43,29 +43,49 @@ void validateSaveSegment(String name) {
 
 /// Restricted rules for one installation. When supplied, these replace the
 /// broad automatic save-directory guesses. Explicit extra directories remain.
-final class LudusaviRules {
-  const LudusaviRules({
+sealed class LudusaviRules {
+  const LudusaviRules._({
     required this.game,
     required this.windowsProfile,
-    required this.files,
-    required this.registry,
-    required this.store,
     required this.filePatterns,
   });
 
   final String game;
   final String? windowsProfile;
+
+  /// The exact supported entries from the manifest, for approval before sync.
+  final List<String> filePatterns;
+
+  int get fileRuleCount;
+  int get registryValueCount;
+}
+
+/// Internal parsed rule set carrying filesystem and registry rule details.
+///
+/// Kept out of the public `package:vnvault_client/saves.dart` barrel so
+/// [SaveFileRule] and [RegistrySlot] remain internal implementation details.
+final class ParsedLudusaviRules extends LudusaviRules {
+  const ParsedLudusaviRules({
+    required super.game,
+    required super.windowsProfile,
+    required this.files,
+    required this.registry,
+    required this.store,
+    required super.filePatterns,
+  }) : super._();
+
   final Map<String, SaveFileRule> files;
   final Map<String, RegistrySlot> registry;
   final SaveRegistry? store;
 
-  /// The exact supported entries from the manifest, for approval before sync.
-  final List<String> filePatterns;
+  @override
   int get fileRuleCount => files.length;
+
+  @override
   int get registryValueCount => registry.length;
 
   /// Pure parser for a trusted Ludusavi manifest for one exact title.
-  factory LudusaviRules.parse(
+  factory ParsedLudusaviRules.parse(
     String manifest,
     String title,
     String gameDirectory, {
@@ -180,7 +200,7 @@ final class LudusaviRules {
     if (files.isEmpty && values.isEmpty) {
       throw const FormatException('No compatible save rules');
     }
-    return LudusaviRules(
+    return ParsedLudusaviRules(
       game: gamePath,
       windowsProfile: windowsProfile,
       files: files,

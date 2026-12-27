@@ -1,8 +1,9 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/vnvault_client.dart';
 
-import '../../core/admin_models.dart';
+import '../../core/operations.dart';
 import '../auth/auth_controller.dart';
+import 'library_model.dart';
 
 part 'library_controller.g.dart';
 

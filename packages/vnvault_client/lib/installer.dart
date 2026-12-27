@@ -5,19 +5,16 @@ import 'package:path/path.dart' as path;
 
 import 'src/installer/build_manifest.dart';
 import 'src/installer/embedded_saves.dart';
+import 'src/installer/install_session.dart';
 import 'src/installer/install_storage.dart';
 import 'src/installer/part_downloader.dart';
 import 'src/save_recovery.dart';
 import 'src/storage_paths.dart';
 
 export 'src/installer/embedded_saves.dart' show ExtraSaveFiles;
+export 'src/installer/install_session.dart'
+    show DownloadProgress, InstallCancelled;
 export 'src/save_recovery.dart' show SaveRecoveryRequired;
-
-typedef DownloadProgress = void Function(int received, int total);
-
-class InstallCancelled implements Exception {
-  const InstallCancelled();
-}
 
 /// Use a separate [root] per library server. No network access is required to
 /// resolve installed releases or roll back. Do not update a running game.
@@ -137,13 +134,9 @@ class GameInstaller {
       throw const FormatException('Unexpected game or patch');
     }
     final gameStorage = _storage.forGame(manifest.id);
-    final game = gameStorage.game;
     return gameStorage.exclusive(() async {
-      var aborted = false;
       void check() {
-        if (aborted || (cancelled?.call() ?? false)) {
-          throw const InstallCancelled();
-        }
+        if (cancelled?.call() ?? false) throw const InstallCancelled();
       }
 
       check();
@@ -155,114 +148,27 @@ class GameInstaller {
           await gameStorage.receiptMatches(prior, raw)) {
         check();
         onProgress?.call(manifest.total, manifest.total);
-        return File(path.join(game.path, prior.folder, prior.executable));
+        return File(
+          path.join(gameStorage.game.path, prior.folder, prior.executable),
+        );
       }
-      final pending = Directory(
-        path.join(game.path, 'pending-${manifest.version}'),
+      final session = InstallSession(
+        gameStorage: gameStorage,
+        manifest: manifest,
+        downloader: _downloader,
+        onProgress: onProgress,
+        cancelled: cancelled,
       );
-      await gameStorage.guard(pending.path);
-      await pending.create();
-      await gameStorage.guard(pending.path);
-      final stage = await game.createTemp('release-');
-      final release = InstalledRevision(
-        path.basename(stage.path),
-        manifest.version,
-        manifest.executable,
-      );
-      final client = HttpClient()
-        ..autoUncompress = false
-        ..connectionTimeout = const Duration(seconds: 15);
-      // A stalled socket produces no chunks to run the cancellation check.
-      // Closing this job's client interrupts both header and body waits.
-      final poll = cancelled == null
-          ? null
-          : Timer.periodic(const Duration(milliseconds: 250), (timer) {
-              if (cancelled()) {
-                aborted = true;
-                timer.cancel();
-                client.close(force: true);
-              }
-            });
-      var done = 0;
-
-      final File exe;
-      final InstalledRevision? previous;
       try {
-        onProgress?.call(0, manifest.total);
-        for (var i = 0; i < manifest.files.length; i++) {
-          check();
-          final part = manifest.files[i];
-          final segments = part.name.split('/');
-          final dest = File(path.joinAll([stage.path, ...segments]));
-          await _storage.guardPath(stage, dest.path, createParents: true);
-          final cache = File(path.join(pending.path, '$i'));
-          await _storage.guardPath(pending, cache.path);
-          if (prior != null) {
-            final local = File(
-              path.joinAll([game.path, prior.folder, ...segments]),
-            );
-            if (await gameStorage.guard(local.path, reuse: true) &&
-                await isVerifiedPart(local, part, check)) {
-              await _storage.copyFile(local, dest, check);
-            }
-          }
-          if (!await dest.exists()) {
-            if (!await isVerifiedPart(cache, part, check)) {
-              await _downloader.fetch(
-                client,
-                manifest.version,
-                i,
-                part,
-                cache,
-                check,
-                (n) => onProgress?.call(done + n, manifest.total),
-              );
-            }
-            await _storage.copyFile(cache, dest, check);
-          }
-          if (!await isVerifiedPart(dest, part, check)) {
-            throw const FormatException('Staged file failed verification');
-          }
-          done += part.size;
-          onProgress?.call(done, manifest.total);
-        }
-        check();
-        await _storage.paths.verify();
-        final receipt = gameStorage.receiptFileFor(release);
-        await _storage.guardPath(stage, receipt.path);
-        await receipt.writeAsString(raw, flush: true);
-        if (prior != null) {
-          await carrySaves(
-            gameStorage,
-            prior,
-            release,
-            manifest,
-            extraSaveFiles,
-            check: check,
-          );
-        }
-        check();
-        await gameStorage.guard(pending.path);
-        previous = isRepair
-            ? await gameStorage.readRevision(previous: true)
-            : prior;
-        exe = await gameStorage.activate(release, previous);
-      } catch (_) {
-        await _storage.paths.verifyForCleanup();
-        await gameStorage.guard(stage.path);
-        await stage.delete(recursive: true);
-        check();
-        rethrow;
+        return await session.run(
+          raw,
+          prior: prior,
+          isRepair: isRepair,
+          extraSaveFiles: extraSaveFiles,
+        );
       } finally {
-        poll?.cancel();
-        client.close(force: true);
+        session.dispose();
       }
-      // Cleanup can fail after activation. Never remove the live release.
-      await gameStorage.pruneStale({
-        release.folder,
-        if (previous != null) previous.folder,
-      });
-      return exe;
     });
   }
 }

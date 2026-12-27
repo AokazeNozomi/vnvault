@@ -1,25 +1,5 @@
 import 'dart:io';
 
-Uri canonicalOrigin(String value, {bool allowPath = false}) {
-  final uri = Uri.tryParse(value);
-  if (uri == null ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty ||
-      uri.authority.contains('@') ||
-      value.contains('\\') ||
-      uri.hasFragment ||
-      uri.hasQuery ||
-      uri.port < 1 ||
-      uri.port > 65535 ||
-      (!allowPath && uri.path.isNotEmpty && uri.path != '/') ||
-      !(uri.scheme == 'https' ||
-          (uri.scheme == 'http' &&
-              const {'localhost', '127.0.0.1', '::1'}.contains(uri.host)))) {
-    throw StateError('Invalid public origin or issuer');
-  }
-  return allowPath ? uri : Uri.parse(uri.origin);
-}
-
 InternetAddress _parseAddress(String input) {
   final address = InternetAddress.tryParse(input.trim());
   if (address == null || input.contains('%')) {
@@ -126,22 +106,5 @@ final class RequestLimits {
         ? 12000
         : 1800;
     return count <= limit;
-  }
-}
-
-/// An authenticated host has its own capacity even behind shared NAT.
-/// Polls are independent of transfers. A snapshot has up to 4096 blocks.
-class AgentBudget {
-  int _polls = 0;
-  int _blocks = 0;
-  int _window = -1;
-  bool take({required bool transfer, int? minute}) {
-    final now = minute ?? DateTime.now().millisecondsSinceEpoch ~/ 60000;
-    if (now != _window) {
-      _window = now;
-      _polls = 0;
-      _blocks = 0;
-    }
-    return transfer ? ++_blocks <= 12000 : ++_polls <= 360;
   }
 }

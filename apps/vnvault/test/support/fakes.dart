@@ -6,7 +6,6 @@ import 'package:path/path.dart' as p;
 import 'package:vnvault/core/preferences.dart';
 import 'package:vnvault/features/connections/artwork_client.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
-import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/library_repository.dart';
 import 'package:vnvault/features/vault/vault_storage.dart';
 import 'package:vnvault_client/vnvault_client.dart';
@@ -89,12 +88,10 @@ class FakeLibraryConnection extends Fake implements LibraryConnection {
     this._online = false,
     this._preferences = const Preferences(solid: true),
     Uri? origin,
-    GameRuntime? runtime,
     this._client,
     this._controlClient,
     this._artwork,
-  }) : origin = origin ?? Uri.parse('https://example.invalid'),
-       runtime = runtime ?? GameRuntime();
+  }) : origin = origin ?? Uri.parse('https://example.invalid');
 
   bool _online;
   @override
@@ -114,9 +111,6 @@ class FakeLibraryConnection extends Fake implements LibraryConnection {
   @override
   final Uri origin;
 
-  @override
-  final GameRuntime runtime;
-
   final Client? _client;
   @override
   Client get client => _client ?? (throw UnimplementedError('client'));
@@ -132,10 +126,6 @@ class FakeLibraryConnection extends Fake implements LibraryConnection {
       _artwork ?? (throw UnimplementedError('artwork'));
 
   final leases = <String>[];
-  final cleanups = <Future<void> Function()>[];
-
-  @override
-  void registerCleanup(Future<void> Function() close) => cleanups.add(close);
 
   @override
   Future<T> track<T>(Future<T> Function() operation) => operation();

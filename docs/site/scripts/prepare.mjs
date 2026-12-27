@@ -89,11 +89,7 @@ for (const [, body] of client.matchAll(/class Endpoint\w+ extends \w+\.EndpointR
     const args = params.trim().replace(/,$/, '');
     const signature = 'Future<' + result + '> client.' + name + '.' + method + '(' + args + ')';
     const formatted = '`' + signature.replace(/\b_i\w+\./g, '').replace(/\s+/g, ' ') + '`';
-    if (name === 'extension' && ['install', 'configure', 'credential'].includes(method)) {
-      lines.push('**Rejected legacy call** ' + formatted + '. Use [reviewed changes](/administration/#review-an-extension).');
-    } else {
-      lines.push(formatted);
-    }
+    lines.push(formatted);
     count++;
   }
 }

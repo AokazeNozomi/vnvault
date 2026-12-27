@@ -317,9 +317,6 @@ class Translations$extensions$en {
 	/// en: 'Purchase export (JSON)'
 	String get purchaseExport => 'Purchase export (JSON)';
 
-	/// en: 'SteamID64:Web API key'
-	String get steamCredentialLabel => 'SteamID64:Web API key';
-
 	/// en: 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.'
 	String get steamHelp => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.';
 
@@ -448,6 +445,9 @@ class Translations$extensions$en {
 
 	/// en: 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.'
 	String get itchOAuthHelp => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.';
+
+	/// en: 'Use a permanent API key (profile:owned, game:view:uploads).'
+	String get itchApiKeyHelp => 'Use a permanent API key (profile:owned, game:view:uploads).';
 
 	/// en: 'Import metadata'
 	String get importMetadata => 'Import metadata';
@@ -923,9 +923,6 @@ class Translations$stores$en {
 	/// en: 'View uploads'
 	String get uploads => 'View uploads';
 
-	/// en: 'Upload ID'
-	String get uploadId => 'Upload ID';
-
 	/// en: 'Upload ID · $id'
 	String uploadIdValue({required Object id}) => 'Upload ID · ${id}';
 
@@ -1107,7 +1104,6 @@ extension on Translations {
 			'extensions.connectTitle' => ({required Object id}) => 'Connect ${id}',
 			'extensions.metadataExport' => 'Metadata export (JSON)',
 			'extensions.purchaseExport' => 'Purchase export (JSON)',
-			'extensions.steamCredentialLabel' => 'SteamID64:Web API key',
 			'extensions.steamHelp' => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.',
 			'extensions.steamSessionPath' => ({required Object path}) => 'Server session directory · ${path}',
 			'extensions.steamKeepCredentialsHelp' => 'Leave SteamID64 and Web API key blank to keep the saved credentials while updating username, OS, or private App IDs.',
@@ -1151,6 +1147,7 @@ extension on Translations {
 			'extensions.storeLoginHelp' => 'Stored encrypted on the server to automatically refresh your session when it expires.',
 			'extensions.gogOAuthHelp' => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.',
 			'extensions.itchOAuthHelp' => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.',
+			'extensions.itchApiKeyHelp' => 'Use a permanent API key (profile:owned, game:view:uploads).',
 			'extensions.importMetadata' => 'Import metadata',
 			'extensions.replaceMetadata' => 'Replace metadata',
 			'extensions.importPurchases' => 'Import purchases',
@@ -1294,7 +1291,6 @@ extension on Translations {
 			'stores.steamUsernameRequired' => 'Add a Steam username to enable depot downloads',
 			'stores.dlsiteWorkerUnavailable' => 'Server DLsite worker is not configured',
 			'stores.uploads' => 'View uploads',
-			'stores.uploadId' => 'Upload ID',
 			'stores.uploadIdValue' => ({required Object id}) => 'Upload ID · ${id}',
 			'stores.noUploads' => 'No uploads are available for this purchase.',
 			'stores.uploadHelp' => 'Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.',

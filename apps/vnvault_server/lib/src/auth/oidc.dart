@@ -3,14 +3,25 @@ import 'dart:io' as io;
 
 import 'package:jose/jose.dart' show JsonWebKey;
 
-import '../random_token.dart';
-import 'policy.dart';
-import 'store.dart';
+import '../filesystem/random_token.dart';
+import 'http_auth.dart';
 
 typedef OidcJsonFetcher = Future<Map<String, dynamic>> Function(
   Uri url, {
   Map<String, String>? form,
 });
+
+/// Minimal state-storage contract so [Oidc] carries no Serverpod DB coupling.
+abstract interface class OidcStateStore {
+  Future<void> saveState(
+    String state,
+    String browser,
+    String verifier,
+    String nonce,
+  );
+
+  Future<Map<String, dynamic>> takeState(String state, String browser);
+}
 
 String _url64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 String _challenge(String text) => _url64(authDigest(text).bytes);
@@ -22,7 +33,7 @@ String _challenge(String text) => _url64(authDigest(text).bytes);
   required String issuer,
   required String client,
   required String nonce,
-  required String accessToken,
+  required String? accessToken,
   required int now,
 }) {
   final subject = claims['sub'];
@@ -52,7 +63,8 @@ String _challenge(String text) => _url64(authDigest(text).bytes);
   }
   if (claims.containsKey('at_hash')) {
     final hash = claims['at_hash'];
-    if (accessToken.isEmpty ||
+    if (accessToken == null ||
+        accessToken.isEmpty ||
         hash is! String ||
         !authMatches(
           hash,
@@ -95,6 +107,8 @@ class Oidc {
   final _attempt = Stopwatch();
   Map<String, dynamic>? _discovery;
   List<Map<String, dynamic>> _keys = [];
+  Future<Map<String, dynamic>>? _discoveryInFlight;
+  Future<void>? _keysInFlight;
   Uri get _callback => origin.resolve('/auth/oidc/callback');
 
   Uri _endpoint(Object? value) {
@@ -155,31 +169,37 @@ class Oidc {
     }
   }
 
-  Future<Map<String, dynamic>> _discover() async {
+  Future<Map<String, dynamic>> _discover() {
     if (_discovery != null && _discoveryAge.elapsed.inMinutes < 30) {
-      return _discovery!;
+      return Future.value(_discovery!);
     }
-    final base = issuer.endsWith('/') ? issuer : '$issuer/';
-    final discovery = await _json(
-      _endpoint('$base.well-known/openid-configuration'),
-    );
-    if (discovery['issuer'] != issuer) throw const AuthReject(502);
-    for (final field in [
-      'token_endpoint',
-      'authorization_endpoint',
-      'jwks_uri',
-      if (discovery['end_session_endpoint'] != null) 'end_session_endpoint',
-    ]) {
-      _endpoint(discovery[field]);
-    }
-    _discovery = discovery;
-    _discoveryAge
-      ..reset()
-      ..start();
-    return discovery;
+    return _discoveryInFlight ??= () async {
+      try {
+        final base = issuer.endsWith('/') ? issuer : '$issuer/';
+        final discovery = await _json(
+          _endpoint('$base.well-known/openid-configuration'),
+        );
+        if (discovery['issuer'] != issuer) throw const AuthReject(502);
+        for (final field in [
+          'token_endpoint',
+          'authorization_endpoint',
+          'jwks_uri',
+          if (discovery['end_session_endpoint'] != null) 'end_session_endpoint',
+        ]) {
+          _endpoint(discovery[field]);
+        }
+        _discovery = discovery;
+        _discoveryAge
+          ..reset()
+          ..start();
+        return discovery;
+      } finally {
+        _discoveryInFlight = null;
+      }
+    }();
   }
 
-  Future<Uri> start(AuthStore store, String binding) async {
+  Future<Uri> start(OidcStateStore store, String binding) async {
     final discovery = await _discover();
     final nonce = randomBase64UrlToken();
     final state = randomBase64UrlToken();
@@ -226,18 +246,8 @@ class Oidc {
     }
   }
 
-  Future<JsonWebKey> _key(Uri url, String kid) async {
-    List<AuthRow> candidates() => _keys.where((key) {
-      final ops = key['key_ops'];
-      return key['kid'] == kid &&
-          key['kty'] == 'RSA' &&
-          key['use'] == 'sig' &&
-          (!key.containsKey('alg') || key['alg'] == 'RS256') &&
-          (!key.containsKey('key_ops') ||
-              (ops is List && ops.contains('verify')));
-    }).toList();
-    if ((candidates().isEmpty || _keysAge.elapsed.inMinutes >= 30) &&
-        (!_attempt.isRunning || _attempt.elapsed.inSeconds >= 30)) {
+  Future<void> _refreshKeys(Uri url) => _keysInFlight ??= () async {
+    try {
       _attempt
         ..reset()
         ..start();
@@ -246,6 +256,27 @@ class Oidc {
       _keysAge
         ..reset()
         ..start();
+    } finally {
+      _keysInFlight = null;
+    }
+  }();
+
+  Future<JsonWebKey> _key(Uri url, String kid) async {
+    List<Map<String, dynamic>> candidates() => _keys.where((key) {
+      final ops = key['key_ops'];
+      return key['kid'] == kid &&
+          key['kty'] == 'RSA' &&
+          key['use'] == 'sig' &&
+          (!key.containsKey('alg') || key['alg'] == 'RS256') &&
+          (!key.containsKey('key_ops') ||
+              (ops is List && ops.contains('verify')));
+    }).toList();
+    if (_keysInFlight != null) {
+      await _keysInFlight;
+    }
+    if ((candidates().isEmpty || _keysAge.elapsed.inMinutes >= 30) &&
+        (!_attempt.isRunning || _attempt.elapsed.inSeconds >= 30)) {
+      await _refreshKeys(url);
     }
     final found = candidates();
     if (found.length != 1 || _keysAge.elapsed.inMinutes >= 30) {
@@ -255,7 +286,7 @@ class Oidc {
   }
 
   Future<({String owner, Set<String> groups})> complete(
-    AuthStore store,
+    OidcStateStore store,
     String binding,
     Map<String, List<String>> params,
   ) async {
@@ -302,14 +333,20 @@ class Oidc {
       )) {
         throw const AuthReject(401);
       }
+      final rawAccessToken = tokens['access_token'];
+      if (rawAccessToken != null && rawAccessToken is! String) {
+        throw const AuthReject(401);
+      }
       return validateClaims(
         decode(parts[1]),
         issuer: issuer,
         client: client,
         nonce: state['nonce'] as String,
-        accessToken: tokens['access_token'] as String,
+        accessToken: rawAccessToken as String?,
         now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
+    } on AuthReject {
+      rethrow;
     } on Object {
       throw const AuthReject(401);
     }

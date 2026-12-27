@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../core/translations.g.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/auth/sign_in_view.dart';
+import '../ui/admin_chrome.dart';
 import 'console_shell.dart';
-import 'ui/admin_chrome.dart';
 
 class AdminApp extends ConsumerWidget {
   const AdminApp({required this.navigate, super.key});

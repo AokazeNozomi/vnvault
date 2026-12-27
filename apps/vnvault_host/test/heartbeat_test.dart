@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:test/test.dart';
-import 'package:vnvault_host/heartbeat.dart';
+import 'package:vnvault_host/src/heartbeat.dart';
 
 void main() {
   const interval = Duration(milliseconds: 5);

@@ -65,26 +65,6 @@ class EndpointExtension extends _isc.EndpointRef {
   _ida.Future<String> repository(String url) => caller
       .callServerEndpoint<String>('extension', 'repository', {'url': url});
 
-  /// This older contract cannot carry the reviewed manifest and source hashes.
-  /// Keep the route for older clients, but never act on an unpinned request.
-  _ida.Future<String> install(String url, String id) =>
-      caller.callServerEndpoint<String>('extension', 'install', {
-        'url': url,
-        'id': id,
-      });
-
-  _ida.Future<String> configure(String id, String action) =>
-      caller.callServerEndpoint<String>('extension', 'configure', {
-        'id': id,
-        'action': action,
-      });
-
-  _ida.Future<String> credential(String id, String credential) =>
-      caller.callServerEndpoint<String>('extension', 'credential', {
-        'id': id,
-        'credential': credential,
-      });
-
   _ida.Future<String> invoke(String id, String operation, String input) =>
       caller.callServerEndpoint<String>('extension', 'invoke', {
         'id': id,

@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart' as win;
 
+import '../../core/platform.dart';
 import 'linux_mount.dart' as linux;
 import 'windows_mount.dart' as windows;
 
@@ -108,15 +109,15 @@ final class _SessionLease {
 /// gocryptfs on Linux. Windows support requires explicit opt-in with a
 /// trusted cppcryptfsctl binary and a running cppcryptfs desktop process.
 final class DesktopVaultStorage implements VaultStorageMonitor {
-  static bool get available {
+  static Future<bool> get available async {
     if (Platform.isLinux) {
       return Platform.environment['XDG_RUNTIME_DIR'] != null &&
-          File('/usr/bin/gocryptfs').existsSync() &&
-          File('/usr/bin/fusermount3').existsSync();
+          await File('/usr/bin/gocryptfs').exists() &&
+          await File('/usr/bin/fusermount3').exists();
     }
     if (Platform.isWindows) {
       final path = Platform.environment['VNV_CRYPT_CTL'];
-      return path != null && p.isAbsolute(path) && File(path).existsSync();
+      return path != null && p.isAbsolute(path) && await File(path).exists();
     }
     return false;
   }
@@ -145,7 +146,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
 
   @override
   Future<bool> configured() async {
-    if (!available) return false;
+    if (!await available) return false;
     final config = File(p.join(_cipher.path, 'gocryptfs.conf'));
     if (Platform.isWindows) {
       if (await _directDirectory(_cipher) == null) return false;
@@ -154,25 +155,10 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
     return config.exists();
   }
 
-  static bool mountedLinux(String table, String path) =>
-      linux.mountedLinux(table, path);
-
-  static String linuxMountSource(List<int> nonce) =>
-      linux.linuxMountSource(nonce);
-
-  static String? linuxMountIdentity(
-    String table,
-    String path, {
-    String? expectedSource,
-  }) => linux.linuxMountIdentity(table, path, expectedSource: expectedSource);
-
-  static windows.WindowsPointIdentity windowsPointIdentity(Directory point) =>
-      windows.windowsPointIdentity(point);
-
   /// Check only the known runtime path, even if mount tools are no longer
   /// installed. Never inspect a cipher directory or adopt an existing mount.
   static Future<bool> startupReady({Directory? runtime}) async {
-    if (!Platform.isWindows && !Platform.isLinux) return true;
+    if (!isDesktop) return true;
     final base =
         runtime?.path ??
         Platform.environment[Platform.isLinux
@@ -309,7 +295,9 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
 
   @override
   Future<Directory> mount(String passphrase, {required bool initialize}) async {
-    if (!available || _lease != null) throw StateError('Storage unavailable');
+    if (!await available || _lease != null) {
+      throw StateError('Storage unavailable');
+    }
     if (passphrase.isEmpty ||
         passphrase.contains(RegExp(r'[\r\n\x00]')) ||
         utf8.encode(passphrase).length > 128 ||
@@ -358,7 +346,7 @@ final class DesktopVaultStorage implements VaultStorageMonitor {
       _owned = true;
       if (Platform.isLinux) {
         final random = Random.secure();
-        final source = linuxMountSource(
+        final source = linux.linuxMountSource(
           List.generate(18, (_) => random.nextInt(256)),
         );
         try {

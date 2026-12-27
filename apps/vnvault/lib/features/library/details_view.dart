@@ -7,10 +7,9 @@ import '../../core/preferences.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/art.dart';
 import '../../ui/glass_controls.dart';
-import '../connections/artwork_client.dart';
 import '../connections/connection_controller.dart';
 import '../settings/settings_controller.dart';
-import 'artwork_controls.dart';
+import 'artwork_controls_view.dart';
 import 'library_controller.dart';
 import 'library_model.dart';
 
@@ -18,6 +17,54 @@ typedef NovelActionsBuilder = Widget Function(
   BuildContext context,
   Novel novel,
 );
+
+final class _DetailsSlice {
+  const _DetailsSlice(this.novel, this.editions);
+  final Novel novel;
+  final List<Novel> editions;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _DetailsSlice ||
+        !identical(novel, other.novel) ||
+        editions.length != other.editions.length) {
+      return false;
+    }
+    for (var i = 0; i < editions.length; i++) {
+      if (!identical(editions[i], other.editions[i])) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    identityHashCode(novel),
+    Object.hashAll(editions.map(identityHashCode)),
+  );
+}
+
+final class _OwnedRelations {
+  const _OwnedRelations(this.byId);
+  final Map<String, Novel> byId;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _OwnedRelations || byId.length != other.byId.length) {
+      return false;
+    }
+    for (final entry in byId.entries) {
+      if (!identical(other.byId[entry.key], entry.value)) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(
+    byId.entries.map((e) => Object.hash(e.key, identityHashCode(e.value))),
+  );
+}
 
 class DetailsView extends ConsumerStatefulWidget {
   const DetailsView({required this.novel, this.actionsBuilder, super.key});
@@ -59,20 +106,45 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final prefs = ref.watch(settingsProvider);
+    final selectedPrefs = ref.watch(
+      settingsProvider.select(
+        (p) => (
+          solid: p.solid,
+          spoiler: p.spoiler,
+          sexual: p.sexual,
+          violence: p.violence,
+          content: p.content,
+          technical: p.technical,
+          sensitive: p.sensitive,
+        ),
+      ),
+    );
+    final prefs = Preferences(
+      solid: selectedPrefs.solid,
+      spoiler: selectedPrefs.spoiler,
+      sexual: selectedPrefs.sexual,
+      violence: selectedPrefs.violence,
+      content: selectedPrefs.content,
+      technical: selectedPrefs.technical,
+      sensitive: selectedPrefs.sensitive,
+    );
     final connection = ref.watch(connectionProvider);
     final online = connection.online;
-    final titles = ref.watch(libraryProvider).asData?.value.novels ?? <Novel>[];
-    final novel =
-        titles.where((e) => e.id == _selection.id).firstOrNull ?? _selection;
-    final editions = titles
-        .where((e) => e.editionKey == novel.editionKey)
-        .toList();
+    final selected = _selection;
+    final slice = ref.watch(
+      libraryProvider.select((value) {
+        final titles = value.asData?.value.novels ?? const <Novel>[];
+        final current =
+            titles.where((e) => e.id == selected.id).firstOrNull ?? selected;
+        final editions = titles
+            .where((e) => e.editionKey == current.editionKey)
+            .toList();
+        return _DetailsSlice(current, editions);
+      }),
+    );
+    final novel = slice.novel;
+    final editions = slice.editions;
     final meta = novel.metadata;
-    final owned = {
-      for (final n in titles)
-        if (label(n.metadata['id']).isNotEmpty) n.metadata['id']: n,
-    };
     final tags = novel.tags(prefs);
     final characters = novel.characters(prefs);
     final releases = objects(meta['releases']);
@@ -84,13 +156,12 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
               .whereType<Uri>()
               .toList()
         : <Uri>[];
-    final poster = online ? artwork(meta['image'], prefs) : null;
-    final reviewed = novel.reviewedCover(prefs);
-    final cover = reviewed != null
-        ? MemoryImage(reviewed)
-        : poster == null
-        ? null
-        : connection.artwork.image(poster);
+    final cover = resolveNovelCover(
+      novel,
+      prefs,
+      online: online,
+      resolveRemote: (url) => connection.artwork.image(url),
+    );
 
     final heading = _DetailsHeader(
       novel: novel,
@@ -194,21 +265,22 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                         if (screenshots.isNotEmpty)
                           _ScreenshotsSection(
                             screenshots: screenshots,
-                            artworkClient: connection.artwork,
+                            resolveImage: (url) =>
+                                connection.artwork.image(url),
                           ),
                         if (characters.isNotEmpty)
                           _CharactersSection(
                             characters: characters,
                             prefs: prefs,
                             online: online,
-                            artworkClient: connection.artwork,
+                            resolveImage: (url) =>
+                                connection.artwork.image(url),
                           ),
                         if (releases.isNotEmpty)
                           _ReleasesSection(releases: releases),
                         if (relations.isNotEmpty)
                           _RelationsSection(
                             relations: relations,
-                            owned: owned,
                             actionsBuilder: widget.actionsBuilder,
                           ),
                         if (links.isNotEmpty) _LinksSection(links: links),
@@ -417,10 +489,10 @@ class _TagsSection extends StatelessWidget {
 class _ScreenshotsSection extends StatelessWidget {
   const _ScreenshotsSection({
     required this.screenshots,
-    required this.artworkClient,
+    required this.resolveImage,
   });
   final List<Uri> screenshots;
-  final ArtworkClient artworkClient;
+  final ImageProvider Function(Uri url) resolveImage;
 
   @override
   Widget build(BuildContext context) {
@@ -437,7 +509,7 @@ class _ScreenshotsSection extends StatelessWidget {
               itemCount: screenshots.length,
               separatorBuilder: (_, _) => const SizedBox(width: 14),
               itemBuilder: (context, i) {
-                final image = artworkClient.image(screenshots[i]);
+                final image = resolveImage(screenshots[i]);
                 return InkWell(
                   onTap: () => GlassDialog.show<void>(
                     context: context,
@@ -488,12 +560,12 @@ class _CharactersSection extends StatelessWidget {
     required this.characters,
     required this.prefs,
     required this.online,
-    required this.artworkClient,
+    required this.resolveImage,
   });
   final List<Fields> characters;
   final Preferences prefs;
   final bool online;
-  final ArtworkClient artworkClient;
+  final ImageProvider Function(Uri url) resolveImage;
 
   @override
   Widget build(BuildContext context) {
@@ -501,41 +573,52 @@ class _CharactersSection extends StatelessWidget {
     return _SectionCard(
       title: t.characters,
       children: [
-        for (final c in characters)
-          ExpansionTile(
-            title: Text(label(c['name'])),
-            subtitle: Text(
-              [
-                label(c['role']),
-                names(c['voices']),
-              ].where((s) => s.isNotEmpty).join(' · '),
-            ),
-            leading: online && artwork(c['image'], prefs, small: true) != null
-                ? Image(
-                    image: artworkClient.image(
-                      artwork(c['image'], prefs, small: true)!,
-                    ),
-                    width: 50,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const Icon(Icons.person_outline),
-                  )
-                : null,
-            expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            childrenPadding: const EdgeInsets.all(16),
-            children: [
-              Text(
-                visibleDescription(c['description'], prefs, t.spoilerHidden),
-              ),
-              Wrap(
-                spacing: 6,
+        for (final c in characters) ...[
+          Builder(
+            builder: (context) {
+              final avatar = online
+                  ? artwork(c['image'], prefs, small: true)
+                  : null;
+              return ExpansionTile(
+                title: Text(label(c['name'])),
+                subtitle: Text(
+                  [
+                    label(c['role']),
+                    names(c['voices']),
+                  ].where((s) => s.isNotEmpty).join(' · '),
+                ),
+                leading: avatar != null
+                    ? Image(
+                        image: resolveImage(avatar),
+                        width: 50,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) =>
+                            const Icon(Icons.person_outline),
+                      )
+                    : null,
+                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                childrenPadding: const EdgeInsets.all(16),
                 children: [
-                  for (final trait in objects(c['traits']))
-                    if (permitted(trait, prefs))
-                      Chip(label: Text(label(trait['name']))),
+                  Text(
+                    visibleDescription(
+                      c['description'],
+                      prefs,
+                      t.spoilerHidden,
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final trait in objects(c['traits']))
+                        if (permitted(trait, prefs))
+                          Chip(label: Text(label(trait['name']))),
+                    ],
+                  ),
                 ],
-              ),
-            ],
+              );
+            },
           ),
+        ],
       ],
     );
   }
@@ -566,40 +649,62 @@ class _ReleasesSection extends StatelessWidget {
   );
 }
 
-class _RelationsSection extends StatelessWidget {
+class _RelationsSection extends ConsumerWidget {
   const _RelationsSection({
     required this.relations,
-    required this.owned,
     required this.actionsBuilder,
   });
   final List<Fields> relations;
-  final Map<dynamic, Novel> owned;
   final NovelActionsBuilder? actionsBuilder;
 
   @override
-  Widget build(BuildContext context) => _SectionCard(
-    title: context.t.relations,
-    children: [
+  Widget build(BuildContext context, WidgetRef ref) {
+    final relationIds = {
       for (final relation in relations)
-        ListTile(
-          title: Text(label(relation['title'])),
-          subtitle: Text(label(relation['relation'])),
-          trailing: owned[relation['id']] == null
-              ? null
-              : const Icon(Icons.chevron_right_rounded),
-          onTap: owned[relation['id']] == null
-              ? null
-              : () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => DetailsView(
-                      novel: owned[relation['id']]!,
-                      actionsBuilder: actionsBuilder,
-                    ),
-                  ),
-                ),
-        ),
-    ],
-  );
+        if (label(relation['id']) case final id when id.isNotEmpty) id,
+    };
+    final owned = ref
+        .watch(
+          libraryProvider.select((value) {
+            final titles = value.asData?.value.novels ?? const <Novel>[];
+            return _OwnedRelations({
+              for (final n in titles)
+                if (label(n.metadata['id']) case final id
+                    when relationIds.contains(id))
+                  id: n,
+            });
+          }),
+        )
+        .byId;
+    return _SectionCard(
+      title: context.t.relations,
+      children: [
+        for (final relation in relations)
+          Builder(
+            builder: (context) {
+              final target = owned[label(relation['id'])];
+              return ListTile(
+                title: Text(label(relation['title'])),
+                subtitle: Text(label(relation['relation'])),
+                trailing: target == null
+                    ? null
+                    : const Icon(Icons.chevron_right_rounded),
+                onTap: target == null
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => DetailsView(
+                            novel: target,
+                            actionsBuilder: actionsBuilder,
+                          ),
+                        ),
+                      ),
+              );
+            },
+          ),
+      ],
+    );
+  }
 }
 
 class _LinksSection extends StatelessWidget {

@@ -1,21 +1,63 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/validation.dart';
 
-import '../../core/admin_models.dart';
+import '../../core/extension_models.dart';
+import '../../core/operations.dart';
 import '../auth/auth_controller.dart';
+import '../extensions/extensions_controller.dart';
 import '../overview/overview_controller.dart';
 import '../storage/storage_controller.dart';
+import 'stores_model.dart';
 
 part 'stores_controller.g.dart';
 
 @riverpod
-Future<StoreCatalog> store(Ref ref, String id, String account, int page) =>
-    ref.watch(adminClientProvider).catalog(id, page, account: account);
+Future<StoreCatalog> store(Ref ref, String id, String account, int page) {
+  // Refetch automatically when the extension's enabled state, revision, or credential changes.
+  ref.watch(
+    extensionsProvider.select(
+      (async) => async.asData?.value.extensions
+          .where((extension) => extension.id == id)
+          .map(
+            (extension) => (
+              extension.enabled,
+              extension.revision,
+              extension.configured,
+            ),
+          )
+          .firstOrNull,
+    ),
+  );
+  return ref.watch(adminClientProvider).catalog(id, page, account: account);
+}
 
 @Riverpod(keepAlive: true)
 class StoresController extends _$StoresController {
   @override
   void build() {}
+
+  Future<StoreOAuthStart> startStoreOAuth(String id) async {
+    final result = await ref
+        .read(adminClientProvider)
+        .execute(Operation.startStoreOAuth, {'id': id});
+    return StoreOAuthStart.fromJson(result);
+  }
+
+  Future<void> setStoreCredential(
+    InstalledExtension item,
+    String credential, {
+    String account = defaultStoreAccountId,
+    String? label,
+  }) async {
+    try {
+      await ref
+          .read(extensionsControllerProvider.notifier)
+          .setCredential(item, credential, account: account, label: label);
+    } finally {
+      if (ref.mounted) ref.invalidate(storeProvider);
+    }
+  }
 
   Future<void> syncCatalog(
     String id, {

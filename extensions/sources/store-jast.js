@@ -87,7 +87,10 @@
     }
     const {items} = loadPage(page);
     const match = items.find(item => item.id === input.id);
-    if (input.standardOnly && (!match || match.isAdult !== false)) {
+    if (!match) {
+      throw Error('Review the catalog again');
+    }
+    if (input.standardOnly && match.isAdult !== false) {
       throw Error('Content denied');
     }
     let body = {

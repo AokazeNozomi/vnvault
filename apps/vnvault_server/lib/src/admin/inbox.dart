@@ -5,9 +5,10 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 import 'package:vnvault_client/validation.dart';
 
-import '../builds/promoter.dart';
-import '../builds/safe_fs.dart';
+import '../filesystem/build_paths.dart';
+import '../filesystem/safe_filesystem.dart';
 import 'downloads.dart';
+import 'promoter.dart';
 
 /// The inbox is a private, operator-owned directory separate from the library.
 /// Only a verified download renamed into the flat vnv- namespace is managed.
@@ -19,7 +20,6 @@ class StoreInbox {
   final Directory library;
 
   static final _name = RegExp(r'^vnv-([0-9a-f]{32})-([0-9a-f]{64})$');
-  static final _id = RegExp(r'^[0-9a-f]{32}$');
   bool _checking = false;
 
   Future<String> _root() async {
@@ -44,7 +44,9 @@ class StoreInbox {
     bool Function() cancelled,
     Future<File> Function(Directory stage) download,
   ) async {
-    if (!_id.hasMatch(jobId)) throw const FormatException('Invalid job ID');
+    if (!jobIdPattern.hasMatch(jobId)) {
+      throw const FormatException('Invalid job ID');
+    }
     final root = await _root();
     if (cancelled()) throw StateError('Cancelled');
     final temporary = await Directory(root).createTemp('pending-');
@@ -161,7 +163,7 @@ class StoreInbox {
     try {
       final root = await _root();
       final name = 'vnv-$id-$digest';
-      if (!_id.hasMatch(id) ||
+      if (!jobIdPattern.hasMatch(id) ||
           !isSha256Hex(digest) ||
           (await _describe(root, name))['stamp'] != stamp) {
         throw StateError('Review this item again');
@@ -185,9 +187,7 @@ class StoreInbox {
     String id,
     String digest,
     String stamp, {
-    required String destinationKind,
-    required String targetName,
-    String? entryFolder,
+    required PromotionTarget target,
     String? sevenZipPath,
     String? innoExtractPath,
   }) async {
@@ -202,9 +202,7 @@ class StoreInbox {
         digest: digest,
         stamp: stamp,
         describe: _describe,
-        destinationKind: destinationKind,
-        targetName: targetName,
-        entryFolder: entryFolder,
+        target: target,
         sevenZipPath: sevenZipPath,
         innoExtractPath: innoExtractPath,
       );

@@ -1,67 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
+import 'desktop_video_binding.dart';
 import 'linux_audio_probe.dart';
 import 'playback_sample.dart';
 import 'stream_transport.dart';
-
-/// The desktop plugin registers a native stream in onAddStream, which can
-/// follow onTrack. Looking up the stream before registration silently fails.
-final class DesktopVideoBinding {
-  DesktopVideoBinding(this._renderer, this._onFailure);
-
-  final RTCVideoRenderer _renderer;
-  final VoidCallback _onFailure;
-  MediaStream? _video;
-  bool _registered = false;
-  bool _closed = false;
-  Future<void> _pending = Future.value();
-
-  void track(MediaStream stream) {
-    if (_closed) return;
-    _video = stream;
-    _registered = false;
-    _attach(stream);
-  }
-
-  void registered(MediaStream stream) {
-    final video = _video;
-    if (video == null ||
-        _registered ||
-        video.id != stream.id ||
-        video.ownerTag != stream.ownerTag) {
-      return;
-    }
-    _registered = true;
-    _attach(video, retry: true);
-  }
-
-  void _attach(MediaStream stream, {bool retry = false}) {
-    _pending = _pending.then((_) async {
-      if (!identical(_video, stream)) return;
-      if (retry && _renderer.videoWidth > 0 && _renderer.videoHeight > 0) {
-        return;
-      }
-      try {
-        // The desktop plugin selects the stream's first video track for ''.
-        await _renderer.setSrcObject(stream: stream, trackId: '');
-      } on Object {
-        if (identical(_video, stream)) _onFailure();
-      }
-    });
-  }
-
-  Future<void> close() {
-    _closed = true;
-    _video = null;
-    return _pending;
-  }
-}
 
 /// A receive-only peer. It never requests camera or microphone access.
 final class RtcStream implements StreamTransport {
@@ -86,21 +33,23 @@ final class RtcStream implements StreamTransport {
   RTCPeerConnection? _peer;
   RTCDataChannel? _channel;
   SelkiesSignaling? _signal;
+  Future<void>? _opening;
+  Future<void>? _closing;
   Future<void>? _negotiation;
   Timer? _heartbeat;
   Timer? _deadline;
   bool _closed = false;
   bool _secure = false;
-  bool initialized = false;
-  bool get hasVideo => _renderer.videoWidth > 0 && _renderer.videoHeight > 0;
+  bool _initialized = false;
+  bool get _hasVideo => _renderer.videoWidth > 0 && _renderer.videoHeight > 0;
 
   @override
-  bool get isReady => initialized;
+  bool get isReady => _initialized;
 
   Future<
     ({int? bytes, int? dropped, int? concealed, int? decoded, String? decoder})?
   >
-  statistics() async {
+  _statistics() async {
     final peer = _peer;
     if (peer == null || _closed) return null;
     try {
@@ -159,83 +108,90 @@ final class RtcStream implements StreamTransport {
     required SelkiesAuth auth,
     required bool audio,
   }) async {
-    _secure = auth is SelkiesTokenAuth;
-    if (Platform.isLinux &&
-        !await (_checkAudio?.call() ?? _audioProbe.available())) {
-      _finish(
-        'WebRTC requires pactl and a working PulseAudio or PipeWire Pulse service, even when muted.',
-      );
-      return;
-    }
     if (_closed) return;
-    await _renderer.initialize();
-    if (_closed) {
-      await _renderer.dispose();
-      return;
-    }
-    initialized = true;
-    final peer = await _createPeer({
-      'sdpSemantics': 'unified-plan',
-      'iceServers': <Map<String, dynamic>>[],
-    });
-    if (_closed) {
-      await peer.dispose();
-      return;
-    }
-    _peer = peer;
-    peer.onConnectionState = (state) {
-      if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
-          state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
-          state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
-        _finish('WebRTC transport failed.');
+    final opening = Completer<void>();
+    _opening = opening.future;
+    var failed = false;
+    try {
+      _secure = auth is SelkiesTokenAuth;
+      if (Platform.isLinux &&
+          !await (_checkAudio?.call() ?? _audioProbe.available())) {
+        _finish(
+          'WebRTC requires pactl and a working PulseAudio or PipeWire Pulse service, even when muted.',
+        );
+        return;
       }
-    };
-    peer.onIceCandidate = (candidate) {
-      if (!_closed && candidate.candidate?.isNotEmpty == true) {
-        _signal?.send({'ice': candidate.toMap()});
-      }
-    };
-    if (Platform.isWindows || Platform.isLinux) {
-      final binding = DesktopVideoBinding(
-        _renderer,
-        () => _finish('WebRTC video attachment failed.'),
-      );
-      _desktop = binding;
-      peer.onAddStream = binding.registered;
-    }
-    peer.onTrack = (event) {
-      if (_closed || _ended.isCompleted) return;
-      if (event.track.kind == 'audio') event.track.enabled = audio;
-      if (event.track.kind == 'video' && event.streams.isNotEmpty) {
-        final stream = event.streams.first;
-        final desktop = _desktop;
-        if (desktop == null) {
-          _renderer.srcObject = stream;
-        } else {
-          desktop.track(stream);
+      if (_closed) return;
+      await _renderer.initialize();
+      _initialized = true;
+      if (_closed) return;
+      final peer = await _createPeer({
+        'sdpSemantics': 'unified-plan',
+        'iceServers': <Map<String, dynamic>>[],
+      });
+      _peer = peer;
+      if (_closed) return;
+      peer.onConnectionState = (state) {
+        if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
+            state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
+            state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+          _finish('WebRTC transport failed.');
         }
+      };
+      peer.onIceCandidate = (candidate) {
+        if (!_closed && candidate.candidate?.isNotEmpty == true) {
+          _signal?.send({'ice': candidate.toMap()});
+        }
+      };
+      if (Platform.isWindows || Platform.isLinux) {
+        final binding = DesktopVideoBinding(
+          _renderer,
+          () => _finish('WebRTC video attachment failed.'),
+        );
+        _desktop = binding;
+        peer.onAddStream = binding.registered;
       }
-    };
-    peer.onDataChannel = _onChannel;
-    final signal = await SelkiesSignaling.connect(
-      endpoint,
-      attempt: attempt,
-      auth: auth,
-    );
-    if (_closed || _ended.isCompleted) {
-      signal.close();
-      return;
+      peer.onTrack = (event) {
+        if (_closed || _ended.isCompleted) return;
+        if (event.track.kind == 'audio') event.track.enabled = audio;
+        if (event.track.kind == 'video' && event.streams.isNotEmpty) {
+          final stream = event.streams.first;
+          final desktop = _desktop;
+          if (desktop == null) {
+            _renderer.srcObject = stream;
+          } else {
+            desktop.track(stream);
+          }
+        }
+      };
+      peer.onDataChannel = _onChannel;
+      final signal = await SelkiesSignaling.connect(
+        endpoint,
+        attempt: attempt,
+        auth: auth,
+      );
+      _signal = signal;
+      if (_closed || _ended.isCompleted) {
+        signal.close();
+        return;
+      }
+      _deadline = Timer(
+        SelkiesSession.defaultStartupTimeout,
+        () => _finish('Timed out waiting for WebRTC video.'),
+      );
+      _heartbeat = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => controls.heartbeat(),
+      );
+      _negotiation = _negotiate(signal, peer);
+    } on Object {
+      failed = true;
+      rethrow;
+    } finally {
+      if (!opening.isCompleted) opening.complete();
+      if (identical(_opening, opening.future)) _opening = null;
+      if (failed) await close();
     }
-    _signal = signal;
-    _deadline = Timer(
-      SelkiesSession.defaultStartupTimeout,
-      () => _finish('Timed out waiting for WebRTC video.'),
-    );
-    _heartbeat = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => controls.heartbeat(),
-    );
-    _negotiation = _negotiate(signal, peer);
   }
 
   Future<void> _negotiate(
@@ -289,7 +245,9 @@ final class RtcStream implements StreamTransport {
   void _onChannel(RTCDataChannel channel) {
     // Selkies also opens an unordered channel for optional pointer updates.
     // All button releases and keyboard changes need the reliable channel.
-    if (_ended.isCompleted || channel.label == 'pointer') return;
+    if (_ended.isCompleted || channel.label == selkiesPointerChannelLabel) {
+      return;
+    }
     _channel = channel;
     var opened = false;
     void onState(RTCDataChannelState state) {
@@ -297,44 +255,35 @@ final class RtcStream implements StreamTransport {
       if (state == RTCDataChannelState.RTCDataChannelOpen && !opened) {
         opened = true;
         if (!_secure) controls.grant(true);
-        _send(selkiesVideoSettings(webRtc: true, frameRate: frameRate));
-        _send('r,1280x800');
-        _send('START_VIDEO');
+        for (final command in selkiesWebRtcStartupCommands(
+          frameRate: frameRate,
+        )) {
+          _send(command);
+        }
       } else if (state == RTCDataChannelState.RTCDataChannelClosed) {
         _finish('WebRTC input channel closed.');
       }
     }
 
     channel.onMessage = (message) {
-      if (_ended.isCompleted ||
-          channel != _channel ||
-          message.isBinary ||
-          message.text.length > 1024 * 1024) {
+      if (_ended.isCompleted || channel != _channel || message.isBinary) {
         return;
       }
-      try {
-        final decoded = jsonDecode(message.text);
-        if (decoded is! Map<String, dynamic>) return;
-        if (decoded['type'] == 'ping') {
-          _send('pong,${DateTime.now().millisecondsSinceEpoch / 1000}');
-        }
-        final data = decoded['data'];
-        if (decoded['type'] == 'system' && data is Map<String, dynamic>) {
-          final action = data['action'];
-          if (action is String && action.startsWith('mk_access,')) {
-            controls.grant(action == 'mk_access,1');
-          }
-        }
-      } on FormatException {
-        // Ignore non-JSON notifications.
+      switch (parseSelkiesDataChannelMessage(message.text)) {
+        case SelkiesPingEvent():
+          _send(selkiesPong());
+        case SelkiesInputAccessEvent(:final allowed):
+          controls.grant(allowed);
+        case null:
+          break;
       }
     };
     channel.onDataChannelState = onState;
     if (channel.state != null) onState(channel.state!);
   }
 
-  void refreshSize() {
-    if (hasVideo) {
+  void _refreshSize() {
+    if (_hasVideo) {
       _deadline?.cancel();
       controls.width = _renderer.videoWidth;
       controls.height = _renderer.videoHeight;
@@ -348,15 +297,15 @@ final class RtcStream implements StreamTransport {
     required String Function(int bytes) formatRate,
   }) async {
     if (_closed) return (status: null, sample: null);
-    refreshSize();
-    final stats = includeDiagnostics && hasVideo ? await statistics() : null;
+    _refreshSize();
+    final stats = includeDiagnostics && _hasVideo ? await _statistics() : null;
     if (_closed) return (status: null, sample: null);
     final counters = [
       if (stats?.bytes case final int bytes) formatRate(bytes),
       if (stats?.dropped case final int dropped) ' · $dropped dropped',
       if (stats?.concealed case final int total) ' · $total concealed samples',
     ].join();
-    final sample = hasVideo
+    final sample = _hasVideo
         ? WebRtcPlaybackSample(
             elapsedMs: elapsedMs,
             width: controls.width,
@@ -368,7 +317,7 @@ final class RtcStream implements StreamTransport {
             concealedSamples: stats?.concealed,
           )
         : null;
-    final status = !hasVideo
+    final status = !_hasVideo
         ? 'Connecting to WebRTC'
         : 'WebRTC · ${controls.width}×${controls.height}$counters · ${controls.hasInput ? "Control" : "View only"}';
     return (status: status, sample: sample);
@@ -397,13 +346,15 @@ final class RtcStream implements StreamTransport {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     _closed = true;
     _audioProbe.cancel();
     _finish('Disconnected');
     _signal?.close();
     try {
+      await _opening;
       await _negotiation?.catchError((Object _) {});
       // Cancel queued attachments and drain a native bind already in flight
       // before either the peer or the renderer releases its resources.
@@ -412,7 +363,7 @@ final class RtcStream implements StreamTransport {
       // pointer channel) before it releases its native peer.
       await _peer?.dispose();
     } finally {
-      if (initialized) await _renderer.dispose();
+      if (_initialized) await _renderer.dispose();
     }
   }
 }

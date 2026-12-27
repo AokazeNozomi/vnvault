@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/validation.dart';
 
-import '../../core/admin_models.dart';
 import '../../core/translations.g.dart';
+import 'storage_model.dart';
 
 Future<PromotionRequest?> showPromoteDialog(
   BuildContext context,

@@ -79,9 +79,30 @@ void main() {
     }
   });
 
+  test('DownloadFailureReason round-trips wire codes', () {
+    expect(DownloadFailureReason.fromCode(null), isNull);
+    expect(DownloadFailureReason.fromCode('unknown'), isNull);
+    for (final reason in DownloadFailureReason.values) {
+      expect(DownloadFailureReason.fromCode(reason.code), reason);
+    }
+  });
+
+  test('isPortablePath validates non-empty portable relative paths', () {
+    expect(isPortablePath('game.exe'), isTrue);
+    expect(isPortablePath('data/scripts/main.ks'), isTrue);
+    expect(isPortablePath(''), isFalse);
+    expect(isPortablePath('/abs'), isFalse);
+    expect(isPortablePath('a//b'), isFalse);
+    expect(isPortablePath('../escape'), isFalse);
+    expect(isPortablePath('dir/.hidden'), isFalse);
+    expect(isPortablePath('dir/CON.txt'), isFalse);
+    expect(isPortablePath('a' * 2049), isFalse);
+  });
+
   test('validateSecureOrigin permits https and loopback http only', () {
     for (final valid in [
       'https://vnvault.example',
+      'https://vnvault.example/subpath',
       'http://127.0.0.1:8082',
       'http://[::1]:8082',
       'http://localhost:8082',
@@ -94,8 +115,11 @@ void main() {
       'https://user@example.org',
       'https://example.org?token=x',
       'https://example.org#frag',
+      'https://example.org:0',
       'https://',
       'ftp://example.org',
+      'wss://vnvault.example',
+      'ws://127.0.0.1:8082',
     ]) {
       expect(
         () => validateSecureOrigin(Uri.parse(invalid)),
@@ -103,6 +127,73 @@ void main() {
         reason: invalid,
       );
     }
+    expect(
+      () => validateSecureOrigin(
+        Uri.parse('https://vnvault.example/subpath'),
+        allowPath: false,
+      ),
+      throwsFormatException,
+    );
+    expect(
+      validateSecureOrigin(
+        Uri.parse('https://vnvault.example/'),
+        allowPath: false,
+      ).host,
+      'vnvault.example',
+    );
+    expect(
+      () => validateSecureOrigin(
+        Uri.parse('http://localhost:8082'),
+        allowLocalhost: false,
+      ),
+      throwsFormatException,
+    );
+    expect(
+      validateSecureOrigin(
+        Uri.parse('http://127.0.0.1:8082'),
+        allowLocalhost: false,
+      ).host,
+      '127.0.0.1',
+    );
+    expect(
+      validateSecureOrigin(
+        Uri.parse('wss://vnvault.example'),
+        allowWebSocket: true,
+      ).scheme,
+      'wss',
+    );
+    expect(
+      validateSecureOrigin(
+        Uri.parse('ws://127.0.0.1:8082'),
+        allowWebSocket: true,
+      ).scheme,
+      'ws',
+    );
+    expect(
+      () => validateSecureOrigin(
+        Uri.parse('ws://example.org'),
+        allowWebSocket: true,
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => validateSecureOrigin(
+        Uri(scheme: 'https', host: r'example.org\evil'),
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => validateSecureOrigin(
+        Uri(scheme: 'https', host: 'example.org', pathSegments: [r'a\b']),
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => validateSecureOrigin(
+        Uri(scheme: 'https', host: 'a@example.org'),
+      ),
+      throwsFormatException,
+    );
   });
 
   test('hasCaseInsensitivePathCollision catches duplicates and nesting', () {
@@ -135,6 +226,7 @@ void main() {
         expect(isValidStoreAccountId(invalid), isFalse, reason: invalid);
       }
 
+      expect(maxStoreAccounts, 16);
       expect(isValidStoreAccountLabel(''), isTrue);
       expect(isValidStoreAccountLabel('Main JP Account'), isTrue);
       expect(isValidStoreAccountLabel('a' * 64), isTrue);

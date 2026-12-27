@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:io' show Directory;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,9 +11,14 @@ import 'app/home.dart';
 import 'app/session_coordinator.dart';
 import 'features/connections/connection_controller.dart';
 import 'features/connections/connection_view.dart';
+import 'features/launcher/launcher_controller.dart';
+import 'features/launcher/runtime.dart';
 import 'features/library/library_repository.dart';
 import 'features/settings/settings_controller.dart';
+import 'features/vault/unlock_view.dart';
 import 'features/vault/vault_controller.dart';
+import 'features/vault/vault_guard_view.dart';
+import 'features/work/work_controller.dart';
 import 'features/work/work_repository.dart';
 import 'i18n/strings.g.dart';
 import 'ui/art.dart';
@@ -62,7 +67,9 @@ class _VNVaultState extends State<VNVault> {
       storage: widget.storage,
       startupCheck: widget.startupCheck,
     );
-    if (Platform.isIOS) _foreground = ForegroundCover(_coordinator.conceal);
+    if (_coordinator.usesForegroundCover) {
+      _foreground = ForegroundCover(_coordinator.conceal);
+    }
   }
 
   @override
@@ -78,52 +85,40 @@ class _VNVaultState extends State<VNVault> {
     return ListenableBuilder(
       listenable: coordinator,
       builder: (context, _) {
-        final cleanup = coordinator.cleanupRequired;
-        final current = cleanup
-            ? null
-            : Platform.isIOS
-            ? (coordinator.unlockedSession ?? coordinator.standardSession)
-            : (coordinator.vault.session != null
-                  ? coordinator.unlockedSession
-                  : coordinator.standardSession);
-        final unlock = coordinator.showUnlock && coordinator.unlocked == null;
-        final body = coordinator.startup != StartupStatus.ready
-            ? _SessionNotice(
-                message: coordinator.startup == StartupStatus.blocked
-                    ? context.t.sessionInUse
-                    : null,
-                retry: coordinator.startup == StartupStatus.blocked
-                    ? coordinator.retryStartup
-                    : null,
-              )
-            : cleanup
-            ? _SessionNotice(
-                message: coordinator.vault.closing
-                    ? context.t.sessionClosing
-                    : context.t.sessionCleanupFailed,
-                retry: coordinator.vault.closing ? null : coordinator.lock,
-              )
-            : unlock
-            ? UnlockForm(
-                configured: coordinator.configured,
-                onUnlock: coordinator.unlock,
-                onCancel: coordinator.conceal,
-              )
-            : current == null
-            ? ConnectForm(
-                initialServer: coordinator.initialServer,
-                initialProfile: coordinator.initialProfile,
-                onConnect: coordinator.connectStandard,
-              )
-            : Home(onDisconnect: coordinator.disconnect);
-        final nav = MaterialApp(
-          key: ObjectKey(
-            cleanup
-                ? coordinator.vault
-                : unlock
-                ? coordinator
-                : current?.connection,
+        final screen = coordinator.screen;
+        final current = screen is ActiveSession ? screen.session : null;
+        final body = switch (screen) {
+          StartupScreen(:final blocked) => _SessionNotice(
+            message: blocked ? context.t.sessionInUse : null,
+            retry: blocked ? coordinator.retryStartup : null,
           ),
+          CleanupScreen(:final closing) => _SessionNotice(
+            message: closing
+                ? context.t.sessionClosing
+                : context.t.sessionCleanupFailed,
+            retry: closing ? null : coordinator.lock,
+          ),
+          UnlockScreen() => UnlockForm(
+            configured: coordinator.configured,
+            onUnlock: coordinator.unlock,
+            onCancel: coordinator.conceal,
+          ),
+          ConnectScreen(:final initialServer, :final initialProfile) =>
+            ConnectForm(
+              initialServer: initialServer,
+              initialProfile: initialProfile,
+              onConnect: coordinator.connectStandard,
+            ),
+          ActiveSession() => Home(onDisconnect: coordinator.disconnect),
+        };
+        final navKey = switch (screen) {
+          CleanupScreen() => ObjectKey(coordinator.vault),
+          UnlockScreen() => ObjectKey(coordinator),
+          ActiveSession(:final session) => ObjectKey(session.connection),
+          StartupScreen() || ConnectScreen() => null,
+        };
+        final nav = MaterialApp(
+          key: navKey,
           title: 'VNVault',
           shortcuts: VNVault.shortcuts,
           debugShowCheckedModeBanner: false,
@@ -153,7 +148,7 @@ class _VNVaultState extends State<VNVault> {
               data: const GlassThemeData(accentColor: accent),
               child: child!,
             );
-            if (current == null || unlock) return themed;
+            if (current == null) return themed;
             return Consumer(
               builder: (context, ref, inner) {
                 final solid = ref.watch(
@@ -171,14 +166,20 @@ class _VNVaultState extends State<VNVault> {
           },
           home: RouteGlass(child: body),
         );
-        final scoped = current == null || unlock
+        final scoped = current == null
             ? nav
             : ProviderScope(
                 key: ObjectKey(current.connection),
                 overrides: [
                   connectionProvider.overrideWithValue(current.connection),
+                  gameRuntimeProvider.overrideWithValue(current.runtime),
                   libraryDatabaseProvider.overrideWithValue(current.database),
+                  preferencesStoreProvider.overrideWithValue(current.database),
+                  saveMappingStoreProvider.overrideWithValue(current.database),
                   workDatabaseProvider.overrideWithValue(current.jobs),
+                  extraSaveFilesProvider.overrideWithValue(
+                    current.extraSaveFiles,
+                  ),
                 ],
                 child: nav,
               );
@@ -186,14 +187,8 @@ class _VNVaultState extends State<VNVault> {
           controller: coordinator.vault,
           onLock: coordinator.conceal,
           onExit: coordinator.exit,
-          onUnlock: () {
-            if ((widget.storage != null || VaultController.supported) &&
-                coordinator.vault.session == null &&
-                !coordinator.showUnlock) {
-              coordinator.showUnlockForm();
-            }
-          },
-          child: Platform.isIOS
+          onUnlock: coordinator.requestUnlock,
+          child: coordinator.usesSecretCornerTap
               ? Listener(
                   behavior: HitTestBehavior.translucent,
                   onPointerDown: coordinator.handleSecretTap,

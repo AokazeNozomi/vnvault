@@ -1,0 +1,493 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/validation.dart';
+
+import '../../core/extension_models.dart';
+import '../../core/translations.g.dart';
+import '../../ui/error_reason.dart';
+import '../extensions/credential_text.dart';
+import 'store_account_fields.dart';
+import 'store_credential_dialog.dart';
+import 'stores_controller.dart';
+import 'stores_model.dart';
+
+/// Unified dialog for connecting or adding a non-Steam store account using
+/// store authentication (GOG OAuth2, JAST Store email/password, DLsite login
+/// ID/password, itch.io API key or OAuth2 PKCE) or purchase export JSON.
+Future<StoreCredentialResult?> showStoreAuthDialog(
+  BuildContext context, {
+  required InstalledExtension extension,
+  required StoreAuthSpec spec,
+  required String title,
+  required String description,
+  StoreAccountEntry? existingAccount,
+  String accountId = defaultStoreAccountId,
+  bool showAccountFields = false,
+  Iterable<String> existingAccountIds = const [],
+}) => showDialog<StoreCredentialResult>(
+  context: context,
+  builder: (_) => _StoreAuthDialog(
+    extension: extension,
+    spec: spec,
+    title: title,
+    description: description,
+    existingAccount: existingAccount,
+    accountId: accountId,
+    showAccountFields: showAccountFields,
+    existingAccountIds: existingAccountIds.toSet(),
+  ),
+);
+
+class _StoreAuthDialog extends ConsumerStatefulWidget {
+  const _StoreAuthDialog({
+    required this.extension,
+    required this.spec,
+    required this.title,
+    required this.description,
+    required this.existingAccount,
+    required this.accountId,
+    required this.showAccountFields,
+    required this.existingAccountIds,
+  });
+
+  final InstalledExtension extension;
+  final StoreAuthSpec spec;
+  final String title;
+  final String description;
+  final StoreAccountEntry? existingAccount;
+  final String accountId;
+  final bool showAccountFields;
+  final Set<String> existingAccountIds;
+
+  @override
+  ConsumerState<_StoreAuthDialog> createState() => _StoreAuthDialogState();
+}
+
+class _StoreAuthDialogState extends ConsumerState<_StoreAuthDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _accountIdController;
+  late final TextEditingController _loginIdController;
+  late final TextEditingController _passwordController;
+  late final TextEditingController _oauthCodeController;
+  late final TextEditingController _apiKeyController;
+  late final TextEditingController _exportController;
+  late final TextEditingController _rawTokenController;
+  late StoreAuthTab _tab;
+
+  String _accountLabel = '';
+  StoreOAuthStart? _oauthStart;
+  bool _startingOAuth = false;
+  String? _oauthError;
+  bool _copied = false;
+
+  List<StoreAuthTab> get _tabs => widget.spec.tabs;
+
+  @override
+  void initState() {
+    super.initState();
+    _accountIdController = TextEditingController(
+      text: widget.showAccountFields ? '' : widget.accountId,
+    );
+    _loginIdController = TextEditingController(
+      text: widget.showAccountFields
+          ? ''
+          : (widget.existingAccount?.accountHint ?? ''),
+    );
+    _passwordController = TextEditingController();
+    _oauthCodeController = TextEditingController();
+    _apiKeyController = TextEditingController();
+    _exportController = TextEditingController();
+    _rawTokenController = TextEditingController();
+    _tab = _tabs.first;
+  }
+
+  @override
+  void dispose() {
+    _accountIdController.dispose();
+    _loginIdController.dispose();
+    _passwordController.dispose();
+    _oauthCodeController.dispose();
+    _apiKeyController.dispose();
+    _exportController.dispose();
+    _rawTokenController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startOAuth() async {
+    setState(() {
+      _startingOAuth = true;
+      _oauthError = null;
+      _copied = false;
+    });
+    try {
+      final started = await ref
+          .read(storesControllerProvider.notifier)
+          .startStoreOAuth(widget.extension.id);
+      if (!mounted) return;
+      setState(() {
+        _oauthStart = started;
+        _startingOAuth = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _oauthError = errorReason(error);
+        _startingOAuth = false;
+      });
+    }
+  }
+
+  Future<void> _copyOAuthUrl(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    setState(() => _copied = true);
+  }
+
+  String _tabLabel(StoreAuthTab tab) {
+    final text = t.extensions;
+    return switch (tab) {
+      StoreAuthTab.oauth => text.authMethodOAuth,
+      StoreAuthTab.login => text.authMethodLogin,
+      StoreAuthTab.apiKey => text.authMethodApiKey,
+      StoreAuthTab.export => text.authMethodPurchaseExport,
+      StoreAuthTab.rawToken => extensionCredentialLabel(widget.extension),
+    };
+  }
+
+  void _accept() {
+    if (!_formKey.currentState!.validate()) return;
+    final accountId = widget.showAccountFields
+        ? _accountIdController.text.trim()
+        : widget.accountId;
+    final label = widget.showAccountFields ? _accountLabel.trim() : null;
+    final String credential;
+    switch (_tab) {
+      case StoreAuthTab.oauth:
+        final started = _oauthStart;
+        if (started == null) {
+          setState(() => _oauthError = t.extensions.oauthStartFailed);
+          return;
+        }
+        if (widget.extension.id == 'store-gog') {
+          credential = jsonEncode({
+            'auth': 'gog_oauth_code',
+            'code': _oauthCodeController.text.trim(),
+          });
+        } else {
+          final state = started.state;
+          if (state == null || state.isEmpty) {
+            setState(() => _oauthError = t.extensions.oauthStartFailed);
+            return;
+          }
+          credential = jsonEncode({
+            'auth': 'itch_oauth_code',
+            'code': _oauthCodeController.text.trim(),
+            'state': state,
+          });
+        }
+      case StoreAuthTab.login:
+        if (widget.extension.id == 'store-jast') {
+          credential = jsonEncode({
+            'auth': 'jast_login',
+            'email': _loginIdController.text.trim(),
+            'password': _passwordController.text,
+          });
+        } else {
+          credential = jsonEncode({
+            'auth': 'dlsite_login',
+            'loginId': _loginIdController.text.trim(),
+            'password': _passwordController.text,
+          });
+        }
+      case StoreAuthTab.apiKey:
+        credential = _apiKeyController.text.trim();
+      case StoreAuthTab.export:
+        credential = _exportController.text.trim();
+      case StoreAuthTab.rawToken:
+        credential = _rawTokenController.text.trim();
+    }
+    Navigator.pop<StoreCredentialResult>(context, (
+      credential: credential,
+      accountId: accountId,
+      label: label,
+    ));
+  }
+
+  Widget _buildActiveSection() {
+    final text = t.extensions;
+    final isGog = widget.extension.id == 'store-gog';
+    final isJast = widget.extension.id == 'store-jast';
+    final isItch = widget.extension.id == 'store-itch';
+    final itchHelp = widget.extension.oauthAvailable == true
+        ? text.itchOAuthHelp
+        : text.itchApiKeyHelp;
+    return switch (_tab) {
+      StoreAuthTab.oauth => _OAuthSection(
+        helpText: isGog ? text.gogOAuthHelp : itchHelp,
+        starting: _startingOAuth,
+        error: _oauthError,
+        started: _oauthStart,
+        copied: _copied,
+        codeController: _oauthCodeController,
+        onStart: _startOAuth,
+        onCopyUrl: _copyOAuthUrl,
+      ),
+      StoreAuthTab.login => _LoginSection(
+        isJast: isJast,
+        autofocus: !widget.showAccountFields,
+        loginIdController: _loginIdController,
+        passwordController: _passwordController,
+      ),
+      StoreAuthTab.export => _SecretFieldSection(
+        fieldKey: const ValueKey('store-auth-export'),
+        label: text.purchaseExport,
+        controller: _exportController,
+        autofocus: !widget.showAccountFields,
+      ),
+      StoreAuthTab.apiKey => _SecretFieldSection(
+        fieldKey: const ValueKey('store-auth-credential'),
+        label: extensionCredentialLabel(widget.extension),
+        helpText: isItch ? itchHelp : null,
+        controller: _apiKeyController,
+        autofocus: !widget.showAccountFields,
+      ),
+      StoreAuthTab.rawToken => _SecretFieldSection(
+        fieldKey: const ValueKey('store-auth-credential'),
+        label: extensionCredentialLabel(widget.extension),
+        helpText: isItch ? itchHelp : null,
+        controller: _rawTokenController,
+        autofocus: !widget.showAccountFields,
+      ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      scrollable: true,
+      content: SizedBox(
+        width: 500,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(widget.description),
+              const SizedBox(height: 12),
+              if (_tabs.length > 1) ...[
+                SegmentedButton<StoreAuthTab>(
+                  key: const ValueKey('store-auth-mode-selector'),
+                  segments: [
+                    for (final tab in _tabs)
+                      ButtonSegment(value: tab, label: Text(_tabLabel(tab))),
+                  ],
+                  selected: {_tab},
+                  onSelectionChanged: (selection) => setState(() {
+                    _tab = selection.first;
+                    _oauthError = null;
+                  }),
+                ),
+                const SizedBox(height: 16),
+              ],
+              if (widget.showAccountFields) ...[
+                StoreAccountIdentityFields(
+                  labelKey: const ValueKey('store-account-label'),
+                  idKey: const ValueKey('store-account-id'),
+                  accountIdController: _accountIdController,
+                  existingAccountIds: widget.existingAccountIds,
+                  onLabelChanged: (value) => _accountLabel = value,
+                ),
+                const SizedBox(height: 12),
+              ],
+              _buildActiveSection(),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t.common.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('store-auth-confirm'),
+          onPressed: _accept,
+          child: Text(t.common.confirm),
+        ),
+      ],
+    );
+  }
+}
+
+class _OAuthSection extends StatelessWidget {
+  const _OAuthSection({
+    required this.helpText,
+    required this.starting,
+    required this.error,
+    required this.started,
+    required this.copied,
+    required this.codeController,
+    required this.onStart,
+    required this.onCopyUrl,
+  });
+
+  final String helpText;
+  final bool starting;
+  final String? error;
+  final StoreOAuthStart? started;
+  final bool copied;
+  final TextEditingController codeController;
+  final VoidCallback onStart;
+  final ValueChanged<String> onCopyUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = t.extensions;
+    final current = started;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(helpText),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            key: const ValueKey('store-auth-oauth-start'),
+            onPressed: starting ? null : onStart,
+            icon: const Icon(Icons.login),
+            label: Text(starting ? text.oauthStarting : text.oauthStartButton),
+          ),
+        ),
+        if (error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+        if (current != null) ...[
+          const SizedBox(height: 12),
+          Text(text.oauthInstructions),
+          const SizedBox(height: 8),
+          SelectableText(
+            current.authorizeUrl,
+            key: const ValueKey('store-auth-oauth-url'),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('store-auth-oauth-copy'),
+              onPressed: () => onCopyUrl(current.authorizeUrl),
+              icon: const Icon(Icons.copy),
+              label: Text(copied ? text.oauthCopied : text.oauthCopyUrl),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            key: const ValueKey('store-auth-oauth-code'),
+            controller: codeController,
+            decoration: InputDecoration(labelText: text.oauthCodeLabel),
+            enableSuggestions: false,
+            autocorrect: false,
+            validator: (value) => (value?.trim().isEmpty ?? true)
+                ? t.common.valueRequired
+                : null,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _LoginSection extends StatelessWidget {
+  const _LoginSection({
+    required this.isJast,
+    required this.autofocus,
+    required this.loginIdController,
+    required this.passwordController,
+  });
+
+  final bool isJast;
+  final bool autofocus;
+  final TextEditingController loginIdController;
+  final TextEditingController passwordController;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = t.extensions;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(text.storeLoginHelp),
+        const SizedBox(height: 12),
+        TextFormField(
+          key: const ValueKey('store-auth-login-id'),
+          controller: loginIdController,
+          autofocus: autofocus,
+          decoration: InputDecoration(
+            labelText: isJast ? text.jastEmailLabel : text.dlsiteLoginIdLabel,
+          ),
+          keyboardType: isJast
+              ? TextInputType.emailAddress
+              : TextInputType.text,
+          enableSuggestions: false,
+          autocorrect: false,
+          validator: (value) =>
+              (value?.trim().isEmpty ?? true) ? t.common.valueRequired : null,
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          key: const ValueKey('store-auth-password'),
+          controller: passwordController,
+          decoration: InputDecoration(labelText: text.storePasswordLabel),
+          obscureText: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          validator: (value) =>
+              (value?.isEmpty ?? true) ? t.common.valueRequired : null,
+        ),
+      ],
+    );
+  }
+}
+
+class _SecretFieldSection extends StatelessWidget {
+  const _SecretFieldSection({
+    required this.fieldKey,
+    required this.label,
+    required this.controller,
+    required this.autofocus,
+    this.helpText,
+  });
+
+  final Key fieldKey;
+  final String label;
+  final TextEditingController controller;
+  final bool autofocus;
+  final String? helpText;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (helpText != null) ...[Text(helpText!), const SizedBox(height: 12)],
+      TextFormField(
+        key: fieldKey,
+        controller: controller,
+        autofocus: autofocus,
+        decoration: InputDecoration(labelText: label),
+        obscureText: true,
+        enableSuggestions: false,
+        autocorrect: false,
+        validator: (value) =>
+            (value?.trim().isEmpty ?? true) ? t.common.valueRequired : null,
+      ),
+    ],
+  );
+}

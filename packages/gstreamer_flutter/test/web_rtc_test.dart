@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:gstreamer_flutter/src/desktop_video_binding.dart';
 import 'package:gstreamer_flutter/src/webrtc_stream.dart';
 import 'package:selkies_dart/selkies_dart.dart';
 
@@ -18,6 +19,10 @@ final class _Video extends Fake implements MediaStream {
 final class _Renderer extends Fake implements RTCVideoRenderer {
   final attempts = <MediaStream>[];
   Completer<void>? blocked;
+  Completer<void>? initEntered;
+  Completer<void>? initGate;
+  int initializeCalls = 0;
+  int disposeCalls = 0;
 
   @override
   int videoWidth = 0;
@@ -25,10 +30,18 @@ final class _Renderer extends Fake implements RTCVideoRenderer {
   int videoHeight = 0;
 
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize() async {
+    initializeCalls++;
+    if (initEntered case final entered? when !entered.isCompleted) {
+      entered.complete();
+    }
+    await initGate?.future;
+  }
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    disposeCalls++;
+  }
 
   @override
   Future<void> setSrcObject({MediaStream? stream, String? trackId}) async {
@@ -275,6 +288,139 @@ void main() {
       await closing;
       expect(peer.disposed, isTrue);
       expect(peer.candidatesAdded, 1);
+    });
+  });
+
+  group('RtcStream open/close lifecycle', () {
+    test('close during renderer initialize awaits init and disposes renderer', () async {
+      final renderer = _Renderer()
+        ..initEntered = Completer<void>()
+        ..initGate = Completer<void>();
+      var createPeerCalled = false;
+      final rtc = RtcStream(
+        frameRate: SelkiesFrameRate.fps30,
+        renderer: renderer,
+        createPeer: (_) async {
+          createPeerCalled = true;
+          return _Peer();
+        },
+        checkAudio: () async => true,
+      );
+
+      final opening = rtc.open(
+        Uri.parse('ws://127.0.0.1:1/api/webrtc/signaling/'),
+        attempt: SelkiesConnectionAttempt(),
+        auth: const SelkiesAnonymousAuth(),
+        audio: false,
+      );
+      await renderer.initEntered!.future;
+
+      var closeDone = false;
+      final closing1 = rtc.close().then((_) => closeDone = true);
+      final closing2 = rtc.close();
+      expect(closeDone, isFalse);
+      expect(renderer.disposeCalls, 0);
+
+      renderer.initGate!.complete();
+      await Future.wait([opening, closing1, closing2]);
+
+      expect(createPeerCalled, isFalse);
+      expect(renderer.initializeCalls, 1);
+      expect(renderer.disposeCalls, 1);
+      expect(await rtc.done, 'Disconnected');
+    });
+
+    test('close during createPeer awaits creation and disposes peer and renderer', () async {
+      final renderer = _Renderer();
+      final peer = _Peer();
+      final createEntered = Completer<void>();
+      final createGate = Completer<RTCPeerConnection>();
+      final rtc = RtcStream(
+        frameRate: SelkiesFrameRate.fps30,
+        renderer: renderer,
+        createPeer: (_) {
+          createEntered.complete();
+          return createGate.future;
+        },
+        checkAudio: () async => true,
+      );
+
+      final opening = rtc.open(
+        Uri.parse('ws://127.0.0.1:1/api/webrtc/signaling/'),
+        attempt: SelkiesConnectionAttempt(),
+        auth: const SelkiesAnonymousAuth(),
+        audio: false,
+      );
+      await createEntered.future;
+
+      var closeDone = false;
+      final closing = rtc.close().then((_) => closeDone = true);
+      expect(closeDone, isFalse);
+      expect(peer.disposed, isFalse);
+      expect(renderer.disposeCalls, 0);
+
+      createGate.complete(peer);
+      await Future.wait([opening, closing]);
+
+      expect(peer.disposed, isTrue);
+      expect(renderer.disposeCalls, 1);
+      expect(await rtc.done, 'Disconnected');
+    });
+
+    test('open failure after renderer init cleans up and rethrows', () async {
+      final renderer = _Renderer();
+      final rtc = RtcStream(
+        frameRate: SelkiesFrameRate.fps30,
+        renderer: renderer,
+        createPeer: (_) async => throw StateError('peer boom'),
+        checkAudio: () async => true,
+      );
+
+      await expectLater(
+        rtc.open(
+          Uri.parse('ws://127.0.0.1:1/api/webrtc/signaling/'),
+          attempt: SelkiesConnectionAttempt(),
+          auth: const SelkiesAnonymousAuth(),
+          audio: false,
+        ),
+        throwsStateError,
+      );
+
+      expect(renderer.initializeCalls, 1);
+      expect(renderer.disposeCalls, 1);
+      expect(await rtc.done, 'Disconnected');
+    });
+
+    test('concurrent close during failing createPeer does not deadlock', () async {
+      final renderer = _Renderer();
+      final createEntered = Completer<void>();
+      final createGate = Completer<RTCPeerConnection>();
+      final rtc = RtcStream(
+        frameRate: SelkiesFrameRate.fps30,
+        renderer: renderer,
+        createPeer: (_) {
+          createEntered.complete();
+          return createGate.future;
+        },
+        checkAudio: () async => true,
+      );
+
+      final opening = rtc.open(
+        Uri.parse('ws://127.0.0.1:1/api/webrtc/signaling/'),
+        attempt: SelkiesConnectionAttempt(),
+        auth: const SelkiesAnonymousAuth(),
+        audio: false,
+      );
+      await createEntered.future;
+
+      final closing = rtc.close();
+      createGate.completeError(StateError('peer boom'));
+
+      await expectLater(opening, throwsStateError);
+      await closing;
+
+      expect(renderer.disposeCalls, 1);
+      expect(await rtc.done, 'Disconnected');
     });
   });
 }

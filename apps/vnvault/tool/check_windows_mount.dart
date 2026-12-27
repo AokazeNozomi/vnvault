@@ -8,7 +8,7 @@ import 'package:vnvault/features/vault/vault_storage.dart';
 /// Use an operator-configured cppcryptfsctl and running cppcryptfs. Isolate the
 /// real user profile by setting the child's two storage paths before startup.
 Future<void> main(List<String> args) async {
-  if (!Platform.isWindows || !DesktopVaultStorage.available) {
+  if (!Platform.isWindows || !await DesktopVaultStorage.available) {
     stderr.writeln('Requires Windows and a trusted VNV_CRYPT_CTL executable.');
     exitCode = 2;
     return;

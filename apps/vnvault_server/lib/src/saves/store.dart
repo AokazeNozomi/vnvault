@@ -5,11 +5,11 @@ import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:vnvault_client/validation.dart';
 
+import '../filesystem/random_token.dart';
 import '../generated/protocol.dart';
 
 const _chunkBytes = 8192;
 const _snapshotLimit = 32 * 1024 * 1024;
-final _revision = sha256HexPattern;
 
 final class _Checksum implements Sink<Digest> {
   late Digest value;
@@ -17,6 +17,27 @@ final class _Checksum implements Sink<Digest> {
   void add(Digest data) => value = data;
   @override
   void close() {}
+}
+
+Future<String> saveForOwner(
+  Session session,
+  String? owner,
+  int id,
+  String request,
+) async {
+  if (owner == null ||
+      id < 1 ||
+      request.length > 14000 ||
+      await LibraryEntry.db.findById(session, id) == null) {
+    return '{"error":"denied"}';
+  }
+  try {
+    final payload = jsonDecode(request);
+    if (payload is! Map<String, dynamic>) throw const FormatException();
+    return jsonEncode(await SaveStore(session, owner, id).handle(payload));
+  } on FormatException {
+    return '{"error":"invalid"}';
+  }
 }
 
 /// PostgreSQL owns both the bytes and the revision history. Locking the owner
@@ -29,6 +50,10 @@ class SaveStore {
 
   Future<Map<String, Object?>> handle(Map<String, dynamic> input) async {
     final op = input['op'];
+    if (op is! String ||
+        !const {'history', 'read', 'begin', 'write', 'commit'}.contains(op)) {
+      throw const FormatException();
+    }
     if (op == 'history') {
       final records = await SaveRecord.db.find(
         session,
@@ -87,7 +112,6 @@ class SaveStore {
         );
         return {'ok': true};
       }
-      if (op != 'commit') throw const FormatException();
       try {
         return await _commit(record, tx);
       } on FormatException {
@@ -111,7 +135,9 @@ class SaveStore {
 
   Future<SaveRecord?> _record(Map<String, dynamic> input, [Transaction? tx]) {
     final id = input['id'];
-    if (id is! String || !_revision.hasMatch(id)) throw const FormatException();
+    if (id is! String || !sha256HexPattern.hasMatch(id)) {
+      throw const FormatException();
+    }
     return SaveRecord.db.findFirstRow(
       session,
       where: (r) => r.ownerKey.equals(owner) & r.revision.equals(id),
@@ -138,9 +164,9 @@ class SaveStore {
     final bytes = input['bytes'];
     final files = input['files'];
     if (digest is! String ||
-        !_revision.hasMatch(digest) ||
+        !sha256HexPattern.hasMatch(digest) ||
         (parent != null &&
-            (parent is! String || !_revision.hasMatch(parent))) ||
+            (parent is! String || !sha256HexPattern.hasMatch(parent))) ||
         bytes is! int ||
         bytes < 1 ||
         bytes > _snapshotLimit ||
@@ -181,10 +207,7 @@ class SaveStore {
         (quota.single[1] as int) + bytes > 1024 * 1024 * 1024) {
       return {'error': 'storageLimit'};
     }
-    final random = Random.secure();
-    final id = sha256
-        .convert(List.generate(32, (_) => random.nextInt(256)))
-        .toString();
+    final id = randomHexToken(32);
     await SaveRecord.db.insertRow(
       session,
       SaveRecord(

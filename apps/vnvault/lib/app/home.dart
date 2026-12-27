@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform.dart';
 import '../features/connections/connection_controller.dart';
 import '../features/launcher/launcher_view.dart';
+import '../features/launcher/resume_strip_view.dart';
 import '../features/launcher/runtime.dart';
 import '../features/launcher/steam_view.dart';
 import '../features/library/details_view.dart';
@@ -39,15 +41,16 @@ class _HomeState extends ConsumerState<Home> {
   Widget build(BuildContext context) {
     final labels = context.t;
     final spec = AdaptiveLayoutSpec.of(context);
-    final queueLength = GameRuntime.supported
+    final queueLength = isDesktop
         ? ref.watch(transfersControllerProvider.select((s) => s.queue.length))
         : 0;
     final current = ref.watch(connectionProvider);
+    final runtime = ref.watch(gameRuntimeProvider);
     final tabs = [
       (_Section.library, Icons.local_library_rounded, labels.library),
-      if (GameRuntime.supported)
+      if (isDesktop)
         (_Section.installed, Icons.offline_pin_outlined, labels.installed),
-      if (GameRuntime.supported)
+      if (isDesktop)
         (_Section.downloads, Icons.downloading_rounded, labels.downloads),
       (_Section.settings, Icons.tune_rounded, labels.settings),
     ];
@@ -63,10 +66,10 @@ class _HomeState extends ConsumerState<Home> {
           novels: novels,
           revision: revision,
         ),
-        onOpenSteam: GameRuntime.supported && !current.runtime.private
+        onOpenSteam: isDesktop && !runtime.private
             ? () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => SteamLibrary(runtime: current.runtime),
+                  builder: (_) => SteamLibrary(runtime: runtime),
                 ),
               )
             : null,

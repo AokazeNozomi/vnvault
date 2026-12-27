@@ -5,8 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 import 'package:vnvault_client/validation.dart';
 
-import 'paths.dart';
-import 'safe_fs.dart';
+import '../filesystem/build_paths.dart';
+import '../filesystem/safe_filesystem.dart';
 
 /// Local operator tooling only. The service never starts an installer.
 typedef PatchRunner = Future<int> Function(
@@ -38,7 +38,7 @@ Future<Map<String, File>> _contents(
     final name = parts.join('/');
     if (entry is Link) throw const FormatException('Linked patch content');
     if (base && parts.any(excludedFromBuild)) continue;
-    if (!portablePath(name) ||
+    if (!isPortablePath(name) ||
         parts.any(excludedFromBuild) ||
         !names.add(name.toLowerCase())) {
       throw FormatException('Unsupported patch path: $name');
@@ -77,10 +77,10 @@ Future<void> prepareReviewedPatch({
   if (!path.isAbsolute(output.path) ||
       path.dirname(base.path) == base.path ||
       path.isWithin(base.path, output.path) ||
-      !portableName(name) ||
-      !portableName(overlay) ||
-      !portableName(recipe) ||
-      !portableName(executable) ||
+      !isPortableName(name) ||
+      !isPortableName(overlay) ||
+      !isPortableName(recipe) ||
+      !isPortableName(executable) ||
       !executable.toLowerCase().endsWith('.exe') ||
       !installer.path.toLowerCase().endsWith('.exe') ||
       !isSha256Hex(installerSha256) ||

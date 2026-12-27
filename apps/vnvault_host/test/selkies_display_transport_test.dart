@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:vnvault_host/selkies_display.dart';
+import 'package:vnvault_host/src/selkies_display.dart';
 
 void main() {
   late SelkiesDisplay display;
@@ -12,6 +13,9 @@ void main() {
   var current = 'websockets';
   var polls = 0;
   var tokenRevoked = false;
+  var hangSessions = false;
+  late Completer<void> hungStarted;
+  late Completer<void> hungRelease;
   Object viewerId = 'old';
 
   setUp(() async {
@@ -20,11 +24,17 @@ void main() {
     current = 'websockets';
     polls = 0;
     tokenRevoked = false;
+    hangSessions = false;
+    hungStarted = Completer<void>();
+    hungRelease = Completer<void>();
     viewerId = 'old';
     switches = [];
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     display = SelkiesDisplay(server.port, 'test-only');
-    addTearDown(() => server.close(force: true));
+    addTearDown(() {
+      if (!hungRelease.isCompleted) hungRelease.complete();
+      return server.close(force: true);
+    });
     addTearDown(display.close);
     server.listen((request) async {
       expect(
@@ -39,6 +49,12 @@ void main() {
         request.response.write('{}');
       } else if (request.uri.path == '/api/sessions') {
         expect(request.method, 'GET');
+        if (hangSessions) {
+          hangSessions = false;
+          if (!hungStarted.isCompleted) hungStarted.complete();
+          await hungRelease.future;
+          return;
+        }
         request.response.write(
           jsonEncode({
             'sessions': [
@@ -123,5 +139,16 @@ void main() {
   test('rejects controllers without a usable identity', () async {
     viewerId = '';
     await expectLater(display.controllers(), throwsStateError);
+  });
+
+  test('times out and aborts a hung control request', () async {
+    hangSessions = true;
+    await expectLater(
+      display.controllers(),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(hungStarted.isCompleted, isTrue);
+    expect(await display.controllers(), ['old']);
+    hungRelease.complete();
   });
 }

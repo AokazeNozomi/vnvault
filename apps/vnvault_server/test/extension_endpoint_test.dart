@@ -42,8 +42,29 @@ void main() {
           'productIds': ['1', 2],
         }),
       ),
-      ('verifyStaged', '{"id":"file","sha256":false}'),
-      ('removeStaged', '{"id":"file","stamp":3}'),
+      ('verifyStaged', '{"id":"${'a' * 32}","sha256":false}'),
+      ('removeStaged', '{"id":"${'a' * 32}","stamp":3}'),
+      ('cancelDownload', '{"id":"not-hex"}'),
+      ('retryDownload', '{"id":"not-hex"}'),
+      ('verifyStaged', '{"id":"not-hex","sha256":"${'b' * 64}","stamp":"${'c' * 64}"}'),
+      ('download', '{"id":"metadata-vndb","snapshot":"${'a' * 64}","productId":"1"}'),
+      ('startStoreOAuth', '{"id":"metadata-vndb"}'),
+      (
+        'queueDownloads',
+        jsonEncode({
+          'id': 'store-itch',
+          'snapshot': 'a' * 64,
+          'productIds': ['1', '1'],
+        }),
+      ),
+      (
+        'queueDownloads',
+        jsonEncode({
+          'id': 'store-itch',
+          'snapshot': 'a' * 64,
+          'productIds': [for (var i = 0; i < 101; i++) '$i'],
+        }),
+      ),
       (
         'promoteStaged',
         jsonEncode({
@@ -175,48 +196,18 @@ void main() {
     );
   }
 
-  test('legacy RPC cannot install a changed manifest without review', () async {
-    final endpoint = ExtensionEndpoint();
-    for (final url in ['bundled', 'https://repo.test/index.json']) {
+  test('ExtensionEndpoint.invoke rejects invalid extension IDs before I/O', () async {
+    for (final badId in ['', '../etc', 'metadata_vndb', 'unknown-test', 'Store-Steam']) {
       await expectLater(
-        endpoint.install(_Session(), url, 'metadata-vndb'),
+        ExtensionEndpoint().invoke(_Session(), badId, 'search', '{}'),
         throwsA(
           isA<InvalidParametersException>().having(
             (e) => e.message,
-            'migration',
-            contains('installApproved'),
+            'sanitized',
+            'Invalid extension input',
           ),
         ),
-      );
-    }
-  });
-
-  test('legacy RPC cannot set or clear a credential by provider ID', () async {
-    for (final secret in ['credential-marker', '']) {
-      await expectLater(
-        ExtensionEndpoint().credential(_Session(), 'metadata-vndb', secret),
-        throwsA(
-          isA<InvalidParametersException>().having(
-            (e) => e.message,
-            'migration',
-            contains('credentialApproved'),
-          ),
-        ),
-      );
-    }
-  });
-
-  test('legacy RPC cannot change or remove an installation by ID', () async {
-    for (final action in ['enable', 'disable', 'remove']) {
-      await expectLater(
-        ExtensionEndpoint().configure(_Session(), 'metadata-vndb', action),
-        throwsA(
-          isA<InvalidParametersException>().having(
-            (e) => e.message,
-            'migration',
-            contains('configureApproved'),
-          ),
-        ),
+        reason: badId,
       );
     }
   });

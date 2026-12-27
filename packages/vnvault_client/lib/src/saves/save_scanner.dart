@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -71,7 +72,7 @@ LudusaviRules ludusaviRules(
       'Pass WindowsSaveRegistry as registryStore when enabling Windows registry saves',
     );
   }
-  return LudusaviRules.parse(
+  return ParsedLudusaviRules.parse(
     manifest,
     title,
     gamePath,
@@ -250,13 +251,14 @@ Future<SaveArchive?> readSaveArchive(SaveLocations roots) async {
   final items = <String, Uint8List>{...registry};
   var totalBytes = 0;
   for (final entry in registry.entries) {
-    totalBytes += entry.key.length + entry.value.length + 8;
+    totalBytes += utf8.encode(entry.key).length + entry.value.length + 8;
   }
   for (final name in files.keys.toList()..sort()) {
     final file = files[name]!;
     await roots.paths.check(file.path);
     final length = await file.length();
-    if (totalBytes + name.length + length + 8 > maxSaveBytes) {
+    final nameBytes = utf8.encode(name).length;
+    if (totalBytes + nameBytes + length + 8 > maxSaveBytes) {
       throw const FormatException('Save snapshot too large');
     }
     final content = BytesBuilder(copy: false);
@@ -267,7 +269,7 @@ Future<SaveArchive?> readSaveArchive(SaveLocations roots) async {
     if (data.length != length || await file.length() != length) {
       throw const SaveConflict();
     }
-    totalBytes += name.length + length + 8;
+    totalBytes += nameBytes + length + 8;
     items[name] = data;
   }
   final result = SaveArchive.encode(items);

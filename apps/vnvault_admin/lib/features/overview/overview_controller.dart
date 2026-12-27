@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../core/admin_models.dart';
+import '../../core/operations.dart';
 import '../auth/auth_controller.dart';
+import 'overview_model.dart';
 
 part 'overview_controller.g.dart';
 

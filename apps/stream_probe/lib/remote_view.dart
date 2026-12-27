@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:gstreamer_flutter/selkies_player.dart';
 
@@ -55,20 +52,23 @@ class _RemoteViewState extends State<RemoteView> {
         frameRate: widget.frameRate,
         software: _software,
         onSample: _recording?.add,
-        onStatus: (message) => setState(() => _status = message),
+        onStatus: (message) {
+          if (!mounted) return;
+          setState(() => _status = message);
+        },
         onDisconnected: _disconnect,
       );
     });
   }
 
-  void _disconnect([String reason = 'Disconnected']) {
+  Future<void> _disconnect([String reason = 'Disconnected']) async {
     if (!mounted || !_busy) return;
     final recording = _recording;
     setState(() {
       _player = null;
       _status = reason;
     });
-    if (recording != null) unawaited(_save(recording));
+    if (recording != null) await _save(recording);
   }
 
   Future<void> _save(ProbeRecording recording) async {
@@ -77,7 +77,7 @@ class _RemoteViewState extends State<RemoteView> {
       final file = await recording.finish();
       if (file == null) return;
       result = 'Saved ${file.uri.pathSegments.last}.';
-    } on FileSystemException {
+    } on Object {
       result = 'Could not save measurements. Check VNVAULT_PROBE_DIRECTORY.';
     }
     if (mounted && recording == _recording) {

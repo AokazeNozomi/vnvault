@@ -16,13 +16,14 @@ from http.cookiejar import Cookie, CookieJar
 from ipaddress import ip_address
 import json
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import socket
 import sys
 import time
 from typing import Any, AsyncIterator
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 import zipfile
 
 from bs4 import BeautifulSoup
@@ -61,6 +62,64 @@ ALLOWED_ERRORS = frozenset({
     "invalid",
     "upstream",
 })
+_INVALID_NAME_CHARS = re.compile(r'[\x00-\x1f\x7f\\/:*?"<>|]')
+_RESERVED_WINDOWS_NAME = re.compile(
+    r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I
+)
+_VOLUME_NAME_RE = re.compile(
+    r"\.(?:part\d{1,3}\.(?:exe|rar|zip|7z)|(?:7z|zip|rar)\.\d{3})$", re.I
+)
+_CD_FILENAME_STAR = re.compile(
+    r"filename\*\s*=\s*utf-8''([^;\r\n]+)", re.I
+)
+_CD_FILENAME = re.compile(r'filename\s*=\s*(?:"([^"]+)"|([^;\s]+))', re.I)
+
+
+def is_portable_name(name: str) -> bool:
+    return (
+        bool(name)
+        and len(name) <= 255
+        and not name.startswith(".")
+        and not name.endswith(".")
+        and not name.endswith(" ")
+        and _INVALID_NAME_CHARS.search(name) is None
+        and _RESERVED_WINDOWS_NAME.match(name) is None
+    )
+
+
+def _content_disposition_filename(header: str | None) -> str | None:
+    if not header:
+        return None
+    star = _CD_FILENAME_STAR.search(header)
+    if star:
+        return unquote(star.group(1).strip())
+    plain = _CD_FILENAME.search(header)
+    if plain:
+        return plain.group(1) or plain.group(2)
+    return None
+
+
+def safe_volume_name(
+    response: Any, link: str, index: int, fmt: str | None
+) -> str:
+    headers = getattr(response, "headers", None)
+    disposition = headers.get("content-disposition") if headers is not None else None
+    candidates = (
+        _content_disposition_filename(disposition),
+        unquote(urlsplit(str(getattr(response, "url", ""))).path),
+        unquote(urlsplit(link).path),
+    )
+    for raw in candidates:
+        if not raw:
+            continue
+        base = posixpath.basename(raw.replace("\\", "/")).strip()
+        sanitized = _INVALID_NAME_CHARS.sub("_", base).rstrip(". ")
+        if (
+            is_portable_name(sanitized)
+            and _VOLUME_NAME_RE.search(sanitized) is not None
+        ):
+            return sanitized
+    return f"part_{index:03}.{fmt or 'bin'}"
 
 
 class WorkerError(Exception):
@@ -388,7 +447,7 @@ async def _fetch_owned(play_cookies: list[Message]) -> tuple[list[Message], list
             if not CODE.fullmatch(work_id) or work_id in seen:
                 continue
             seen.add(work_id)
-            title = str(work.work_name or work_id).strip()
+            title = str(work.work_name or "").strip() or work_id
             is_adult = work.age_category != 1
             items.append({"id": work_id, "title": title, "isAdult": is_adult})
         refreshed = export_session(client.session.cookies.jar, PLAY_HOST)
@@ -502,9 +561,12 @@ async def response_for(
                     raise WorkerError("invalid")
                 source, url = url, urljoin(url, locations[0])
                 grant = None
+                target_origin = origin(url)
+                if target_origin == f"https://{LOGIN_HOST}/":
+                    raise WorkerError("session")
                 if urlsplit(url).path.rstrip("/").lower().endswith("/restrictedaccessnotice"):
                     raise WorkerError("unavailable")
-                if origin(url) != base:
+                if target_origin != base:
                     if host == HOST and jar is not None:
                         grant = delivery_grant(response, source, url)
                     jar = None
@@ -590,7 +652,9 @@ def archive_links(html: BeautifulSoup, url: str, code: str) -> list[str]:
             if 1 <= len(parts) <= 100 and sorted(parts) == list(range(1, len(parts) + 1))
         ]
         if complete:
-            if len(complete) > 1 and labels:
+            if len(complete) > 1:
+                if not labels:
+                    raise WorkerError("unavailable")
                 lossless = [
                     key
                     for key in complete
@@ -620,7 +684,8 @@ async def stream_to_file(
     remaining: int,
     *,
     hasher: Any | None = None,
-) -> tuple[str, int]:
+    require_magic: bool = True,
+) -> tuple[str | None, int]:
     total = 0
     header = bytearray()
     fmt: str | None = None
@@ -632,11 +697,14 @@ async def stream_to_file(
                 raise WorkerError("limit")
             if handle is None:
                 header.extend(chunk)
-                if len(header) < 8:
+                if require_magic and len(header) < 8:
                     continue
-                fmt = detect_magic(bytes(header))
-                if fmt is None:
+                if len(header) >= 8:
+                    fmt = detect_magic(bytes(header))
+                if require_magic and fmt is None:
                     raise WorkerError("invalid")
+                if not require_magic and total == 0:
+                    continue
                 handle = await asyncio.to_thread(target.open, "xb")
                 await asyncio.to_thread(handle.write, header)
                 if hasher is not None:
@@ -645,8 +713,10 @@ async def stream_to_file(
                 await asyncio.to_thread(handle.write, chunk)
                 if hasher is not None:
                     hasher.update(chunk)
-        if handle is None or fmt is None or total < 8:
+        if handle is None or (require_magic and (fmt is None or total < 8)) or total <= 0:
             raise WorkerError("invalid")
+        if not require_magic and fmt is None and len(header) > 0:
+            fmt = detect_magic(bytes(header))
         length = response.headers.get("content-length")
         if length is not None:
             try:
@@ -680,7 +750,30 @@ def _hash_file(target: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def _expected_stored_zip_size(parts: list[Path]) -> int:
+    total = 22
+    offset = 0
+    any_zip64 = len(parts) >= 0xFFFF
+    for part in parts:
+        size = part.stat().st_size
+        name_len = len(part.name.encode("utf-8"))
+        entry_zip64 = size > zipfile.ZIP64_LIMIT
+        offset_zip64 = offset > zipfile.ZIP64_LIMIT
+        local_size = 30 + name_len + (20 if entry_zip64 else 0)
+        central_extra = 0
+        if entry_zip64 or offset_zip64:
+            any_zip64 = True
+            central_extra = 4 + (16 if entry_zip64 else 0) + (8 if offset_zip64 else 0)
+        offset += local_size + size
+        total += local_size + size + 46 + name_len + central_extra
+    if any_zip64 or offset > zipfile.ZIP64_LIMIT:
+        total += 56 + 20
+    return total
+
+
 def _pack_stored_zip(parts: list[Path], destination: Path, max_bytes: int) -> None:
+    if _expected_stored_zip_size(parts) > max_bytes:
+        raise WorkerError("limit")
     with zipfile.ZipFile(destination, mode="w", compression=zipfile.ZIP_STORED) as archive:
         for part in parts:
             archive.write(part, arcname=part.name)
@@ -745,12 +838,22 @@ async def download_product(req: Message) -> Message:
         parts_dir.mkdir(exist_ok=False)
         remaining = max_bytes
         saved_parts: list[Path] = []
+        seen_names: set[str] = set()
         for index, link in enumerate(links, start=1):
             temp_part = parts_dir / f"part_{index:03}.tmp"
             async with response_for(link, jar, remaining) as response:
-                fmt, size = await stream_to_file(response, temp_part, remaining)
+                fmt, size = await stream_to_file(
+                    response,
+                    temp_part,
+                    remaining,
+                    require_magic=(index == 1),
+                )
                 remaining -= size
-                named_part = parts_dir / f"part_{index:03}.{fmt}"
+                volume_name = safe_volume_name(response, link, index, fmt)
+                if volume_name.lower() in seen_names:
+                    raise WorkerError("invalid")
+                seen_names.add(volume_name.lower())
+                named_part = parts_dir / volume_name
                 temp_part.rename(named_part)
                 saved_parts.append(named_part)
         await asyncio.to_thread(_pack_stored_zip, saved_parts, pending, max_bytes)

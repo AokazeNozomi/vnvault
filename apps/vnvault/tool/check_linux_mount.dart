@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:vnvault/features/vault/linux_mount.dart';
 import 'package:vnvault/features/vault/vault_storage.dart';
 
 /// Invoke with tool/test-linux-mount.sh, which sets disposable paths.
@@ -14,7 +15,7 @@ Future<void> main() async {
       !RegExp(r'^/tmp/vnvault-mount-[a-zA-Z0-9]+/runtime dir$')
           .hasMatch(workspace) ||
       cipher != '${Directory(workspace).parent.path}/encrypted' ||
-      !DesktopVaultStorage.available ||
+      !await DesktopVaultStorage.available ||
       await Directory(cipher!).exists()) {
     throw StateError('Use the disposable Linux mount check script.');
   }
@@ -30,7 +31,7 @@ Future<void> main() async {
 
   Future<void> expectMounted(bool expected) async {
     final info = await File('/proc/self/mountinfo').readAsString();
-    if (DesktopVaultStorage.mountedLinux(info, path) != expected) {
+    if (mountedLinux(info, path) != expected) {
       throw StateError('Unexpected mount state');
     }
   }

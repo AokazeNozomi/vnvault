@@ -1,7 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/admin_client.dart';
-import '../../core/admin_models.dart';
+import 'admin_client.dart';
+import 'auth_model.dart';
 
 part 'auth_controller.g.dart';
 
@@ -39,7 +39,6 @@ class AuthController extends _$AuthController {
   Future<Uri?> logout() async {
     final result = await ref.read(adminClientProvider).logout();
     if (!ref.mounted) return null;
-    ref.invalidate(adminClientProvider);
     final next = Uri.tryParse(result.redirect ?? '');
     if (next != null &&
         next.scheme == 'https' &&
@@ -47,6 +46,7 @@ class AuthController extends _$AuthController {
         next.host.isNotEmpty) {
       return next;
     }
+    ref.invalidate(adminClientProvider);
     return null;
   }
 }

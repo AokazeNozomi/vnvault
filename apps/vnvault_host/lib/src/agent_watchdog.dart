@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../selkies_display.dart';
-import 'linux_proc.dart';
+import 'linux_process.dart';
+import 'selkies_display.dart';
 
 const watchdogFlag = '--vnvault-display-watchdog';
 const _leaseMs = 8000;
@@ -112,13 +112,24 @@ Future<ServerSocket> _reserve(int port, String role) => ServerSocket.bind(
 /// One private pipe per managed agent. A successful broker response renews
 /// the deadline relative to the start of that request, never to receipt.
 final class AgentWatchdog implements HostWatchdog {
-  AgentWatchdog(this._port, this._master);
+  AgentWatchdog(
+    this._port,
+    this._master, {
+    Future<ServerSocket> Function(int port, String role)? reserve,
+    this._spawnProcess,
+    void Function(ProcessSignal) Function(int child, int parent)? createSignal,
+  }) : _reserveSocket = reserve ?? _reserve,
+       _createSignal = createSignal ?? childSignal;
   final int _port;
   final String _master;
+  final Future<ServerSocket> Function(int port, String role) _reserveSocket;
+  final Future<Process> Function()? _spawnProcess;
+  final void Function(ProcessSignal) Function(int child, int parent)
+  _createSignal;
   ServerSocket? _reservation;
   Process? _child;
-  late final StreamIterator<String> _answers;
-  late final void Function(ProcessSignal) _signal;
+  StreamIterator<String>? _answers;
+  void Function(ProcessSignal)? _signal;
   Future<void> _sequence = Future.value();
   int? _lastRequest;
   bool _lost = false;
@@ -129,17 +140,23 @@ final class AgentWatchdog implements HostWatchdog {
 
   @override
   Future<void> start() async {
-    _reservation = await _reserve(_port, 'agent');
-    final script = await resolveHelperEntry(
-      watchdogFlag,
-      'package:vnvault_host/src/agent_watchdog.dart',
-    );
-    final child = _child = await Process.start(
-      Platform.resolvedExecutable,
-      [script],
-      includeParentEnvironment: false,
-      environment: const {},
-    );
+    _reservation = await _reserveSocket(_port, 'agent');
+    final Process child;
+    if (_spawnProcess case final spawn?) {
+      child = await spawn();
+    } else {
+      final script = await resolveHelperEntry(
+        watchdogFlag,
+        'package:vnvault_host/src/agent_watchdog.dart',
+      );
+      child = await Process.start(
+        Platform.resolvedExecutable,
+        [script],
+        includeParentEnvironment: false,
+        environment: const {},
+      );
+    }
+    _child = child;
     unawaited(child.stderr.drain<void>());
     unawaited(
       child.stdin.done.catchError((Object _) {
@@ -147,10 +164,10 @@ final class AgentWatchdog implements HostWatchdog {
       }),
     );
     unawaited(child.exitCode.then<void>((_) => _lost = true));
+    _signal = _createSignal(child.pid, pid);
     _answers = StreamIterator(
       child.stdout.transform(utf8.decoder).transform(const LineSplitter()),
     );
-    _signal = childSignal(child.pid, pid);
     await _confirm(jsonEncode([pid, _port, _master]), startup: true);
   }
 
@@ -164,10 +181,12 @@ final class AgentWatchdog implements HostWatchdog {
         // watchdog reads 'arm' still clears the display token during shutdown.
         if (command.startsWith('arm ')) _armed = true;
         _child!.stdin.writeln(command);
-        if (!await _answers.moveNext().timeout(
-              Duration(seconds: startup ? 5 : 2),
-            ) ||
-            _answers.current != 'ok') {
+        final answers = _answers;
+        if (answers == null ||
+            !await answers.moveNext().timeout(
+                  Duration(seconds: startup ? 5 : 2),
+                ) ||
+            answers.current != 'ok') {
           throw StateError('Display watchdog unavailable');
         }
         if (command == 'clear') _armed = false;
@@ -202,7 +221,12 @@ final class AgentWatchdog implements HostWatchdog {
       try {
         await _finish(child).timeout(const Duration(seconds: 3));
       } on TimeoutException {
-        _signal(ProcessSignal.sigkill);
+        final signal = _signal;
+        if (signal != null) {
+          signal(ProcessSignal.sigkill);
+        } else {
+          child.kill(ProcessSignal.sigkill);
+        }
         await child.exitCode.timeout(const Duration(seconds: 2));
         throw StateError('Display watchdog did not exit');
       }
@@ -217,7 +241,7 @@ final class AgentWatchdog implements HostWatchdog {
     } on IOException {
       // An already failed watchdog has closed the other end.
     }
-    await _answers.cancel();
+    await _answers?.cancel();
     if (await child.exitCode != 0) {
       throw StateError('Display watchdog failed');
     }

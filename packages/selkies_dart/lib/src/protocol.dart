@@ -18,6 +18,14 @@ sealed class SelkiesAuth {
 final class SelkiesTokenAuth extends SelkiesAuth {
   const SelkiesTokenAuth(this.token);
   final String token;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SelkiesTokenAuth && other.token == token;
+
+  @override
+  int get hashCode => Object.hash(SelkiesTokenAuth, token);
 }
 
 /// Authenticate using HTTP Basic credentials.
@@ -25,11 +33,27 @@ final class SelkiesBasicAuth extends SelkiesAuth {
   const SelkiesBasicAuth({required this.username, required this.password});
   final String username;
   final String password;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SelkiesBasicAuth &&
+          other.username == username &&
+          other.password == password;
+
+  @override
+  int get hashCode => Object.hash(SelkiesBasicAuth, username, password);
 }
 
 /// Connect without credentials (for isolated local fixtures only).
 final class SelkiesAnonymousAuth extends SelkiesAuth {
   const SelkiesAnonymousAuth();
+
+  @override
+  bool operator ==(Object other) => other is SelkiesAnonymousAuth;
+
+  @override
+  int get hashCode => (SelkiesAnonymousAuth).hashCode;
 }
 
 /// Validates a Selkies WebSocket endpoint.
@@ -84,4 +108,69 @@ String selkiesVideoSettings({
     },
   });
   return 'SETTINGS,$settings';
+}
+
+/// Unordered optional pointer channel opened alongside the reliable channel.
+const selkiesPointerChannelLabel = 'pointer';
+
+/// Startup control commands sent when the WebRTC data channel opens.
+List<String> selkiesWebRtcStartupCommands({
+  required SelkiesFrameRate frameRate,
+  int width = 1280,
+  int height = 800,
+}) => [
+  selkiesVideoSettings(webRtc: true, frameRate: frameRate),
+  'r,${width}x$height',
+  'START_VIDEO',
+];
+
+/// Reply sent for an inbound WebRTC data-channel `ping` message.
+String selkiesPong([DateTime? timestamp]) =>
+    'pong,${(timestamp ?? DateTime.now()).millisecondsSinceEpoch / 1000}';
+
+/// Parsed inbound notification from a Selkies WebRTC data channel.
+sealed class SelkiesDataChannelEvent {
+  const SelkiesDataChannelEvent();
+}
+
+/// Host keepalive ping expecting a [selkiesPong] reply.
+final class SelkiesPingEvent extends SelkiesDataChannelEvent {
+  const SelkiesPingEvent();
+}
+
+/// Host input ownership update (`mk_access,1` or `mk_access,0`).
+final class SelkiesInputAccessEvent extends SelkiesDataChannelEvent {
+  const SelkiesInputAccessEvent(this.allowed);
+  final bool allowed;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SelkiesInputAccessEvent && other.allowed == allowed;
+
+  @override
+  int get hashCode => Object.hash(SelkiesInputAccessEvent, allowed);
+}
+
+/// Parses a text message from a Selkies WebRTC data channel.
+///
+/// Returns `null` for non-JSON, oversized, or unrecognized notifications.
+SelkiesDataChannelEvent? parseSelkiesDataChannelMessage(String text) {
+  if (text.length > 1024 * 1024) return null;
+  try {
+    final decoded = jsonDecode(text);
+    if (decoded is! Map<String, dynamic>) return null;
+    final type = decoded['type'];
+    if (type == 'ping') return const SelkiesPingEvent();
+    final data = decoded['data'];
+    if (type == 'system' && data is Map<String, dynamic>) {
+      final action = data['action'];
+      if (action is String && action.startsWith('mk_access,')) {
+        return SelkiesInputAccessEvent(action == 'mk_access,1');
+      }
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:vnvault_server/src/admin/operations.dart';
 import 'package:vnvault_server/src/auth/access.dart';
+import 'package:vnvault_server/src/auth/routes.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
@@ -72,8 +73,7 @@ Future<void> main(List<String> args) async {
     authenticationHandler: access.authenticate,
     httpResponseHeaders: access.rpcHeaders,
   );
-  broker.overview();
-  access.mount(pod);
+  access.mount(pod, authRoutes: AuthRoutes(access));
   pod.webServer.addRoute(_Health(), '/healthz');
   pod.webServer.addRoute(
     BuildFiles(root: root, authorize: access.authorize),

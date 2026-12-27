@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:vnvault_client/linux_profile.dart';
-import 'package:vnvault_host/linux_game.dart';
-import 'package:vnvault_host/src/linux_proc.dart';
+import 'package:vnvault_host/src/linux_game.dart';
+import 'package:vnvault_host/src/linux_process.dart';
 
 /// Inspect the stopped tree independently of the supervisor's signal logic.
 Set<int> _verifyPaused(int leader) {

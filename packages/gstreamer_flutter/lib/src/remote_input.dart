@@ -196,8 +196,8 @@ class _RemoteInputState extends State<RemoteInput> with WidgetsBindingObserver {
     } else if (_pointer != event.pointer) {
       return;
     }
-    final size = context.size!;
-    if (size.isEmpty) return;
+    final size = context.size;
+    if (size == null || size.isEmpty) return;
     final controls = widget.controls;
     final buttons = event.buttons;
     controls.pointer(

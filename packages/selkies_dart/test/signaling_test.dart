@@ -3,7 +3,52 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:selkies_dart/selkies_dart.dart';
+import 'package:selkies_dart/src/signaling.dart';
 import 'package:test/test.dart';
+
+final class _FakeWebSocket implements WebSocket {
+  _FakeWebSocket({this.readyState = WebSocket.open, this.onAdd});
+
+  @override
+  int readyState;
+
+  @override
+  Duration? pingInterval;
+
+  final void Function(dynamic data)? onAdd;
+  final sent = <dynamic>[];
+  final controller = StreamController<dynamic>();
+  bool closed = false;
+
+  @override
+  void add(dynamic data) {
+    sent.add(data);
+    onAdd?.call(data);
+  }
+
+  @override
+  Future<void> close([int? code, String? reason]) async {
+    closed = true;
+    readyState = WebSocket.closed;
+    if (!controller.isClosed) await controller.close();
+  }
+
+  @override
+  StreamSubscription<dynamic> listen(
+    void Function(dynamic event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => controller.stream.listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   test(
@@ -145,4 +190,55 @@ void main() {
       expect(sent, isEmpty);
     },
   );
+
+  test('startSelkiesSignaling closes socket if HELLO send throws', () {
+    final socket = _FakeWebSocket(
+      onAdd: (_) => throw StateError('send failed'),
+    );
+    expect(
+      () => startSelkiesSignaling(
+        socket,
+        auth: const SelkiesAnonymousAuth(),
+      ),
+      throwsStateError,
+    );
+    expect(socket.closed, isTrue);
+  });
+
+  test('startSelkiesSignaling closes socket if not open', () {
+    final socket = _FakeWebSocket(readyState: WebSocket.closed);
+    expect(
+      () => startSelkiesSignaling(
+        socket,
+        auth: const SelkiesAnonymousAuth(),
+      ),
+      throwsA(isA<WebSocketException>()),
+    );
+    expect(socket.closed, isTrue);
+    expect(socket.sent, isEmpty);
+  });
+
+  test('messages and send skip writes when socket is not open', () async {
+    final socket = _FakeWebSocket();
+    final signaling = startSelkiesSignaling(
+      socket,
+      auth: const SelkiesAnonymousAuth(),
+    );
+    socket.sent.clear();
+    socket.readyState = WebSocket.closing;
+    socket.controller
+      ..add('HELLO')
+      ..add('SESSION_OK server')
+      ..add('server {"sdp":{"type":"offer"}}');
+    unawaited(socket.controller.close());
+
+    final received = await signaling.messages.toList();
+    expect(received, [
+      {
+        'sdp': {'type': 'offer'},
+      },
+    ]);
+    signaling.send({'sdp': {'type': 'answer'}});
+    expect(socket.sent, isEmpty);
+  });
 }

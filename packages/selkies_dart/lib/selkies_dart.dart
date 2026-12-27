@@ -7,9 +7,16 @@ export 'src/protocol.dart'
         SelkiesAnonymousAuth,
         SelkiesAuth,
         SelkiesBasicAuth,
+        SelkiesDataChannelEvent,
         SelkiesFrameRate,
+        SelkiesInputAccessEvent,
+        SelkiesPingEvent,
         SelkiesTokenAuth,
+        parseSelkiesDataChannelMessage,
+        selkiesPointerChannelLabel,
+        selkiesPong,
         selkiesVideoSettings,
+        selkiesWebRtcStartupCommands,
         validateSelkiesEndpoint;
 export 'src/session.dart' show SelkiesSession;
 export 'src/signaling.dart' show SelkiesSignaling;

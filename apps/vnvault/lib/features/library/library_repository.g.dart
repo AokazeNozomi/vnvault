@@ -1629,4 +1629,4 @@ final class LibraryDatabaseProvider
   }
 }
 
-String _$libraryDatabaseHash() => r'fd9d66335dc884ef986d4a4cdbe86f5fb9f384da';
+String _$libraryDatabaseHash() => r'52261d22a75c94580707615923aa69dd327d86df';

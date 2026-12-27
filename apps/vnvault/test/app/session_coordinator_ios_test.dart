@@ -6,7 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vnvault/app/session_coordinator.dart';
-import 'package:vnvault/features/connections/connection_model.dart';
+import 'package:vnvault/features/vault/unlock_view.dart';
 
 import '../support/fakes.dart';
 import '../support/http.dart';

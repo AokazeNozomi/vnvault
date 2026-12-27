@@ -4,12 +4,12 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
-import 'package:vnvault_server/src/builds/archive_extractor.dart';
+import 'package:vnvault_server/src/builds/archives/archive_extractor.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
 import 'package:vnvault_server/src/builds/patch.dart';
-import 'package:vnvault_server/src/builds/paths.dart';
 import 'package:vnvault_server/src/builds/reviewed_patch.dart';
+import 'package:vnvault_server/src/filesystem/build_paths.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 
 import 'support/test_folder.dart';
@@ -1098,6 +1098,161 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('planMultipartVolumeSet accepts contiguous sets and rejects invalid layouts', () {
+      final sfx = planMultipartVolumeSet([
+        'Game.part2.rar',
+        'Game.part1.exe',
+        'Game.part3.rar',
+      ]);
+      expect(sfx, isNotNull);
+      expect(sfx!.firstName, 'Game.part1.exe');
+      expect(sfx.firstExtension, 'exe');
+      expect(sfx.orderedNames, [
+        'Game.part1.exe',
+        'Game.part2.rar',
+        'Game.part3.rar',
+      ]);
+
+      expect(
+        planMultipartVolumeSet(['game.part02.rar', 'game.part01.rar'])
+            ?.orderedNames,
+        ['game.part01.rar', 'game.part02.rar'],
+      );
+      expect(
+        planMultipartVolumeSet(['game.7z.002', 'game.7z.001'])?.firstExtension,
+        '7z',
+      );
+      expect(
+        planMultipartVolumeSet(['game.zip.002', 'game.zip.001'])?.firstExtension,
+        'zip',
+      );
+
+      for (final invalid in <List<String>>[
+        ['game.7z.001'],
+        ['game.part1.rar', 'game.part3.rar'],
+        ['game.part2.rar', 'game.part3.rar'],
+        ['game.part1.rar', 'other.part2.rar'],
+        ['game.part1.rar', 'game.7z.002'],
+        ['dir/game.7z.001', 'dir/game.7z.002'],
+        ['game.7z.001', 'GAME.7z.001'],
+        ['game.part1.rar', 'game.part2.exe'],
+        ['game.7z.001', 'extra.txt'],
+      ]) {
+        expect(planMultipartVolumeSet(invalid), isNull, reason: '$invalid');
+      }
+    });
+
+    test('live split .7z.001/.002 wrapped inside ZIP extracts cleanly and cleans volumes', () async {
+      final sevenZipBin = await resolveArchiveTool(const ['7zz', '7z']);
+      if (sevenZipBin == null) {
+        markTestSkipped('7zz/7z not installed');
+        return;
+      }
+      final payload = List<int>.generate(12000, (i) => (i * 31) & 0xff);
+      final sourceFile = await write('split-src/data.bin', '');
+      await sourceFile.writeAsBytes(payload);
+      final splitDir = await Directory('${root.path}/split-out').create();
+      final splitBase = '${splitDir.path}/bundle.7z';
+      final create = await Process.run(sevenZipBin, [
+        'a',
+        '-t7z',
+        '-mx=0',
+        '-v5k',
+        '-y',
+        splitBase,
+        sourceFile.path,
+      ]);
+      expect(create.exitCode, 0, reason: create.stderr.toString());
+      final volumes = splitDir.listSync().whereType<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      expect(volumes.length, greaterThanOrEqualTo(2));
+
+      final wrapper = Archive();
+      for (final vol in volumes) {
+        final name = vol.uri.pathSegments.last;
+        final bytes = await vol.readAsBytes();
+        wrapper.addFile(ArchiveFile.noCompress(name, bytes.length, bytes));
+      }
+      final wrapperZip = File('${root.path}/Patches/Series/One/wrapped.zip');
+      await wrapperZip.parent.create(recursive: true);
+      await wrapperZip.writeAsBytes(ZipEncoder().encode(wrapper));
+
+      final workspace = PatchWorkspace();
+      addTearDown(workspace.dispose);
+      final extracted = await workspace.extract(wrapperZip.path);
+      expect(extracted.keys, ['data.bin']);
+      expect(await extracted['data.bin']!.readAsBytes(), payload);
+      // Intermediate volume staging directory must be removed after extraction.
+      final leftovers = workspace.directory!
+          .listSync(followLinks: false)
+          .where((entity) => entity.path.contains('.volumes-'));
+      expect(leftovers, isEmpty);
+
+      // Single-archive parseSevenZipListing still rejects Split containers and
+      // mismatched volume counts.
+      final splitListing = '''
+7-Zip 23.01
+--
+Path = bundle.7z.001
+Type = Split
+Physical Size = 5120
+Volumes = 3
+Total Physical Size = 12122
+----
+Path = bundle.7z
+Size = 12122
+--
+Path = bundle.7z
+Type = 7z
+Physical Size = 12122
+
+----------
+Path = data.bin
+Size = 12000
+Encrypted = -
+''';
+      expect(
+        () => parseSevenZipListing(splitListing, 20000, archiveBytes: 12122),
+        throwsFormatException,
+      );
+      expect(
+        () => parseSevenZipListing(
+          splitListing,
+          20000,
+          archiveBytes: 12122,
+          expectedVolumeCount: 2,
+        ),
+        throwsFormatException,
+      );
+      expect(
+        parseSevenZipListing(
+          splitListing,
+          20000,
+          archiveBytes: 12122,
+          expectedVolumeCount: 3,
+        ).single.name,
+        'data.bin',
+      );
+    });
+  });
+
+  test('concurrent prepare calls share digest cache safely without losing entries', () async {
+    await write('Series/One/a.txt', 'alpha');
+    await write('Series/One/b.txt', 'beta');
+    final gameTwo = LibraryEntry(
+      id: 3,
+      folder: 'Series/One',
+      title: 'Two',
+      executable: 'game.exe',
+    );
+    final results = await Future.wait([
+      catalog.prepare(game, ''),
+      catalog.prepare(gameTwo, ''),
+    ]);
+    expect(results.first.files.length, 3);
+    expect(results.last.files.length, 3);
+    expect(results.first.files.map((f) => f.hash), results.last.files.map((f) => f.hash));
   });
 
   group('persistent build digest cache', () {

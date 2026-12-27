@@ -12,6 +12,8 @@ import 'package:test/test.dart';
 import 'package:vnvault_client/installer.dart';
 import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_client/src/saves/ludusavi_rules.dart';
+import 'package:vnvault_client/src/saves/save_archive.dart';
+import 'package:vnvault_client/src/saves/save_registry.dart';
 import 'package:vnvault_client/src/saves/save_scanner.dart';
 import 'package:vnvault_client/src/saves/windows_registry.dart';
 import 'package:vnvault_client/src/storage_paths.dart';
@@ -1336,9 +1338,8 @@ Example:
     expect(await File(p.join(gameB.path, 'progress')).readAsString(), 'flat');
 
     // Pure rule rejects nested subpath when exactIsDirectory is false.
-    final progressEntry = rulesA.files.entries.singleWhere(
-      (e) => e.value.exact == 'progress',
-    );
+    final progressEntry = (rulesA as ParsedLudusaviRules).files.entries
+        .singleWhere((e) => e.value.exact == 'progress');
     expect(
       progressEntry.value.matches('progress/evil.sav', exactIsDirectory: false),
       isFalse,
@@ -1393,6 +1394,44 @@ Example:
     expect(sameRegistryValue(a, Uint8List.fromList([1, 65, 66])), isTrue);
     expect(sameRegistryValue(a, Uint8List.fromList([1, 65, 67])), isFalse);
     expect(sameRegistryValue(a, Uint8List.fromList([1, 65])), isFalse);
+  });
+
+  test('readSaveArchive counts UTF-8 bytes for CJK save filenames against maxSaveBytes', () async {
+    final savesDir = Directory(p.join(gameA.path, 'Saves'));
+    await savesDir.create();
+    const fileName = '日本語セーブ.sav';
+    const label = 'saves/$fileName';
+    final utf16Length = label.length;
+    final utf8Length = utf8.encode(label).length;
+    expect(utf8Length, greaterThan(utf16Length));
+
+    final file = File(p.join(savesDir.path, fileName));
+    // Fits if measured with UTF-16 `.length`, overflows with UTF-8 byte count.
+    final handle = await file.open(mode: FileMode.write);
+    try {
+      await handle.truncate(maxSaveBytes - utf16Length - 8);
+    } finally {
+      await handle.close();
+    }
+
+    final locations = SaveLocations(
+      {'saves': SaveFileRule(savesDir.path)},
+      const {},
+      null,
+      p.join(temp.path, 'marker.json'),
+      PackagedFiles(gameA.path, const {}),
+      StoragePaths(null),
+    );
+    await expectLater(
+      readSaveArchive(locations),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          'Save snapshot too large',
+        ),
+      ),
+    );
   });
 
   test('WindowsSaveRegistry round-trips HKCU temp key via win32 APIs', () async {

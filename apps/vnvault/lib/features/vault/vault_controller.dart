@@ -3,15 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/origins.dart';
+import '../../core/platform.dart';
 import '../launcher/runtime.dart';
 import 'sleep_watch.dart';
 import 'vault_storage.dart';
 
-export 'guard.dart';
 export 'vault_storage.dart' show VaultStorage;
 
 class VaultSession {
@@ -26,6 +25,7 @@ class VaultController extends ChangeNotifier {
   VaultController({
     required this.runtime,
     this.onBeforeUnmount,
+    this.onClearImages,
     VaultStorage? storage,
     this._watchSleep,
   }) : _storage = storage ?? DesktopVaultStorage() {
@@ -35,10 +35,11 @@ class VaultController extends ChangeNotifier {
   }
   final GameRuntime runtime;
   final Future<void> Function()? onBeforeUnmount;
+  final VoidCallback? onClearImages;
   final VaultStorage _storage;
   final SleepWatch Function(VoidCallback lock)? _watchSleep;
   SleepWatch? _sleep;
-  static bool get supported => DesktopVaultStorage.available;
+  static Future<bool> isSupported() => DesktopVaultStorage.available;
   VaultSession? _session;
   VaultSession? get session => _session;
   bool get opening => _opening != null && !cleanupRequired;
@@ -99,7 +100,7 @@ class VaultController extends ChangeNotifier {
         session != null) {
       throw StateError('Session unavailable');
     }
-    if ((offline && (!GameRuntime.supported || server != null || initialize)) ||
+    if ((offline && (!isDesktop || server != null || initialize)) ||
         token.isEmpty != offline ||
         token.contains(RegExp(r'[\x00-\x20]')) ||
         passphrase.isEmpty ||
@@ -274,9 +275,7 @@ class VaultController extends ChangeNotifier {
 
   Future<void> _finishLock(Completer<void> completion) async {
     try {
-      final imageCache = PaintingBinding.instance.imageCache;
-      imageCache.clear();
-      imageCache.clearLiveImages();
+      onClearImages?.call();
       try {
         if (_opening case final opening?) await opening;
       } on Object {
@@ -289,8 +288,7 @@ class VaultController extends ChangeNotifier {
         if (_draining != null && onBeforeUnmount != null) onBeforeUnmount!(),
       ]);
       _draining = null;
-      imageCache.clear();
-      imageCache.clearLiveImages();
+      onClearImages?.call();
       await _storage.unmount();
       _cleanupRequired = false;
       completion.complete();

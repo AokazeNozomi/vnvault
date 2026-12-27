@@ -1,11 +1,50 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:vnvault_host/src/agent_watchdog.dart';
-import 'package:vnvault_host/src/linux_proc.dart';
+import 'package:vnvault_host/src/linux_process.dart';
 
 import 'support/test_folder.dart';
+
+final class _FakeProcess implements Process {
+  _FakeProcess() {
+    unawaited(_stdinController.stream.drain<void>());
+    _stdin = IOSink(_stdinController.sink);
+  }
+
+  final _stdinController = StreamController<List<int>>();
+  late final IOSink _stdin;
+  final _exitCompleter = Completer<int>();
+  final List<ProcessSignal> signals = [];
+
+  @override
+  int get pid => 12345;
+
+  @override
+  Future<int> get exitCode => _exitCompleter.future;
+
+  @override
+  IOSink get stdin => _stdin;
+
+  @override
+  Stream<List<int>> get stdout => const Stream.empty();
+
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
+    signals.add(signal);
+    if (!_exitCompleter.isCompleted) _exitCompleter.complete(-9);
+    return true;
+  }
+
+  Future<void> dispose() async {
+    await _stdinController.close();
+  }
+}
 
 void main() {
   group('PinnedAgent', () {
@@ -118,6 +157,40 @@ void main() {
         await pinned.terminate();
         pinned.close();
         expect(signals, [(12, 0), (12, ProcessSignal.sigkill.signalNumber)]);
+      },
+    );
+  });
+
+  group('AgentWatchdog', () {
+    test(
+      'close kills child without LateInitializationError after partial start failure',
+      () async {
+        final reservation = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        final process = _FakeProcess();
+        addTearDown(process.dispose);
+        final watchdog = AgentWatchdog(
+          reservation.port,
+          'master-token',
+          reserve: (_, _) async => reservation,
+          spawnProcess: () async => process,
+          createSignal: (_, _) => throw StateError('pidfd unavailable'),
+        );
+        await expectLater(watchdog.start(), throwsStateError);
+        await expectLater(
+          watchdog.close(),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              'Display watchdog did not exit',
+            ),
+          ),
+        );
+        expect(process.signals, [ProcessSignal.sigkill]);
+        expect(await process.exitCode, -9);
       },
     );
   });

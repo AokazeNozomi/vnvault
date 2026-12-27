@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 
+import 'http_auth.dart';
 import 'oidc.dart';
 import 'policy.dart';
-import 'routes.dart';
 import 'store.dart';
 
-export 'oidc.dart' show Oidc, validateClaims;
+bool _isFilesPath(String requestPath) =>
+    requestPath == '/api/v1/files' || requestPath.startsWith('/api/v1/files/');
 
 final class LibraryAccess {
   LibraryAccess._(
@@ -157,10 +158,12 @@ final class LibraryAccess {
     _ready = true;
   }
 
-  void mount(Serverpod pod) {
+  void mount(Serverpod pod, {Route? authRoutes}) {
     pod.server.addMiddleware((next) => _protect(next, rpc: true));
     pod.webServer.addMiddleware((next) => _protect(next, rpc: false), '/');
-    pod.webServer.addRoute(AuthRoutes(this), '/auth/**');
+    if (authRoutes != null) {
+      pod.webServer.addRoute(authRoutes, '/auth/**');
+    }
   }
 
   /// Relic stores the original request on the request itself. The internal
@@ -235,7 +238,7 @@ final class LibraryAccess {
   Handler _protect(Handler next, {required bool rpc}) => (request) async {
     final response = await _dispatch(next, request, rpc);
     if (response is! Response) return response;
-    final files = !rpc && request.url.path.startsWith('/api/v1/files');
+    final files = !rpc && _isFilesPath(request.url.path);
     final headers = response.headers.toMap()
       ..addAll(rpcHeaders.toMap())
       ..['content-security-policy'] = [
@@ -256,9 +259,7 @@ final class LibraryAccess {
     try {
       final path = request.url.path;
       final auth = !rpc && path.startsWith('/auth/');
-      final files =
-          !rpc &&
-          (path == '/api/v1/files' || path.startsWith('/api/v1/files/'));
+      final files = !rpc && _isFilesPath(path);
       if (!rpc && !auth && !files) return await next(request);
       if (!_ready) return Response(503);
       if (auth && !browserEnabled) return Response(404);

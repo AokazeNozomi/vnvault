@@ -5,8 +5,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:vnvault_host/linux_game.dart';
-import 'package:vnvault_host/src/linux_proc.dart';
+import 'package:vnvault_host/src/linux_game.dart';
+import 'package:vnvault_host/src/linux_process.dart';
 
 import 'support/test_folder.dart';
 

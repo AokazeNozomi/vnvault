@@ -6,17 +6,19 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart' show Session;
 import 'package:test/test.dart';
+import 'package:vnvault_client/validation.dart';
 import 'package:vnvault_server/src/admin/commands.dart';
 import 'package:vnvault_server/src/admin/downloads.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
 import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/admin/promoter.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/patch.dart';
-import 'package:vnvault_server/src/builds/paths.dart';
-import 'package:vnvault_server/src/builds/safe_fs.dart';
-import 'package:vnvault_server/src/extensions/download_failure.dart';
+import 'package:vnvault_server/src/extensions/domain/types.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
-import 'package:vnvault_server/src/extensions/runner.dart';
+import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
+import 'package:vnvault_server/src/filesystem/build_paths.dart';
+import 'package:vnvault_server/src/filesystem/safe_filesystem.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
@@ -346,8 +348,7 @@ void main() {
         id,
         staged.sha,
         staged.stamp,
-        destinationKind: 'game',
-        targetName: 'MyGame',
+        target: const GamePromotionTarget('MyGame'),
       );
       expect(promoted.destination, 'managed/MyGame');
       expect(promoted.files, 2);
@@ -379,9 +380,10 @@ void main() {
           id,
           staged.sha,
           staged.stamp,
-          destinationKind: 'patch',
-          targetName: 'English-v1',
-          entryFolder: 'Series/One',
+          target: const PatchPromotionTarget(
+            targetName: 'English-v1',
+            entryFolder: 'Series/One',
+          ),
         );
         expect(promoted.destination, 'Patches/Series/One/English-v1');
         expect(promoted.files, 2);
@@ -407,8 +409,7 @@ void main() {
             id,
             staged.sha,
             '0' * 64,
-            destinationKind: 'game',
-            targetName: 'Stale',
+            target: const GamePromotionTarget('Stale'),
           ),
           throwsStateError,
         );
@@ -423,8 +424,7 @@ void main() {
             id,
             staged.sha,
             staged.stamp,
-            destinationKind: 'game',
-            targetName: 'Existing',
+            target: const GamePromotionTarget('Existing'),
           ),
           throwsStateError,
         );
@@ -437,9 +437,10 @@ void main() {
             corruptId,
             corrupt.sha,
             corrupt.stamp,
-            destinationKind: 'patch',
-            targetName: 'Bad',
-            entryFolder: 'Series/Two',
+            target: const PatchPromotionTarget(
+              targetName: 'Bad',
+              entryFolder: 'Series/Two',
+            ),
           ),
           throwsFormatException,
         );
@@ -455,8 +456,7 @@ void main() {
             unsafeId,
             unsafe.sha,
             unsafe.stamp,
-            destinationKind: 'game',
-            targetName: 'Unsafe',
+            target: const GamePromotionTarget('Unsafe'),
           ),
           throwsFormatException,
         );
@@ -471,8 +471,7 @@ void main() {
             id,
             staged.sha,
             staged.stamp,
-            destinationKind: 'game',
-            targetName: '../bad',
+            target: const GamePromotionTarget('../bad'),
           ),
           throwsFormatException,
         );
@@ -486,8 +485,7 @@ void main() {
             id,
             staged.sha,
             tamperedStamp,
-            destinationKind: 'game',
-            targetName: 'Tampered',
+            target: const GamePromotionTarget('Tampered'),
           ),
           throwsFormatException,
         );
@@ -511,9 +509,10 @@ void main() {
               id,
               staged.sha,
               staged.stamp,
-              destinationKind: 'patch',
-              targetName: badName,
-              entryFolder: 'Series/One',
+              target: PatchPromotionTarget(
+                targetName: badName,
+                entryFolder: 'Series/One',
+              ),
             ),
             throwsFormatException,
             reason: badName,
@@ -585,6 +584,14 @@ void main() {
           'targetName': 'PromotedGame',
         }),
       );
+      // Wait until promotion finishes writing managed/PromotedGame and blocks
+      // on the in-flight rescan before releasing the first scan.
+      await until(
+        () => Directory('${library.path}/managed/PromotedGame').existsSync(),
+        reason: 'promoteStaged should wait on in-flight scan after promotion',
+      );
+      expect(scanCalls, 1);
+      expect(overlapping, 0);
       releaseScan.complete();
       await firstScan;
       final promoted = jsonDecode(await promoteFuture) as Map<String, dynamic>;
@@ -598,6 +605,59 @@ void main() {
         await service.execute(_FakeSession(), 'overview', '{}'),
       ) as Map<String, dynamic>;
       expect(overview['storage'], {'bytes': 100, 'freeBytes': 50});
+    });
+
+    test('installApproved does not require LIBRARY_ROOT', () async {
+      final bundledDir = testFolder('bundled-no-root-');
+      final sourcesDir = await Directory('${bundledDir.path}/sources').create();
+      const script = '(api) => ({ok: true})';
+      await File('${sourcesDir.path}/metadata-test.js').writeAsString(script);
+      final extRoot = testFolder('ext-no-root-');
+      final extensions = Extensions(
+        root: extRoot,
+        bundled: bundledDir,
+        worker: ExtensionWorker(''),
+      );
+      final digestHex = sha256.convert(utf8.encode(script)).toString();
+      await File('${bundledDir.path}/index.json').writeAsString(
+        jsonEncode({
+          'schema': 1,
+          'extensions': [
+            {
+              'id': 'metadata-test',
+              'name': 'Test',
+              'kind': 'metadata',
+              'version': '1.0.0',
+              'sha256': digestHex,
+              'isAdult': false,
+              'hosts': <String>[],
+              'authHost': null,
+            },
+          ],
+        }),
+      );
+      final row =
+          ((await extensions.repository('bundled'))['extensions'] as List)
+              .single as Map<String, dynamic>;
+      final service = AdminService(
+        libraryRoot: null,
+        inbox: null,
+        extensions: extensions,
+        broker: HostBroker('[]'),
+      );
+      final result = await service.execute(
+        _FakeSession(),
+        'installApproved',
+        jsonEncode({
+          'id': 'metadata-test',
+          'url': 'bundled',
+          'expectedDigest': row['sha256'],
+          'expectedApproval': row['approval'],
+          'expectedRevision': null,
+        }),
+      );
+      expect(jsonDecode(result), isEmpty);
+      expect((await extensions.catalog())['extensions'], hasLength(1));
     });
 
     test('multi-account DownloadQueue deduplicates per account and AdminCommand validates account and label', () async {

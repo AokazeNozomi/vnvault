@@ -1,9 +1,10 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/validation.dart';
 
-import '../../core/admin_models.dart';
+import '../../core/extension_models.dart';
+import '../../core/operations.dart';
 import '../auth/auth_controller.dart';
-import '../stores/stores_controller.dart';
+import 'extensions_model.dart';
 
 part 'extensions_controller.g.dart';
 
@@ -29,10 +30,7 @@ class ExtensionsController extends _$ExtensionsController {
         'expectedRevision': item.revision,
       });
     } finally {
-      if (ref.mounted) {
-        ref.invalidate(extensionsProvider);
-        ref.invalidate(storeProvider);
-      }
+      if (ref.mounted) ref.invalidate(extensionsProvider);
     }
   }
 
@@ -57,13 +55,6 @@ class ExtensionsController extends _$ExtensionsController {
     }
   }
 
-  Future<StoreOAuthStart> startStoreOAuth(String id) async {
-    final result = await ref
-        .read(adminClientProvider)
-        .execute(Operation.startStoreOAuth, {'id': id});
-    return StoreOAuthStart.fromJson(result);
-  }
-
   Future<void> setCredential(
     InstalledExtension item,
     String credential, {
@@ -83,10 +74,7 @@ class ExtensionsController extends _$ExtensionsController {
         },
       );
     } finally {
-      if (ref.mounted) {
-        ref.invalidate(extensionsProvider);
-        ref.invalidate(storeProvider);
-      }
+      if (ref.mounted) ref.invalidate(extensionsProvider);
     }
   }
 }

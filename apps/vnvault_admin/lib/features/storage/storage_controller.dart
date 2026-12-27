@@ -1,9 +1,10 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../core/admin_models.dart';
+import '../../core/operations.dart';
 import '../auth/auth_controller.dart';
 import '../library/library_controller.dart';
 import '../overview/overview_controller.dart';
+import 'storage_model.dart';
 
 part 'storage_controller.g.dart';
 

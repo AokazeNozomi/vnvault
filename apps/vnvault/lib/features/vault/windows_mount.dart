@@ -15,7 +15,7 @@ typedef WindowsPointIdentity = ({
 });
 
 /// Returns Win32 file attributes, or null when the entry does not exist.
-int? windowsAttributes(String path) => using((arena) {
+int? _windowsAttributes(String path) => using((arena) {
   final name = win.PCWSTR(path.toNativeUtf16(allocator: arena));
   final result = win.GetFileAttributes(name);
   if (result.value != 0xffffffff) return result.value;
@@ -38,13 +38,13 @@ int? windowsAttributes(String path) => using((arena) {
   throw StateError('Cannot verify storage path');
 });
 
-/// Offloads [windowsAttributes] so stalled volumes do not block the UI isolate.
+/// Offloads [_windowsAttributes] so stalled volumes do not block the UI isolate.
 Future<int?> windowsAttributesAsync(String path) =>
-    Isolate.run(() => windowsAttributes(path));
+    Isolate.run(() => _windowsAttributes(path));
 
 /// Verifies [path] is not a directory or reparse point when present.
-void checkWindowsFile(String path) {
-  final attributes = windowsAttributes(path);
+void _checkWindowsFile(String path) {
+  final attributes = _windowsAttributes(path);
   if (attributes != null &&
       attributes &
               (win.FILE_ATTRIBUTE_DIRECTORY |
@@ -54,19 +54,19 @@ void checkWindowsFile(String path) {
   }
 }
 
-/// Offloads [checkWindowsFile] so stalled volumes do not block the UI isolate.
+/// Offloads [_checkWindowsFile] so stalled volumes do not block the UI isolate.
 Future<void> checkWindowsFileAsync(String path) =>
-    Isolate.run(() => checkWindowsFile(path));
+    Isolate.run(() => _checkWindowsFile(path));
 
 /// Expands 8.3 names without using the physical path as the expected path.
 /// A separate component walk rejects redirected ancestors, even when a later
 /// component is missing or a redirect happens to lead back to the same tree.
-String? windowsDirectory(String path) {
+String? _windowsDirectory(String path) {
   final parts = p.split(path);
   var current = parts.first;
   for (final part in parts.skip(1)) {
     current = p.join(current, part);
-    final attributes = windowsAttributes(current);
+    final attributes = _windowsAttributes(current);
     if (attributes == null) return null;
     if (attributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 ||
         attributes & win.FILE_ATTRIBUTE_REPARSE_POINT != 0) {
@@ -86,9 +86,9 @@ String? windowsDirectory(String path) {
   });
 }
 
-/// Offloads [windowsDirectory] so stalled volumes do not block the UI isolate.
+/// Offloads [_windowsDirectory] so stalled volumes do not block the UI isolate.
 Future<String?> windowsDirectoryAsync(String path) =>
-    Isolate.run(() => windowsDirectory(path));
+    Isolate.run(() => _windowsDirectory(path));
 
 /// Read the NTFS entry and its redirect through one handle. Never open the
 /// redirect's destination when checking a foreign or replaced mount.

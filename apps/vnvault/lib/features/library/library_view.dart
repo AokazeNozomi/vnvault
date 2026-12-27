@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/preferences.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/art.dart';
 import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
 import '../settings/settings_controller.dart';
+import 'artwork_controls_view.dart';
 import 'details_view.dart';
 import 'library_controller.dart';
 import 'library_model.dart';
@@ -35,6 +37,36 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
   final _firstResult = FocusNode();
   final _scroll = ScrollController();
   int _hostRevision = 0;
+  List<Novel>? _cachedNovels;
+  String? _cachedQuery;
+  bool? _cachedInstalled;
+  ({int spoiler, bool content, bool technical, bool sensitive})?
+  _cachedFilterKey;
+  List<Novel> _cachedEntries = const [];
+
+  List<Novel> _filteredEntries(
+    List<Novel>? novels,
+    Preferences prefs,
+    ({int spoiler, bool content, bool technical, bool sensitive}) filterKey,
+  ) {
+    final query = _search.text;
+    if (identical(_cachedNovels, novels) &&
+        _cachedQuery == query &&
+        _cachedInstalled == widget.installed &&
+        _cachedFilterKey == filterKey) {
+      return _cachedEntries;
+    }
+    _cachedNovels = novels;
+    _cachedQuery = query;
+    _cachedInstalled = widget.installed;
+    _cachedFilterKey = filterKey;
+    return _cachedEntries = Novel.forShelf(
+      novels?.where(
+            (n) => (!widget.installed || n.installed) && n.matches(query, prefs),
+          ) ??
+          const <Novel>[],
+    );
+  }
   @override
   void dispose() {
     _search.dispose();
@@ -73,20 +105,42 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
 
   @override
   Widget build(BuildContext context) {
-    final prefs = ref.watch(settingsProvider);
-    final grid = prefs.grid;
+    final selectedPrefs = ref.watch(
+      settingsProvider.select(
+        (p) => (
+          grid: p.grid,
+          solid: p.solid,
+          spoiler: p.spoiler,
+          sexual: p.sexual,
+          violence: p.violence,
+          content: p.content,
+          technical: p.technical,
+          sensitive: p.sensitive,
+        ),
+      ),
+    );
+    final prefs = Preferences(
+      grid: selectedPrefs.grid,
+      solid: selectedPrefs.solid,
+      spoiler: selectedPrefs.spoiler,
+      sexual: selectedPrefs.sexual,
+      violence: selectedPrefs.violence,
+      content: selectedPrefs.content,
+      technical: selectedPrefs.technical,
+      sensitive: selectedPrefs.sensitive,
+    );
+    final filterKey = (
+      spoiler: selectedPrefs.spoiler,
+      content: selectedPrefs.content,
+      technical: selectedPrefs.technical,
+      sensitive: selectedPrefs.sensitive,
+    );
+    final grid = selectedPrefs.grid;
     final server = ref.watch(connectionProvider);
     final online = server.online;
     final value = ref.watch(libraryProvider);
     final catalog = value.asData?.value;
-    final entries = Novel.forShelf(
-      catalog?.novels.where(
-            (n) =>
-                (!widget.installed || n.installed) &&
-                n.matches(_search.text, prefs),
-          ) ??
-          const <Novel>[],
-    );
+    final entries = _filteredEntries(catalog?.novels, prefs, filterKey);
     final t = context.t;
     void changeLayout() => ref
         .read(settingsProvider.notifier)
@@ -247,24 +301,18 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                     builder: (context, box) {
                       Widget card(BuildContext context, int i) {
                         final novel = entries[i];
-                        final reviewed = novel.reviewedCover(prefs);
-                        final poster = online
-                            ? artwork(
-                                novel.metadata['image'],
-                                prefs,
-                                small: grid,
-                              )
-                            : null;
                         return _Tile(
                           key: ValueKey(novel.id),
                           novel: novel,
                           solid: prefs.solid,
                           focusNode: i == 0 ? _firstResult : null,
-                          image: reviewed != null
-                              ? MemoryImage(reviewed)
-                              : poster == null
-                              ? null
-                              : server.artwork.image(poster),
+                          image: resolveNovelCover(
+                            novel,
+                            prefs,
+                            online: online,
+                            resolveRemote: (url) => server.artwork.image(url),
+                            small: grid,
+                          ),
                           onPressed: () async {
                             await Navigator.of(context).push(
                               MaterialPageRoute<void>(

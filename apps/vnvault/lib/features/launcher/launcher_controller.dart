@@ -3,120 +3,136 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:vnvault_client/saves.dart';
 import 'package:vnvault_client/windows_registry.dart';
 
-import '../../core/origins.dart';
 import '../../core/preferences.dart';
+import '../../core/stores.dart';
 import '../connections/connection_controller.dart';
+import '../library/library_controller.dart';
 import '../library/library_model.dart';
-import '../library/library_repository.dart';
+import '../settings/settings_controller.dart';
 import 'runtime.dart';
 import 'save_locations.dart';
 
 export 'save_locations.dart' show SaveLocationError, SaveLocations, SaveReview;
 
-enum HostState { idle, suspended, running, waiting }
+part 'launcher_controller.g.dart';
 
-enum StreamAction { start, resume, takeover, stop }
+@Riverpod(keepAlive: true)
+SaveMappingStore saveMappingStore(Ref ref) =>
+    throw StateError('No server selected');
 
-sealed class StreamPreparation {
-  const StreamPreparation();
+sealed class SaveChoice {
+  const SaveChoice();
 }
 
-final class StreamReady extends StreamPreparation {
-  const StreamReady({
-    required this.endpoint,
-    required this.token,
-    required this.lease,
-    required this.host,
-  });
-
-  final Uri endpoint;
-  final String token;
-  final String lease;
-  final String host;
+final class KeepLocalSave extends SaveChoice {
+  const KeepLocalSave();
 }
 
-final class StreamTakeoverRequired extends StreamPreparation {
-  const StreamTakeoverRequired({required this.host});
-  final StreamHost host;
+final class RestoreSave extends SaveChoice {
+  const RestoreSave(this.snapshotId);
+  final String snapshotId;
 }
 
-final class StreamChanged extends StreamPreparation {
-  const StreamChanged();
-}
+@Riverpod(keepAlive: true)
+class LauncherController extends _$LauncherController {
+  @override
+  void build() {
+    ref.watch(connectionProvider);
+    ref.watch(gameRuntimeProvider);
+    ref.watch(saveMappingStoreProvider);
+  }
 
-final class StreamCancelled extends StreamPreparation {
-  const StreamCancelled();
-}
-
-/// Only authenticated, live records for the current connection can be used.
-class StreamHost {
-  const StreamHost._(
-    this.id,
-    this.name,
-    this.entry,
-    this.state,
-    this.generation,
+  Launcher _launcher(Novel novel) => Launcher(
+    ref.read(connectionProvider),
+    ref.read(gameRuntimeProvider),
+    ref.read(saveMappingStoreProvider),
+    novel,
+    ref.read(settingsProvider),
   );
 
-  final String id, name, generation;
-  final int? entry;
-  final HostState state;
+  bool get supportsRegistry =>
+      Platform.isWindows && !ref.read(gameRuntimeProvider).private;
 
-  bool get needsTakeover =>
-      state == HostState.running || state == HostState.waiting;
+  Future<List<String>> patches(int id) =>
+      ref.read(connectionProvider).client.build.patches(id);
 
-  static bool connected(LibraryConnection server) =>
-      server.online && !(GameRuntime.supported && server.runtime.locked);
-
-  static Future<List<StreamHost>> list(LibraryConnection server) async {
-    if (!connected(server)) return const [];
-    final records = objects(jsonDecode(await server.client.play.hosts()));
-    if (!connected(server)) return const [];
-    final hosts = <StreamHost>[];
-    for (final row in records) {
-      final id = label(row['id']);
-      final name = label(row['name']);
-      if (row['online'] != true || id.isEmpty) continue;
-      final state = HostState.values
-          .where((s) => s.name == row['state'])
-          .firstOrNull;
-      if (state == null ||
-          (row['status'] != null && row['status'] != state.name)) {
-        continue;
-      }
-      final entry = row['entryId'];
-      final generation = label(row['generation']);
-      if (state != HostState.idle && generation.isEmpty) continue;
-      if (state == HostState.idle
-          ? entry != null
-          : entry is! int || entry <= 0) {
-        continue;
-      }
-      hosts.add(
-        StreamHost._(
-          id,
-          name.isEmpty ? id : name,
-          entry as int?,
-          state,
-          generation,
+  Future<void> rollback(Novel novel) async {
+    final server = ref.read(connectionProvider);
+    final runtime = ref.read(gameRuntimeProvider);
+    final store = ref.read(saveMappingStoreProvider);
+    await server.exclusive(
+      novel.id,
+      () => server.installer.rollback(
+        novel.id,
+        extraSaveFiles: (release, executable) => Launcher.extraSaveFiles(
+          server,
+          runtime,
+          store,
+          novel.id,
+          release,
+          executable,
         ),
-      );
+      ),
+    );
+    if (ref.mounted) {
+      await ref.read(libraryProvider.notifier).refresh(local: true);
     }
-    return hosts;
   }
+
+  Future<List<SaveSnapshot>> saveHistory(Novel novel) {
+    final launcher = _launcher(novel);
+    return launcher.server.exclusive(
+      novel.id,
+      () async => (await launcher.saves()).history(),
+    );
+  }
+
+  Future<void> applySaveChoice(
+    Novel novel,
+    SaveChoice choice,
+    List<SaveSnapshot> reviewedHistory,
+  ) {
+    final launcher = _launcher(novel);
+    return launcher.server.exclusive(novel.id, () async {
+      final sync = await launcher.saves();
+      switch (choice) {
+        case KeepLocalSave():
+          await sync.keepLocal(reviewedHistory: reviewedHistory);
+        case RestoreSave(:final snapshotId):
+          await sync.restore(snapshotId, reviewedHistory: reviewedHistory);
+      }
+    });
+  }
+
+  Future<({SaveLocations locations, String digest})> savedLocations(
+    Novel novel,
+  ) => _launcher(novel).savedLocations();
+
+  Future<SaveReview> reviewLocations(Novel novel, SaveLocations input) =>
+      _launcher(novel).reviewLocations(input);
+
+  Future<void> saveLocations(Novel novel, SaveReview review) =>
+      _launcher(novel).saveLocations(review);
+
+  Future<void> play(Novel novel) => _launcher(novel).play();
 }
 
 class Launcher {
-  Launcher(this.server, this.database, this.novel, this.prefs);
+  Launcher(this.server, this.runtime, this.store, this.novel, this.prefs);
+
   final LibraryConnection server;
-  final LibraryDatabase database;
+  final GameRuntime runtime;
+  final SaveMappingStore store;
   final Novel novel;
   final Preferences prefs;
+
   int get id => novel.id;
   String get prefix => p.join(server.home.path, 'prefixes', id.toString());
+
   Future<File> executable() async =>
       await server.installer.executable(id) ??
       (throw StateError('Install missing'));
@@ -126,7 +142,7 @@ class Launcher {
     return (await _prepare(saved.locations, acceptedDigest: saved.digest)).sync;
   }
 
-  bool get supportsRegistry => Platform.isWindows && !server.runtime.private;
+  bool get supportsRegistry => Platform.isWindows && !runtime.private;
 
   static String _syncDirectory(LibraryConnection server, int id) =>
       p.join(server.home.path, 'sync', id.toString());
@@ -152,17 +168,19 @@ class Launcher {
   /// Installation and rollback already hold the game's exclusive lock.
   static Future<List<String>> extraSaveFiles(
     LibraryConnection server,
-    LibraryDatabase database,
+    GameRuntime runtime,
+    SaveMappingStore store,
     int id,
     Directory release,
     String executable,
   ) async {
     await _checkRecovery(server, id, release.path);
-    final title = await database.title(id);
+    final title = await store.titleEntry(id);
     if (title == null) return const [];
     final launcher = Launcher(
       server,
-      database,
+      runtime,
+      store,
       Novel(id, title.name, title.folder, true, const {}),
       server.preferences,
     );
@@ -187,7 +205,7 @@ class Launcher {
 
   Future<({SaveLocations locations, String digest})> savedLocations() =>
       server.track(() async {
-        final stored = await database.mapping(id, novel.folder);
+        final stored = await store.loadMapping(id, novel.folder);
         return (
           digest: stored?.manifestDigest ?? '',
           locations: SaveLocations(
@@ -221,10 +239,10 @@ class Launcher {
         final result = await _prepare(locations, acceptedDigest: review.digest);
         await result.sync.validateLocations();
       }
-      if (server.closed || server.runtime.locked) {
+      if (server.closed || runtime.locked) {
         throw StateError('Connection unavailable');
       }
-      await database.setMapping(
+      await store.setMapping(
         id,
         novel.folder,
         locations.path,
@@ -273,7 +291,7 @@ class Launcher {
           registryStore: supportsRegistry && input.approvedValues.isNotEmpty
               ? WindowsSaveRegistry()
               : null,
-          allowWindowsProfile: !server.runtime.private || winePrefix != null,
+          allowWindowsProfile: !runtime.private || winePrefix != null,
         );
       } on Object {
         throw input.registry.isEmpty
@@ -318,8 +336,8 @@ class Launcher {
     } else {
       await sync.beforeLaunch();
     }
-    if (server.closed || server.runtime.locked) return;
-    final process = await server.runtime.launch(
+    if (server.closed || runtime.locked) return;
+    final process = await runtime.launch(
       directory: file.parent,
       executable: p.basename(file.path),
       prefix: Directory(prefix),
@@ -332,77 +350,6 @@ class Launcher {
       ),
     );
     await process.exitCode;
-    if (!server.closed && !server.runtime.locked) await sync?.afterExit();
+    if (!server.closed && !runtime.locked) await sync?.afterExit();
   });
-
-  Future<List<StreamHost>> hosts() => StreamHost.list(server);
-
-  Future<Fields> control(
-    String host,
-    StreamAction action, {
-    String? generation,
-  }) async {
-    if (action != StreamAction.start &&
-        (generation == null || generation.isEmpty)) {
-      throw StateError('Refresh the host session');
-    }
-    final operation = prefs.webRtc && action != StreamAction.stop
-        ? '${action.name}:webrtc'
-        : action.name;
-    final payload = jsonDecode(
-      await server.controlClient.play.control(
-        host,
-        id,
-        action == StreamAction.start ? operation : '$operation:$generation',
-      ),
-    );
-    return payload as Fields;
-  }
-
-  /// Verifies host availability, checks whether takeover confirmation is
-  /// required, acquires a lease, and validates the streaming endpoint.
-  /// If validation fails after a lease is acquired, the lease is detached.
-  Future<StreamPreparation> prepareStream(
-    StreamHost selected, {
-    bool confirmedTakeover = false,
-  }) async {
-    if (!StreamHost.connected(server)) return const StreamCancelled();
-    final host = selected.id;
-    var generation = selected.generation;
-    var action = selected.state == HostState.idle
-        ? StreamAction.start
-        : StreamAction.resume;
-    if (action == StreamAction.resume) {
-      final refreshed = (await hosts())
-          .where((h) => h.id == host && h.entry == id)
-          .firstOrNull;
-      if (!StreamHost.connected(server)) return const StreamCancelled();
-      if (refreshed == null) return const StreamChanged();
-      generation = refreshed.generation;
-      if (refreshed.needsTakeover) {
-        if (!confirmedTakeover) return StreamTakeoverRequired(host: refreshed);
-        action = StreamAction.takeover;
-      }
-    }
-    final result = await control(host, action, generation: generation);
-    final lease = label(result['lease']);
-    if (lease.isEmpty) throw const FormatException();
-    server.rememberLease(lease, id, host);
-    try {
-      if (server.closed || (GameRuntime.supported && server.runtime.locked)) {
-        await server.detach(lease);
-        return const StreamCancelled();
-      }
-      final endpoint = parseStreamEndpoint(label(result['endpoint']));
-      return StreamReady(
-        endpoint: endpoint,
-        token: label(result['token']),
-        lease: lease,
-        host: host,
-      );
-    } catch (_) {
-      await server.detach(lease);
-      rethrow;
-    }
-  }
 }

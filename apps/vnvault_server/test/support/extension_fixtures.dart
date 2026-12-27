@@ -5,12 +5,13 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
-import 'package:vnvault_server/src/extensions/dlsite_worker.dart';
+import 'package:vnvault_server/src/extensions/domain/types.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
-import 'package:vnvault_server/src/extensions/runner.dart';
-import 'package:vnvault_server/src/extensions/steam_depot.dart';
-import 'package:vnvault_server/src/extensions/store_auth.dart';
-import 'package:vnvault_server/src/extensions/transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/provider_transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
+import 'package:vnvault_server/src/extensions/stores/dlsite_worker.dart';
+import 'package:vnvault_server/src/extensions/stores/steam_depot.dart';
+import 'package:vnvault_server/src/extensions/stores/store_auth_client.dart';
 
 const extensionTestId = 'metadata-test';
 const extensionTestHost = 'api.example.com';

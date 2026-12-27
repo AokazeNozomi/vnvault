@@ -1,31 +1,20 @@
 import 'dart:convert';
 import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show Argon2id, SecretKey;
 import 'package:serverpod/serverpod.dart';
 
-import '../random_token.dart';
+import '../filesystem/random_token.dart';
+import 'http_auth.dart';
+import 'oidc.dart';
 
-const readerScopes = {
+const _readerScopes = {
   'library.read',
   'library.download',
   'sessions.control',
   'saves.write',
 };
-const adminScopes = {...readerScopes, 'admin'};
-
-Set<String> authCsv(String? value) =>
-    value?.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toSet() ??
-    {};
-
-final class AuthReject implements Exception {
-  const AuthReject(this.status);
-  final int status;
-}
-
-Digest authDigest(String text) => sha256.convert(utf8.encode(text));
-bool authMatches(String a, String b) => authDigest(a) == authDigest(b);
+const adminScopes = {..._readerScopes, 'admin'};
 
 String? authOneHeader(Request request, String name) {
   final values = request.headers[name];
@@ -56,7 +45,7 @@ Set<String> identityScopes(
   if (allowed.isNotEmpty && allowed.intersection(groups).isEmpty) {
     throw const AuthReject(403);
   }
-  return admins.intersection(groups).isEmpty ? readerScopes : adminScopes;
+  return admins.intersection(groups).isEmpty ? _readerScopes : adminScopes;
 }
 
 Future<String> _passwordDigest(String password, String salt) async {
@@ -86,7 +75,7 @@ Future<String> _password(String password, String salt) async {
 
 typedef AuthRow = Map<String, dynamic>;
 
-class AuthStore {
+class AuthStore implements OidcStateStore {
   AuthStore(this.session, this.policyId);
   final Session session;
   final String policyId;
@@ -300,6 +289,7 @@ class AuthStore {
     });
   }
 
+  @override
   Future<void> saveState(
     String state,
     String browser,
@@ -329,6 +319,7 @@ class AuthStore {
     });
   }
 
+  @override
   Future<AuthRow> takeState(String state, String browser) async {
     final rows = await query(
       '''DELETE FROM vv_signin WHERE state_hash=@state AND binding_hash=@browser

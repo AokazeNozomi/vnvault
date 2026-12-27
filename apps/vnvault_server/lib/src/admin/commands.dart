@@ -3,10 +3,9 @@ import 'dart:convert';
 import 'package:serverpod/serverpod.dart';
 import 'package:vnvault_client/validation.dart';
 
-import '../builds/paths.dart';
-import '../extensions/extensions.dart';
-import '../extensions/manifest.dart';
-import '../library/metadata.dart';
+import '../extensions/domain/manifest.dart';
+import '../extensions/domain/types.dart';
+import '../filesystem/build_paths.dart';
 
 sealed class AdminCommand {
   const AdminCommand(this.action);
@@ -89,16 +88,29 @@ final class PromoteStagedCommand extends AdminCommand {
     required this.id,
     required this.sha256,
     required this.stamp,
-    required this.destinationKind,
-    required this.targetName,
-    this.entryId,
+    required this.target,
   }) : super('promoteStaged');
   final String id;
   final String sha256;
   final String stamp;
-  final String destinationKind;
+  final PendingPromotionTarget target;
+}
+
+sealed class PendingPromotionTarget {
+  const PendingPromotionTarget(this.targetName);
   final String targetName;
-  final int? entryId;
+}
+
+final class PendingGamePromotion extends PendingPromotionTarget {
+  const PendingGamePromotion(super.targetName);
+}
+
+final class PendingPatchPromotion extends PendingPromotionTarget {
+  const PendingPatchPromotion({
+    required String targetName,
+    required this.entryId,
+  }) : super(targetName);
+  final int entryId;
 }
 
 final class PreviewCoverCommand extends AdminCommand {
@@ -232,7 +244,18 @@ final class StartStoreOAuthCommand extends AdminCommand {
   final String id;
 }
 
+const maxDownloadBatchSize = 100;
+
 bool _validReview(Object? value) => value is String && isSha256Hex(value);
+
+bool _isValidProductId(Object? value) =>
+    value is String &&
+    value.trim().isNotEmpty &&
+    value.length <= 512 &&
+    !controlCharactersPattern.hasMatch(value);
+
+bool _isValidVndbId(Object? value) =>
+    value is String && validVndbId.hasMatch(value);
 
 String _parseAccount(Map<String, dynamic> request, Never Function() invalid) {
   if (!request.containsKey('account') || request['account'] == null) {
@@ -295,7 +318,7 @@ AdminCommand _parseReviewed(
     throw ExtensionReviewChanged();
   }
   final id = request['id'];
-  if (id is! String || id.trim().isEmpty) invalid();
+  if (id is! String || !extensionIdPattern.hasMatch(id)) invalid();
   final approval = request['expectedApproval'] as String;
   if (install) {
     final url = request['url'];
@@ -342,6 +365,7 @@ AdminCommand _parseOperation(
   final id = request['id'];
   final entry = id is int && id > 0;
   final reference = id is String && id.trim().isNotEmpty;
+  final isJobId = id is String && jobIdPattern.hasMatch(id);
   final page = request['page'] ?? 1;
   final title = switch (request['title']) {
     String value => value.trim(),
@@ -359,9 +383,10 @@ AdminCommand _parseOperation(
       if (page is! int || page < 1 || page > 100000) invalid();
       return InboxCommand(page: page);
     case 'download':
-      if (!reference ||
+      if (id is! String ||
+          !storeIdPattern.hasMatch(id) ||
           !_validReview(request['snapshot']) ||
-          request['productId'] is! String) {
+          !_isValidProductId(request['productId'])) {
         invalid();
       }
       return DownloadCommand(
@@ -371,11 +396,14 @@ AdminCommand _parseOperation(
         account: _parseAccount(request, invalid),
       );
     case 'queueDownloads':
-      if (!reference ||
+      if (id is! String ||
+          !storeIdPattern.hasMatch(id) ||
           !_validReview(request['snapshot']) ||
           products is! List<dynamic> ||
           products.isEmpty ||
-          !products.every((product) => product is String)) {
+          products.length > maxDownloadBatchSize ||
+          !products.every(_isValidProductId) ||
+          products.toSet().length != products.length) {
         invalid();
       }
       return QueueDownloadsCommand(
@@ -385,17 +413,17 @@ AdminCommand _parseOperation(
         account: _parseAccount(request, invalid),
       );
     case 'startStoreOAuth':
-      if (!reference || !extensionIdPattern.hasMatch(id)) invalid();
+      if (id is! String || !storeIdPattern.hasMatch(id)) invalid();
       return StartStoreOAuthCommand(id: id);
     case 'cancelDownload':
-      if (!reference) invalid();
+      if (!isJobId) invalid();
       return CancelDownloadCommand(id: id);
     case 'retryDownload':
-      if (!reference) invalid();
+      if (!isJobId) invalid();
       return RetryDownloadCommand(id: id);
     case 'verifyStaged':
     case 'removeStaged':
-      if (!reference ||
+      if (!isJobId ||
           !_validReview(request['sha256']) ||
           !_validReview(request['stamp'])) {
         invalid();
@@ -415,14 +443,14 @@ AdminCommand _parseOperation(
       final kind = request['destinationKind'];
       final targetName = request['targetName'];
       final entryId = request['entryId'];
-      if (!reference ||
+      if (!isJobId ||
           !_validReview(request['sha256']) ||
           !_validReview(request['stamp']) ||
           !const {'game', 'patch'}.contains(kind) ||
           targetName is! String ||
           !(kind == 'patch'
               ? isValidPatchDirectoryName(targetName)
-              : portableName(targetName)) ||
+              : isPortableName(targetName)) ||
           (kind == 'patch' && (entryId is! int || entryId <= 0))) {
         invalid();
       }
@@ -430,9 +458,12 @@ AdminCommand _parseOperation(
         id: id,
         sha256: request['sha256'] as String,
         stamp: request['stamp'] as String,
-        destinationKind: kind as String,
-        targetName: targetName,
-        entryId: kind == 'patch' ? entryId as int : null,
+        target: kind == 'patch'
+            ? PendingPatchPromotion(
+                targetName: targetName,
+                entryId: entryId as int,
+              )
+            : PendingGamePromotion(targetName),
       );
     case 'previewCover':
       if (!cover) invalid();
@@ -468,7 +499,7 @@ AdminCommand _parseOperation(
       if (!entry || request['patch'] is! String) invalid();
       return ComposeCommand(id: id, patch: request['patch'] as String);
     case 'match':
-      if (!entry || !isValidVndbId(request['vndbId'])) invalid();
+      if (!entry || !_isValidVndbId(request['vndbId'])) invalid();
       return MatchCommand(id: id, vndbId: request['vndbId'] as String);
     case 'override':
       if (!entry || title.isEmpty || title.length > 512) invalid();
@@ -480,7 +511,7 @@ AdminCommand _parseOperation(
             (row) =>
                 row is Map<String, dynamic> &&
                 row['folder'] is String &&
-                isValidVndbId(row['vndbId']),
+                _isValidVndbId(row['vndbId']),
           )) {
         invalid();
       }
@@ -495,3 +526,5 @@ AdminCommand _parseOperation(
       invalid();
   }
 }
+
+

@@ -5,10 +5,10 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:vnvault_client/linux_profile.dart';
 import 'package:vnvault_client/vnvault_client.dart' show Client;
-import 'package:vnvault_host/linux_game.dart';
-import 'package:vnvault_host/selkies_display.dart';
 import 'package:vnvault_host/src/agent.dart';
 import 'package:vnvault_host/src/agent_watchdog.dart';
+import 'package:vnvault_host/src/linux_game.dart';
+import 'package:vnvault_host/src/selkies_display.dart';
 
 import 'support/save_ledger.dart';
 import 'support/test_folder.dart';

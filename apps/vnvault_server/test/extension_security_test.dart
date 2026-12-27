@@ -6,21 +6,23 @@ import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:vnvault_client/validation.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
-import 'package:vnvault_server/src/extensions/account_registry.dart';
-import 'package:vnvault_server/src/extensions/download_failure.dart';
-import 'package:vnvault_server/src/extensions/extension_locks.dart';
+import 'package:vnvault_server/src/admin/promoter.dart';
+import 'package:vnvault_server/src/extensions/domain/manifest.dart';
+import 'package:vnvault_server/src/extensions/domain/steam_credential.dart';
+import 'package:vnvault_server/src/extensions/domain/store_credential.dart';
+import 'package:vnvault_server/src/extensions/domain/store_policy.dart';
+import 'package:vnvault_server/src/extensions/domain/types.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
-import 'package:vnvault_server/src/extensions/manifest.dart';
-import 'package:vnvault_server/src/extensions/runner.dart';
-import 'package:vnvault_server/src/extensions/secret_store.dart';
-import 'package:vnvault_server/src/extensions/steam_credential.dart';
-import 'package:vnvault_server/src/extensions/steam_depot.dart';
-import 'package:vnvault_server/src/extensions/store_account.dart';
-import 'package:vnvault_server/src/extensions/store_catalog_cache.dart';
-import 'package:vnvault_server/src/extensions/store_credential.dart';
-import 'package:vnvault_server/src/extensions/store_policy.dart';
-import 'package:vnvault_server/src/extensions/transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/extension_locks.dart';
+import 'package:vnvault_server/src/extensions/runtime/provider_transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
+import 'package:vnvault_server/src/extensions/storage/account_registry.dart';
+import 'package:vnvault_server/src/extensions/storage/secret_store.dart';
+import 'package:vnvault_server/src/extensions/storage/store_catalog_cache.dart';
+import 'package:vnvault_server/src/extensions/stores/steam_depot.dart';
+import 'package:vnvault_server/src/extensions/stores/store_download_resolver.dart';
 
 import 'support/extension_fixtures.dart';
 import 'support/test_folder.dart';
@@ -80,27 +82,29 @@ void main() {
           'authHost': 'store.example.org',
           'hosts': ['store.example.org'],
         };
-        final live = StoreAccount.parse(data, 'session-token', {
+        final live = BundledStorePolicy.parseAccount(data, 'session-token', {
           'cdn.example.org',
         });
         expect(
           policy.canMirrorFor(
             standardOnly: true,
             hasSteamDepot: false,
-            account: live,
+            credential: live,
           ),
           isTrue,
           reason: '$id live session',
         );
         expect(
-          () => StoreAccount.parse(data, jsonEncode({'cookie': 'sid=abc'}), {
-            'cdn.example.org',
-          }),
+          () => BundledStorePolicy.parseAccount(
+            data,
+            jsonEncode({'cookie': 'sid=abc'}),
+            {'cdn.example.org'},
+          ),
           throwsFormatException,
         );
       }
       final dlsite = BundledStorePolicy.all['store-dlsite']!;
-      final dlsiteLogin = StoreAccount.parse(
+      final dlsiteLogin = BundledStorePolicy.parseAccount(
         {
           'id': 'store-dlsite',
           'kind': 'store',
@@ -120,7 +124,7 @@ void main() {
           standardOnly: true,
           hasSteamDepot: false,
           hasDlsiteWorker: false,
-          account: dlsiteLogin,
+          credential: dlsiteLogin,
         ),
         isFalse,
       );
@@ -129,7 +133,7 @@ void main() {
           standardOnly: true,
           hasSteamDepot: false,
           hasDlsiteWorker: true,
-          account: dlsiteLogin,
+          credential: dlsiteLogin,
         ),
         isTrue,
       );
@@ -320,11 +324,15 @@ void main() {
       'https://127.0.0.1',
     ]) {
       expect(
-        () => ProviderTransport.allow(Uri.parse(url), {host, '127.0.0.1'}),
+        () => validateAllowedHttpsOrigin(Uri.parse(url), {host, '127.0.0.1'}),
         throwsFormatException,
       );
     }
-    ProviderTransport.allow(Uri.parse('https://$host/path'), {host});
+    validateAllowedHttpsOrigin(Uri.parse('https://$host/path'), {host});
+    expect(
+      Extensions.fromEnvironment({'EXTENSION_HOSTS': 'CDN.Example.COM,  Api.Test'}).allowedHosts,
+      {'cdn.example.com', 'api.test'},
+    );
   });
 
   test('invalid digest, path traversal and untrusted repositories fail before installation', () async {
@@ -434,7 +442,7 @@ void main() {
         <String, dynamic>{},
       ]) {
         expect(
-          () => StoreAccount.parse(storeData, jsonEncode(bad), {host}),
+          () => BundledStorePolicy.parseAccount(storeData, jsonEncode(bad), {host}),
           throwsA(
             isA<FormatException>()
                 .having((e) => e.source, 'source', isNull)
@@ -452,7 +460,7 @@ void main() {
         );
       }
 
-      final itchOAuth = StoreAccount.parse(
+      final itchOAuth = BundledStorePolicy.parseAccount(
         {
           'id': 'store-itch',
           'kind': 'store',
@@ -463,8 +471,8 @@ void main() {
         jsonEncode({'type': 'itch_oauth', 'accessToken': 'itch-oauth-tok'}),
         {host},
       );
-      expect(itchOAuth.credential, isA<ItchOAuthCredential>());
-      expect(itchOAuth.credential.authType, 'oauth');
+      expect(itchOAuth, isA<ItchOAuthCredential>());
+      expect(itchOAuth.authType, 'oauth');
       expect(
         BundledStorePolicy.all['store-itch']!.canListUploadsFor(
           {'version': '1.2.0'},
@@ -473,7 +481,7 @@ void main() {
         isTrue,
       );
 
-      final gogOAuth = StoreAccount.parse(
+      final gogOAuth = BundledStorePolicy.parseAccount(
         {
           'id': 'store-gog',
           'kind': 'store',
@@ -484,10 +492,10 @@ void main() {
         jsonEncode({'type': 'gog_oauth', 'refreshToken': 'gog-rt'}),
         {host},
       );
-      expect(gogOAuth.credential, isA<GogOAuthCredential>());
-      expect(gogOAuth.credential.accountHint, isNull);
+      expect(gogOAuth, isA<GogOAuthCredential>());
+      expect(gogOAuth.accountHint, isNull);
 
-      final jastLogin = StoreAccount.parse(
+      final jastLogin = BundledStorePolicy.parseAccount(
         {
           'id': 'store-jast',
           'kind': 'store',
@@ -502,8 +510,8 @@ void main() {
         }),
         {host},
       );
-      expect(jastLogin.credential, isA<JastLoginCredential>());
-      expect(jastLogin.credential.accountHint, 'player@example.com');
+      expect(jastLogin, isA<JastLoginCredential>());
+      expect(jastLogin.accountHint, 'player@example.com');
 
       // Existing Steam, VNDB, and default Bearer headers stay intact.
       expect(
@@ -748,6 +756,23 @@ void main() {
       SteamDepotDownloader.classifyFailure('unexpected network error'),
       DownloadFailureReason.failed,
     );
+    expect(
+      SteamDepotDownloader.classifyFailure('promotional offer expired'),
+      DownloadFailureReason.failed,
+    );
+    for (final phrase in [
+      'Steam Guard required',
+      'expired session detected',
+      'refresh token expired',
+      'login expired',
+      'missing access token',
+    ]) {
+      expect(
+        SteamDepotDownloader.classifyFailure(phrase),
+        DownloadFailureReason.steamSessionRequired,
+        reason: phrase,
+      );
+    }
 
     final fakeBin = await File(p.join(temp.path, 'fake-depot'))
         .writeAsString('#!/bin/sh\n');
@@ -834,8 +859,7 @@ void main() {
       jobId,
       receipt.digest,
       inboxRows.single['stamp']! as String,
-      destinationKind: 'game',
-      targetName: 'SteamGame',
+      target: const GamePromotionTarget('SteamGame'),
     );
     expect(promoted.destination, 'managed/SteamGame');
     expect(promoted.files, 1);
@@ -1171,12 +1195,12 @@ void main() {
       },
     ]) {
       expect(
-        () => Extensions.checkedDownloadDigest(externalStore, bad),
+        () => checkedDownloadDigest(externalStore, bad),
         throwsStateError,
       );
     }
     expect(
-      Extensions.checkedDownloadDigest(externalStore, {
+      checkedDownloadDigest(externalStore, {
         'id': '1',
         'type': 'https',
         'url': 'https://$host/a',
@@ -1186,7 +1210,7 @@ void main() {
     );
     // Bundled store without liveDownload marker (export path) still requires sha256.
     expect(
-      () => Extensions.checkedDownloadDigest(bundledStore, {
+      () => checkedDownloadDigest(bundledStore, {
         'id': '1',
         'type': 'https',
         'url': 'https://$host/a',
@@ -1196,7 +1220,7 @@ void main() {
     );
     // Only server-tagged bundled liveDownload may pass null sha256.
     expect(
-      Extensions.checkedDownloadDigest(bundledStore, {
+      checkedDownloadDigest(bundledStore, {
         'id': '1',
         'type': 'https',
         'url': 'https://$host/a',
@@ -1256,50 +1280,38 @@ void main() {
   );
 
   test('resolveUrl enforces GOG paths and rejects removed/traversal URLs', () {
-    for (final (store, product, okUrl) in [
-      ('store-gog', '123', 'https://www.gog.com/downloads/game/en1installer0'),
+    for (final (store, okUrl) in [
+      ('store-gog', 'https://www.gog.com/downloads/game/en1installer0'),
     ]) {
       expect(
-        () => Extensions.validateResolveUri(
-          store,
-          product,
-          okUrl,
-          Uri.parse(okUrl),
-        ),
+        () => validateResolveUri(store, okUrl, Uri.parse(okUrl)),
         returnsNormally,
         reason: '$store $okUrl',
       );
     }
 
-    for (final (store, product, badUrl) in [
-      ('store-gog', '123', 'https://www.gog.com/downloads/'),
-      ('store-gog', '123', 'https://www.gog.com/downloads/../account/logout'),
-      ('store-gog', '123', 'https://www.gog.com/downloads/%2e%2e/secret'),
-      ('store-gog', '123', 'https://www.gog.com/downloads/%2fsecret'),
-      ('store-gog', '123', 'https://www.gog.com/downloads/a//b'),
-      ('store-gog', '123', 'https://www.gog.com/downloads/game?extra=1'),
-      ('store-gog', '123', 'https://www.gog.com/downloads/game%0d%0a'),
-      ('store-gog', '123', 'https://www.gog.com/account/settings'),
+    for (final (store, badUrl) in [
+      ('store-gog', 'https://www.gog.com/downloads/'),
+      ('store-gog', 'https://www.gog.com/downloads/../account/logout'),
+      ('store-gog', 'https://www.gog.com/downloads/%2e%2e/secret'),
+      ('store-gog', 'https://www.gog.com/downloads/%2fsecret'),
+      ('store-gog', 'https://www.gog.com/downloads/a//b'),
+      ('store-gog', 'https://www.gog.com/downloads/game?extra=1'),
+      ('store-gog', 'https://www.gog.com/downloads/game%0d%0a'),
+      ('store-gog', 'https://www.gog.com/account/settings'),
       (
         'store-dlsite',
-        'RJ123456',
         'https://www.dlsite.com/home/download/=/product_id/RJ123456.html',
       ),
       (
         'store-denpasoft',
-        'pkg_1',
         'https://denpasoft.com/my-account/downloads/?download_file=pkg_1&order=wc_1',
       ),
-      ('store-mangagamer', '12', 'https://www.mangagamer.com/user/download/12'),
-      ('store-unknown', '12', 'https://example.com/downloads/12'),
+      ('store-mangagamer', 'https://www.mangagamer.com/user/download/12'),
+      ('store-unknown', 'https://example.com/downloads/12'),
     ]) {
       expect(
-        () => Extensions.validateResolveUri(
-          store,
-          product,
-          badUrl,
-          Uri.parse(badUrl),
-        ),
+        () => validateResolveUri(store, badUrl, Uri.parse(badUrl)),
         throwsStateError,
         reason: '$store $badUrl',
       );

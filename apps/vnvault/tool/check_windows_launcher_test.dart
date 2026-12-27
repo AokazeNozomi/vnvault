@@ -20,6 +20,7 @@ import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/details_view.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_repository.dart';
+import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
@@ -369,8 +370,12 @@ void main() {
         final scope = ProviderContainer(
           overrides: [
             connectionProvider.overrideWithValue(opened.connection),
+            gameRuntimeProvider.overrideWithValue(opened.runtime),
             libraryDatabaseProvider.overrideWithValue(opened.database),
+            preferencesStoreProvider.overrideWithValue(opened.database),
+            saveMappingStoreProvider.overrideWithValue(opened.database),
             workDatabaseProvider.overrideWithValue(opened.jobs),
+            extraSaveFilesProvider.overrideWithValue(opened.extraSaveFiles),
           ],
         );
         try {
@@ -387,6 +392,7 @@ void main() {
           await run(
             Launcher(
               opened.connection,
+              opened.runtime,
               opened.database,
               novel,
               opened.connection.preferences,
@@ -424,7 +430,10 @@ void main() {
           final state = scope.read(transfersControllerProvider);
           return allJobs.isEmpty && state.active == null && state.queue.isEmpty;
         }, 'Install did not finish');
-        expect(scope.read(transfersControllerProvider).failed, isFalse);
+        expect(
+          scope.read(transfersControllerProvider).queue.any((j) => j.paused),
+          isFalse,
+        );
         expect(await game.server.installer.currentBuild(id), version);
         expect(await _digest(await game.executable()), hash);
       }
@@ -457,7 +466,7 @@ void main() {
         await _ready(() async {
           final state = scope.read(transfersControllerProvider);
           return state.active == null &&
-              state.failed &&
+              state.queue.length == 1 &&
               state.queue.single.paused;
         }, 'Repair must pause for unresolved saves');
         expect(
@@ -502,7 +511,8 @@ void main() {
             id,
             extraSaveFiles: (directory, exe) => Launcher.extraSaveFiles(
               game.server,
-              game.database,
+              game.runtime,
+              game.store,
               id,
               directory,
               exe,

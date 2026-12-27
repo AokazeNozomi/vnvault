@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:vnvault_host/session.dart';
+import 'package:vnvault_host/src/session.dart';
 
 class _Display implements Display {
   String? active;

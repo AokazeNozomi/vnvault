@@ -243,7 +243,7 @@ void main() {
         final install = await Directory(p.join(owner.path, 'game')).create();
         await File(p.join(install.path, 'game.exe')).create();
         await vault.initialize(password, server: server, token: token);
-        runtime.usePrivateProfile(owner);
+        await runtime.usePrivateProfile(owner);
         final rejected = await runtime.launch(
           directory: install,
           executable: 'game.exe',

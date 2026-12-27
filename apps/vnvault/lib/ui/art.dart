@@ -1,14 +1,21 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform.dart';
+
 const ink = Color(0xff0c1121);
 const mist = Color(0xffb9c3dd);
 const accent = Color(0xff9ce6d2);
 
-bool get useFallbackGlass => Platform.isLinux || Platform.isWindows;
+bool get useFallbackGlass => isDesktop;
+
+void clearImageCache() {
+  PaintingBinding.instance.imageCache
+    ..clear()
+    ..clearLiveImages();
+}
 
 /// Keep the layer below the route transition so the surface and its contents
 /// fade together. Desktop embedders lack the Flutter GPU shader path.

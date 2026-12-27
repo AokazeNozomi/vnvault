@@ -25,8 +25,12 @@ final class SelkiesControls {
   void grant(bool allowed) {
     // Give the host a chance to neutralize a held button before dropping
     // local ownership. The host still owns cleanup on abrupt network loss.
-    if (!allowed && _allowed) releaseInput();
-    _allowed = allowed;
+    if (!allowed && _allowed) {
+      _allowed = false;
+      _release(send: true);
+    } else {
+      _allowed = allowed;
+    }
   }
 
   void heartbeat() {
@@ -74,18 +78,30 @@ final class SelkiesControls {
   }
 
   void unplug() {
-    if (_pad && _allowed) _send('js,d,0');
+    final hadPad = _pad;
     _pad = false;
     _padButtons = 0;
+    if (hadPad && _allowed) _send('js,d,0');
   }
 
-  void releaseInput() {
+  void releaseInput() => _release(send: _allowed);
+
+  void _release({required bool send}) {
     _inputGeneration++;
-    if (_allowed) {
-      if (_mask != 0) pointer(_x, _y, 0);
-      if (_keys.isNotEmpty) _send('kr');
-    }
+    final hadMask = _mask != 0;
+    final x = _x;
+    final y = _y;
+    final hadKeys = _keys.isNotEmpty;
+    final hadPad = _pad;
+    _mask = 0;
     _keys.clear();
-    unplug();
+    _pad = false;
+    _padButtons = 0;
+    if (!send) return;
+    if (hadMask && width >= 1 && height >= 1) {
+      _send('m,${x.clamp(0, width - 1)},${y.clamp(0, height - 1)},0,0');
+    }
+    if (hadKeys) _send('kr');
+    if (hadPad) _send('js,d,0');
   }
 }

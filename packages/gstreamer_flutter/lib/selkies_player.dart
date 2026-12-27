@@ -21,18 +21,6 @@ export 'src/playback_sample.dart'
     show PlaybackSample, WebRtcPlaybackSample, WebSocketPlaybackSample;
 export 'src/remote_input.dart' show RemoteInput;
 
-bool _sameAuth(SelkiesAuth a, SelkiesAuth b) => switch ((a, b)) {
-  (SelkiesAnonymousAuth(), SelkiesAnonymousAuth()) => true,
-  (SelkiesTokenAuth(token: final x), SelkiesTokenAuth(token: final y)) =>
-    x == y,
-  (
-    SelkiesBasicAuth(username: final u1, password: final p1),
-    SelkiesBasicAuth(username: final u2, password: final p2),
-  ) =>
-    u1 == u2 && p1 == p2,
-  _ => false,
-};
-
 /// Mount inside a bounded area. Use a new key when switching session or transport.
 /// WebRTC requires a host already serving that transport. No automatic switching.
 class SelkiesPlayer extends StatefulWidget {
@@ -77,6 +65,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
   Timer? _stats;
   bool _stopped = false;
   bool _polling = false;
+  (int, int)? _videoSize;
   int _bytes = 0;
   final _interval = Stopwatch()..start();
   final _elapsed = Stopwatch()..start();
@@ -108,7 +97,7 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
     super.didUpdateWidget(oldWidget);
     assert(
       widget.endpoint == oldWidget.endpoint &&
-          _sameAuth(widget.auth, oldWidget.auth) &&
+          widget.auth == oldWidget.auth &&
           widget.webRtc == oldWidget.webRtc &&
           widget.software == oldWidget.software &&
           widget.audio == oldWidget.audio &&
@@ -126,6 +115,9 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
         audio: widget.audio,
       );
       if (_stopped) return;
+      if (_transport.isReady) {
+        _videoSize = (_transport.controls.width, _transport.controls.height);
+      }
       if (mounted) setState(() {});
       _stats = Timer.periodic(
         const Duration(milliseconds: 500),
@@ -142,18 +134,29 @@ class _SelkiesPlayerState extends State<SelkiesPlayer>
   Future<void> _refresh() async {
     if (_stopped || _polling) return;
     _polling = true;
+    final ({String? status, PlaybackSample? sample}) update;
     try {
-      final update = await _transport.poll(
+      update = await _transport.poll(
         elapsedMs: _elapsed.elapsedMilliseconds,
         includeDiagnostics: widget.onStatus != null || widget.onSample != null,
         formatRate: _rate,
       );
+    } on Object {
+      _polling = false;
+      await _stop('The decoder stopped.');
+      return;
+    }
+    try {
       if (_stopped) return;
       if (update.sample case final sample?) widget.onSample?.call(sample);
       if (update.status case final status?) widget.onStatus?.call(status);
-      if (mounted && !_stopped) setState(() {});
-    } on Object {
-      await _stop('The decoder stopped.');
+      if (mounted && !_stopped && _transport.isReady) {
+        final size = (_transport.controls.width, _transport.controls.height);
+        if (size != _videoSize) {
+          _videoSize = size;
+          setState(() {});
+        }
+      }
     } finally {
       _polling = false;
     }

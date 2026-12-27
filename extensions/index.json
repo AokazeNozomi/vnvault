@@ -70,7 +70,7 @@
       ],
       "authHost": "api.itch.io",
       "isAdult": false,
-      "sha256": "8f2abd69356165de73c2b6275921b2f32db313679fa7434fd62b4591d0ace84b"
+      "sha256": "404acdb8b76c6af000eda3ef18f6863df9d533704a1d0f49ad369e5683208446"
     },
     {
       "id": "store-steam",
@@ -83,7 +83,7 @@
       ],
       "authHost": "api.steampowered.com",
       "isAdult": false,
-      "sha256": "c872bbee71749ad106cf6b0caa18690e38d1e29c28e369404c24a14aa339eb3b"
+      "sha256": "92d81f97842def10ef3b033f39969c21527dadf903195e7d30dc3ff6caa33b0b"
     },
     {
       "id": "store-gog",
@@ -121,7 +121,7 @@
       ],
       "authHost": "app.jaststore.com",
       "isAdult": false,
-      "sha256": "8b95dd11531f34d87fbcbdef4594a462f47b9d9f6f81f954195c72f495ab4f2f"
+      "sha256": "b9ebd2917d504ddd050b3272d48cb87e5f590ce77593369170e833906e2d2cf5"
     }
   ]
 }

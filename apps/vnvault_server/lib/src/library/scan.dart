@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:vnvault_client/validation.dart';
 
-import '../builds/paths.dart';
+import '../filesystem/build_paths.dart';
 import '../generated/protocol.dart';
 import '../generated/serverpod.dart';
 
@@ -20,7 +20,7 @@ const _ignoredFolders = {
   'monobleedingedge',
 };
 final _helper = RegExp(
-  r'^(?:unins|install|setup|update|patch|vc_?redist|dxsetup|dxwebsetup|crashreport)'
+  r'^(?:unins\d*|uninstall|install(?:er)?|setup|update[r]?|patch(?:er)?|vc_?redist|dxsetup|dxwebsetup|crashreport(?:er)?)(?:$|[^a-z])'
   r'|^(?:unitycrashhandler(?:32|64)?|crashpad_handler|notification_helper|'
   r'python(?:[0-9.]+)?w?|7z[ag]?|unrar|xdelta3|nwjc|ffmpeg)\.exe$',
 );

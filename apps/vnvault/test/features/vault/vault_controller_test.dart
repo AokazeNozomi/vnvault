@@ -243,11 +243,11 @@ void main() {
       origin: server,
       key: '',
       root: temp,
-      runtime: runtime,
       private: true,
       inMemory: true,
       verifyStorage: () => active.requireStorage(session),
       verifyCleanup: () => active.requireCleanupStorage(session),
+      stopRuntime: runtime.stopAll,
     );
     final writing = Completer<void>();
     final operation = connection.exclusive(7, () async {

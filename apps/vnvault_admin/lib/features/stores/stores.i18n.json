@@ -20,7 +20,6 @@
   "steamUsernameRequired": "Add a Steam username to enable depot downloads",
   "dlsiteWorkerUnavailable": "Server DLsite worker is not configured",
   "uploads": "View uploads",
-  "uploadId": "Upload ID",
   "uploadIdValue": "Upload ID · $id",
   "noUploads": "No uploads are available for this purchase.",
   "uploadHelp": "Use the upload ID in a reviewed purchase export with its expected SHA-256 checksum.",

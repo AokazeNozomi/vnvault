@@ -7,30 +7,23 @@ import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as path;
 import 'package:vnvault_client/validation.dart';
 
-import 'account_registry.dart';
-import 'dlsite_worker.dart';
-import 'download_failure.dart';
-import 'extension_locks.dart';
-import 'manifest.dart';
-import 'runner.dart';
-import 'secret_store.dart';
-import 'steam_credential.dart';
-import 'steam_depot.dart';
-import 'store_account.dart';
-import 'store_auth.dart';
-import 'store_catalog_cache.dart';
-import 'store_credential.dart';
-import 'store_downloads.dart' as downloads;
-import 'store_policy.dart';
-import 'store_sync.dart';
-import 'transport.dart';
-
-/// Only this known conflict is safe to expose as a rejected review.
-/// Network, disk and provider failures must keep their own error paths.
-final class ExtensionReviewChanged extends StateError {
-  ExtensionReviewChanged()
-    : super('Extension changed. Review the current installation.');
-}
+import 'domain/manifest.dart';
+import 'domain/steam_credential.dart';
+import 'domain/store_credential.dart';
+import 'domain/store_policy.dart';
+import 'domain/types.dart';
+import 'runtime/extension_locks.dart';
+import 'runtime/provider_transport.dart';
+import 'runtime/quickjs_worker.dart';
+import 'storage/account_registry.dart';
+import 'storage/secret_store.dart';
+import 'storage/store_catalog_cache.dart';
+import 'stores/dlsite_worker.dart';
+import 'stores/steam_depot.dart';
+import 'stores/store_auth_client.dart';
+import 'stores/store_download_resolver.dart' as downloads;
+import 'stores/store_session_manager.dart';
+import 'stores/store_sync_runner.dart';
 
 /// The administrator approves exact repository URLs independently of content
 /// hashes. External packages additionally need host approval for each origin.
@@ -50,6 +43,11 @@ class Extensions {
   }) : _transport = transport ?? ProviderTransport(),
        _storeAuth = storeAuth ?? StoreAuthClient(transport: transport),
        _secrets = ExtensionSecretStore(root: root, secretKey: secretKey) {
+    _sessions = StoreSessionManager(
+      secrets: _secrets,
+      storeAuth: _storeAuth,
+      dlsiteWorker: dlsiteWorker,
+    );
     _catalogCache = StoreCatalogCache(
       secrets: _secrets,
       standardOnly: standardOnly,
@@ -65,9 +63,9 @@ class Extensions {
   static final instance = Extensions.fromEnvironment(Platform.environment);
 
   factory Extensions.fromEnvironment(Map<String, String> env) {
-    Set<String> list(String key) => (env[key] ?? '')
+    Set<String> list(String key, {bool lowercase = false}) => (env[key] ?? '')
         .split(',')
-        .map((entry) => entry.trim())
+        .map((entry) => lowercase ? entry.trim().toLowerCase() : entry.trim())
         .where((s) => s.isNotEmpty)
         .toSet();
     final encoding = env['EXTENSION_SECRET_KEY'];
@@ -99,7 +97,7 @@ class Extensions {
       bundled: Directory(env['EXTENSION_BUNDLED'] ?? '../../extensions'),
       worker: ExtensionWorker(env['EXTENSION_WORKER'] ?? ''),
       repositories: repositories,
-      allowedHosts: list('EXTENSION_HOSTS'),
+      allowedHosts: list('EXTENSION_HOSTS', lowercase: true),
       standardOnly: env['CONTENT_POLICY'] != 'unrestricted',
       secretKey: key,
       steamDepot: SteamDepotDownloader.fromEnvironment(env),
@@ -114,6 +112,7 @@ class Extensions {
   final ProviderTransport _transport;
   final StoreAuthClient _storeAuth;
   final ExtensionSecretStore _secrets;
+  late final StoreSessionManager _sessions;
   late final StoreAccountRegistry _accounts = StoreAccountRegistry(_secrets);
   late final StoreCatalogCache _catalogCache;
   late final StoreSyncRunner _syncRunner;
@@ -182,9 +181,9 @@ class Extensions {
   }
 
   Future<Json> _load(String id) async {
-    final raw = jsonDecode(
-      await _secrets.extensionFile(id, 'json').readAsString(),
-    ) as Json;
+    final raw =
+        jsonDecode(await _secrets.extensionFile(id, 'json').readAsString())
+            as Json;
     final metadata = _manifest(raw, raw['repository'] as String);
     if (metadata['id'] != id ||
         standardOnly && metadata['isAdult'] == true ||
@@ -204,14 +203,14 @@ class Extensions {
   Future<List<Json>> _storeAccountRows(
     Json data,
     BundledStorePolicy? policy,
+    List<String> secretAccountIds,
   ) async {
     final name = data['id'] as String;
-    final hasDefaultSecret = await _secrets.secretFile(name).exists();
+    final hasDefaultSecret = secretAccountIds.contains(defaultStoreAccountId);
     final registered = await _accounts.list(
       name,
       hasDefaultSecret: hasDefaultSecret,
     );
-    final secretAccountIds = await _secrets.listSecretAccountIds(name);
     final byId = {for (final item in registered) item.id: item};
     for (final secretAccountId in secretAccountIds) {
       byId.putIfAbsent(
@@ -256,20 +255,24 @@ class Extensions {
             }
             accountRow['privateAppIds'] = steam.privateAppIds;
           } else if (policy != null && policy.supportsStoreAccount) {
-            final account = StoreAccount.parse(data, credential, allowedHosts);
-            accountRow['authType'] = account.credential.authType;
-            if (account.credential.accountHint case final String hint) {
+            final storeCredential = BundledStorePolicy.parseAccount(
+              data,
+              credential,
+              allowedHosts,
+            );
+            accountRow['authType'] = storeCredential.authType;
+            if (storeCredential.accountHint case final String hint) {
               accountRow['accountHint'] = hint;
             }
             accountRow['canMirror'] = policy.canMirrorFor(
               standardOnly: standardOnly,
               hasSteamDepot: false,
               hasDlsiteWorker: dlsiteWorker != null,
-              account: account,
+              credential: storeCredential,
             );
             accountRow['canListUploads'] = policy.canListUploadsFor(
               data,
-              account,
+              storeCredential,
             );
           }
         } on Object {
@@ -286,19 +289,32 @@ class Extensions {
   Future<Json> catalog() async {
     final rows = <Json>[];
     if (await root.exists()) {
+      // Single directory pass shared across manifest loading, review digests,
+      // and store account rows.
+      final fileNames = <String>[];
+      final manifestIds = <String>[];
       await for (final entry in root.list(followLinks: false)) {
-        final name = path.basenameWithoutExtension(entry.path);
-        if (entry is! File ||
-            path.extension(entry.path) != '.json' ||
-            !extensionIdPattern.hasMatch(name)) {
-          continue;
+        final base = path.basename(entry.path);
+        fileNames.add(base);
+        final name = path.basenameWithoutExtension(base);
+        if (entry is File &&
+            path.extension(base) == '.json' &&
+            extensionIdPattern.hasMatch(name)) {
+          manifestIds.add(name);
         }
+      }
+      for (final name in manifestIds) {
         try {
           final data = await _load(name);
+          final secretAccountIds = _secrets.extractSecretAccountIds(
+            name,
+            fileNames,
+          );
           final accountsDigest = await _accounts.digest(name);
           final review = await _secrets.reviewInstallation(
             data,
             accountsDigest: accountsDigest,
+            secretAccountIds: secretAccountIds,
           );
           data.remove('source');
           data.remove('generation');
@@ -320,7 +336,11 @@ class Extensions {
                 data['oauthAvailable'] = _storeAuth.itchOAuthAvailable;
               }
             }
-            final accountRows = await _storeAccountRows(data, policy);
+            final accountRows = await _storeAccountRows(
+              data,
+              policy,
+              secretAccountIds,
+            );
             data['accounts'] = accountRows;
             data['configured'] = accountRows.any(
               (row) => row['configured'] == true,
@@ -478,6 +498,10 @@ class Extensions {
     }
     final exchange = tryParseStoreCredentialExchange(data, credential);
     if (exchange != null) {
+      // Verify manifest compatibility before performing any external exchange.
+      if (BundledStorePolicy.requiresAccountUpdate(data)) {
+        throw StateError('Update the store extension first');
+      }
       return switch (exchange) {
         GogOAuthCodeExchange(:final codeOrUrl) => () async {
           final tokens = await _storeAuth.exchangeGogCode(codeOrUrl);
@@ -541,11 +565,14 @@ class Extensions {
         }(),
       };
     }
-    if (StoreAccount.supported(data)) {
-      final account = StoreAccount.parse(data, credential, allowedHosts);
-      if (data['authHost'] != null &&
-          data['version'] == '1.0.0' &&
-          (!account.hasSession || account.purchases.isNotEmpty)) {
+    if (BundledStorePolicy.supportsAccount(data)) {
+      final storeCredential = BundledStorePolicy.parseAccount(
+        data,
+        credential,
+        allowedHosts,
+      );
+      if (BundledStorePolicy.requiresAccountUpdate(data) &&
+          (!storeCredential.hasSession || storeCredential.purchases.isNotEmpty)) {
         throw StateError('Update the store extension first');
       }
       return (secretValue: credential, initialSession: null);
@@ -567,17 +594,17 @@ class Extensions {
         credential,
         existing: existingSteam,
       );
-      if (steam.canDownloadDepot && data['version'] == '1.2.0') {
+      if (steam.canDownloadDepot &&
+          BundledStorePolicy.requiresSteamDepotUpdate(data)) {
         throw StateError('Update the store extension first');
       }
       if (steam.privateAppIds.isNotEmpty &&
-          {'1.2.0', '1.3.0'}.contains(data['version'])) {
+          BundledStorePolicy.requiresSteamPrivateAppIdsUpdate(data)) {
         throw StateError('Update the store extension first');
       }
       return (secretValue: steam.toStorageString(), initialSession: null);
     }
-    if (data['authHost'] == null ||
-        !RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(credential)) {
+    if (data['authHost'] == null || !asciiTokenPattern.hasMatch(credential)) {
       throw StateError('Credential unavailable');
     }
     return (secretValue: credential, initialSession: null);
@@ -709,107 +736,6 @@ class Extensions {
 
   Future<void> syncConfigured() => _syncRunner.syncConfigured();
 
-  Future<String?> _resolveRuntimeBearerToken(
-    Json data,
-    StoreAccount account, {
-    required String accountId,
-    bool forceRefresh = false,
-  }) async {
-    const refreshMargin = Duration(minutes: 5);
-    final now = DateTime.now().toUtc();
-    return switch (account.credential) {
-      PurchaseExportCredential() => null,
-      ApiTokenCredential(:final token) => token,
-      ItchOAuthCredential(:final accessToken) => () async {
-        final session = await _secrets.readSession(data, accountId: accountId);
-        final cached = session?['accessToken'];
-        return cached is String && cached.isNotEmpty ? cached : accessToken;
-      }(),
-      GogOAuthCredential(:final refreshToken) => () async {
-        final session = await _secrets.readSession(data, accountId: accountId);
-        if (!forceRefresh) {
-          final cached = session?['accessToken'];
-          final expiry = DateTime.tryParse(
-            session?['expiresAt'] as String? ?? '',
-          );
-          if (cached is String &&
-              cached.isNotEmpty &&
-              expiry != null &&
-              expiry.isAfter(now.add(refreshMargin))) {
-            return cached;
-          }
-        }
-        final activeRefresh =
-            session?['refreshToken'] is String &&
-                (session!['refreshToken'] as String).isNotEmpty
-            ? session['refreshToken'] as String
-            : refreshToken;
-        final refreshed = await _storeAuth.refreshGogToken(activeRefresh);
-        await _secrets.writeSession(
-          data,
-          {
-            'accessToken': refreshed.accessToken,
-            'refreshToken': refreshed.refreshToken,
-            'expiresAt': refreshed.expiresAt.toIso8601String(),
-          },
-          accountId: accountId,
-        );
-        return refreshed.accessToken;
-      }(),
-      JastLoginCredential(:final email, :final password) => () async {
-        final session = await _secrets.readSession(data, accountId: accountId);
-        if (!forceRefresh) {
-          final cached = session?['accessToken'];
-          final expiry = DateTime.tryParse(
-            session?['expiresAt'] as String? ?? '',
-          );
-          if (cached is String &&
-              cached.isNotEmpty &&
-              expiry != null &&
-              expiry.isAfter(now.add(refreshMargin))) {
-            return cached;
-          }
-        }
-        final login = await _storeAuth.loginJast(email, password);
-        await _secrets.writeSession(
-          data,
-          {
-            'accessToken': login.token,
-            'expiresAt': login.expiresAt.toIso8601String(),
-          },
-          accountId: accountId,
-        );
-        return login.token;
-      }(),
-      DlsiteLoginCredential() => null,
-    };
-  }
-
-  Future<List<Json>> _resolveDlsiteCookies(
-    Json data,
-    DlsiteLoginCredential cred, {
-    required String accountId,
-    bool forceLogin = false,
-  }) async {
-    if (!forceLogin) {
-      final session = await _secrets.readSession(data, accountId: accountId);
-      final cached = session?['cookies'];
-      if (cached is List && cached.isNotEmpty) {
-        return cached.cast<Json>();
-      }
-    }
-    final cookies = await dlsiteWorker!.login(
-      loginId: cred.loginId,
-      password: cred.password,
-    );
-    await _secrets.writeSession(
-      data,
-      {'cookies': cookies},
-      accountId: accountId,
-    );
-    return cookies;
-  }
-
   Future<Json> _run(
     Json data,
     String operation,
@@ -823,17 +749,18 @@ class Extensions {
       data,
       accountId: accountId,
     );
-    final account = StoreAccount.supported(data) && credential != null
-        ? StoreAccount.parse(data, credential, allowedHosts)
+    final storeCredential =
+        BundledStorePolicy.supportsAccount(data) && credential != null
+        ? BundledStorePolicy.parseAccount(data, credential, allowedHosts)
         : null;
     final policy = BundledStorePolicy.of(data);
     final steam = policy?.requiresSteamDepot ?? false;
     final steamCredential = steam && credential != null
         ? SteamCredential.parse(credential)
         : null;
-    if (account != null &&
+    if (storeCredential != null &&
         standardOnly &&
-        account.purchases[input['id']]?['isAdult'] == true) {
+        storeCredential.purchases[input['id']]?['isAdult'] == true) {
       if (operation == 'download') {
         throw const DownloadFailureException(
           DownloadFailureReason.contentDenied,
@@ -842,7 +769,7 @@ class Extensions {
       throw StateError('Content denied');
     }
     if (policy?.requiresDlsiteWorker == true &&
-        account?.credential is DlsiteLoginCredential) {
+        storeCredential is DlsiteLoginCredential) {
       final worker = dlsiteWorker;
       if (worker == null) {
         throw StateError('DLsite worker unavailable');
@@ -853,10 +780,9 @@ class Extensions {
       if (operation != 'sync' && operation != 'catalog') {
         throw const FormatException('Unsupported operation');
       }
-      final loginCred = account!.credential as DlsiteLoginCredential;
-      final cookies = await _resolveDlsiteCookies(
+      final cookies = await _sessions.resolveDlsiteCookies(
         data,
-        loginCred,
+        storeCredential,
         accountId: accountId,
       );
       ({List<Json> items, List<Json>? cookies}) fetched;
@@ -869,9 +795,9 @@ class Extensions {
         if (error.reason != DownloadFailureReason.storeSessionExpired) {
           rethrow;
         }
-        final freshCookies = await _resolveDlsiteCookies(
+        final freshCookies = await _sessions.resolveDlsiteCookies(
           data,
-          loginCred,
+          storeCredential,
           accountId: accountId,
           forceLogin: true,
         );
@@ -894,14 +820,15 @@ class Extensions {
       ];
       return {'store': 'DLsite', 'items': rows, 'more': false};
     }
-    final isRefreshable =
-        account?.credential is GogOAuthCredential ||
-        account?.credential is JastLoginCredential;
-    final token = account == null
+    final isRefreshable = _sessions.isRefreshable(storeCredential);
+    final isNonRefreshableAuth =
+        storeCredential is ApiTokenCredential ||
+        (storeCredential is ItchOAuthCredential && !isRefreshable);
+    final token = storeCredential == null
         ? credential
-        : await _resolveRuntimeBearerToken(
+        : await _sessions.resolveBearerToken(
             data,
-            account,
+            storeCredential,
             accountId: accountId,
             forceRefresh: retried,
           );
@@ -920,9 +847,11 @@ class Extensions {
           },
           if (isMetadataExportExtension(data))
             'records': parseMetadataExportRows(credential ?? '[]'),
-          if (account != null) ...{
-            'owned': account.redacted(standardOnly: standardOnly),
-            'exportOnly': !account.hasSession,
+          if (storeCredential != null) ...{
+            'owned': storeCredential.redactedPurchases(
+              standardOnly: standardOnly,
+            ),
+            'exportOnly': !storeCredential.hasSession,
           },
         },
         configured: credential != null,
@@ -943,43 +872,8 @@ class Extensions {
         },
       );
     } on Object {
-      if (sawUnauthorized && isRefreshable) {
-        if (!retried) {
-          return _run(
-            data,
-            operation,
-            input,
-            accountId: accountId,
-            retried: true,
-          );
-        }
-        throw const DownloadFailureException(
-          DownloadFailureReason.storeSessionExpired,
-        );
-      }
-      rethrow;
-    }
-    if (standardOnly && result['isAdult'] == true) {
-      if (operation == 'download') {
-        throw const DownloadFailureException(
-          DownloadFailureReason.contentDenied,
-        );
-      }
-      throw StateError('Content denied');
-    }
-    if (operation == 'download' && account != null) {
-      try {
-        return await downloads.resolveAccountDownload(
-          data: data,
-          account: account,
-          token: token,
-          input: input,
-          result: result,
-          transport: _transport,
-          standardOnly: standardOnly,
-        );
-      } on UpstreamHttpException catch (error) {
-        if (error.statusCode == HttpStatus.unauthorized && isRefreshable) {
+      if (sawUnauthorized) {
+        if (isRefreshable) {
           if (!retried) {
             return _run(
               data,
@@ -993,20 +887,70 @@ class Extensions {
             DownloadFailureReason.storeSessionExpired,
           );
         }
+        if (isNonRefreshableAuth) {
+          throw const DownloadFailureException(
+            DownloadFailureReason.storeSessionExpired,
+          );
+        }
+      }
+      rethrow;
+    }
+    if (standardOnly && result['isAdult'] == true) {
+      if (operation == 'download') {
+        throw const DownloadFailureException(
+          DownloadFailureReason.contentDenied,
+        );
+      }
+      throw StateError('Content denied');
+    }
+    if (operation == 'download' && storeCredential != null) {
+      try {
+        return await downloads.resolveAccountDownload(
+          data: data,
+          credential: storeCredential,
+          token: token,
+          input: input,
+          result: result,
+          transport: _transport,
+        );
+      } on UpstreamHttpException catch (error) {
+        if (error.statusCode == HttpStatus.unauthorized) {
+          if (isRefreshable) {
+            if (!retried) {
+              return _run(
+                data,
+                operation,
+                input,
+                accountId: accountId,
+                retried: true,
+              );
+            }
+            throw const DownloadFailureException(
+              DownloadFailureReason.storeSessionExpired,
+            );
+          }
+          if (isNonRefreshableAuth) {
+            throw const DownloadFailureException(
+              DownloadFailureReason.storeSessionExpired,
+            );
+          }
+        }
         rethrow;
       }
     }
-    if (account != null &&
-        account.hasSession &&
+    if (storeCredential != null &&
+        storeCredential.hasSession &&
         (operation == 'sync' || operation == 'catalog')) {
       for (final row in (result['items'] as List<dynamic>).cast<Json>()) {
-        final product = account.purchases[row['id']];
+        final product = storeCredential.purchases[row['id']];
         if (row['isAdult'] == true || product?['isAdult'] == true) {
           row['isAdult'] = true;
         } else if (product?['isAdult'] == false) {
           row['isAdult'] = false;
         }
-        row['canDownload'] = account.purchases.isEmpty ? true : product != null;
+        row['canDownload'] = storeCredential.purchases.isEmpty
+            ? true
+            : product != null;
       }
     }
     if (result['items'] case final List<dynamic> rows when standardOnly) {
@@ -1031,23 +975,6 @@ class Extensions {
     }
     return result;
   }
-
-  static String? checkedDownloadDigest(Json data, Json result) =>
-      downloads.checkedDownloadDigest(data, result);
-
-  static void validateResolveUri(
-    String storeId,
-    String productId,
-    String raw,
-    Uri uri, {
-    bool standardOnly = true,
-  }) => downloads.validateResolveUri(
-    storeId,
-    productId,
-    raw,
-    uri,
-    standardOnly: standardOnly,
-  );
 
   Future<File> download(
     String id,
@@ -1123,14 +1050,17 @@ class Extensions {
         accountId: accountId,
       );
       if (credential == null) throw StateError('Store unavailable');
-      final account = StoreAccount.parse(data, credential, allowedHosts);
-      final loginCred = account.credential;
-      if (loginCred is! DlsiteLoginCredential) {
+      final storeCredential = BundledStorePolicy.parseAccount(
+        data,
+        credential,
+        allowedHosts,
+      );
+      if (storeCredential is! DlsiteLoginCredential) {
         throw StateError('No supported download');
       }
-      final cookies = await _resolveDlsiteCookies(
+      final cookies = await _sessions.resolveDlsiteCookies(
         data,
-        loginCred,
+        storeCredential,
         accountId: accountId,
       );
       try {
@@ -1145,9 +1075,9 @@ class Extensions {
         if (error.reason != DownloadFailureReason.storeSessionExpired) {
           rethrow;
         }
-        final freshCookies = await _resolveDlsiteCookies(
+        final freshCookies = await _sessions.resolveDlsiteCookies(
           data,
-          loginCred,
+          storeCredential,
           accountId: accountId,
           forceLogin: true,
         );
@@ -1164,8 +1094,8 @@ class Extensions {
       throw StateError('No supported download');
     }
     final uri = Uri.parse(result['url'] as String);
-    final approved = StoreAccount.supported(data);
-    final expectedHash = checkedDownloadDigest(data, result);
+    final approved = BundledStorePolicy.supportsAccount(data);
+    final expectedHash = downloads.checkedDownloadDigest(data, result);
     validateAllowedHttpsOrigin(
       uri,
       approved

@@ -4,18 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/validation.dart';
 
-import '../../app/ui/admin_chrome.dart';
-import '../../app/ui/admin_dialogs.dart';
-import '../../core/admin_models.dart';
+import '../../core/extension_models.dart';
 import '../../core/formatting.dart';
 import '../../core/translations.g.dart';
-import '../extensions/account_credential_fields.dart';
-import '../extensions/credential_button.dart';
+import '../../ui/admin_chrome.dart';
+import '../../ui/admin_dialogs.dart';
+import '../extensions/credential_text.dart';
 import '../extensions/extensions_controller.dart';
-import '../extensions/steam_credential_dialog.dart';
-import '../extensions/store_auth_dialog.dart';
 import 'purchase_mirror_dialog.dart';
+import 'store_credential_button.dart';
+import 'store_credential_dialog.dart';
 import 'stores_controller.dart';
+import 'stores_model.dart';
 
 typedef _SelectedAccount = ({String storeId, String accountId});
 
@@ -80,6 +80,18 @@ class _StoreViewState extends ConsumerState<StoreView> {
     });
   }
 
+  void _clearSelectionIfMatches(String storeId, String accountId) {
+    final current = selected;
+    if (current != null &&
+        current.storeId == storeId &&
+        current.accountId == accountId) {
+      setState(() {
+        selected = null;
+        page = 1;
+      });
+    }
+  }
+
   Future<void> _sync(String id, String accountId) async {
     await ref
         .read(storesControllerProvider.notifier)
@@ -93,38 +105,19 @@ class _StoreViewState extends ConsumerState<StoreView> {
     InstalledExtension store,
   ) async {
     if (!extensionCanConfigureCredential(store)) return null;
-    final description = extensionCredentialDescription(store);
-    final existingIds = store.accounts.map((item) => item.id).toList();
-    if (store.isBundled && store.id == 'store-steam') {
-      final result = await showSteamCredentialDialog(
-        context,
-        title: t.stores.addAccountTitle(store: store.name),
-        description: description,
-        showAccountFields: true,
-        existingAccountIds: existingIds,
-      );
-      if (result == null) return null;
-      return () => ref
-          .read(extensionsControllerProvider.notifier)
-          .setCredential(
-            store,
-            result.credential,
-            account: result.accountId,
-            label: result.label,
-          );
-    }
-    final result = await showStoreAuthDialog(
+    final result = await showStoreCredentialDialog(
       context,
-      extension: store,
-      title: t.stores.addAccountTitle(store: store.name),
-      description: description,
-      showAccountFields: true,
-      existingAccountIds: existingIds,
+      AddStoreAccountTarget(
+        store: store,
+        title: t.stores.addAccountTitle(store: store.name),
+        description: extensionCredentialDescription(store),
+        existingAccountIds: store.accounts.map((item) => item.id).toList(),
+      ),
     );
     if (result == null) return null;
     return () => ref
-        .read(extensionsControllerProvider.notifier)
-        .setCredential(
+        .read(storesControllerProvider.notifier)
+        .setStoreCredential(
           store,
           result.credential,
           account: result.accountId,
@@ -178,6 +171,8 @@ class _StoreViewState extends ConsumerState<StoreView> {
                     onSync: (accountId) => _sync(store.id, accountId),
                     onBrowse: (accountId) =>
                         _selectAccount(store.id, accountId),
+                    onCredentialChanged: (accountId) =>
+                        _clearSelectionIfMatches(store.id, accountId),
                   ),
               ],
             ),
@@ -202,12 +197,14 @@ class _StoreAccountSection extends StatelessWidget {
     required this.onAddAccount,
     required this.onSync,
     required this.onBrowse,
+    required this.onCredentialChanged,
   });
 
   final InstalledExtension store;
   final Future<Future<void> Function()?> Function() onAddAccount;
   final Future<void> Function(String accountId) onSync;
   final ValueChanged<String> onBrowse;
+  final ValueChanged<String> onCredentialChanged;
 
   List<Widget> _accountActions({
     StoreAccountEntry? account,
@@ -218,10 +215,11 @@ class _StoreAccountSection extends StatelessWidget {
   }) {
     final text = t.stores;
     return [
-      CredentialButton(
+      StoreCredentialButton(
         store,
         account: account,
         existingAccountIds: existingAccountIds,
+        onCredentialChanged: onCredentialChanged,
       ),
       if (store.enabled && configured && !invalid) ...[
         ActionButton(text.sync, Icons.sync, () => onSync(accountId)),
@@ -245,7 +243,7 @@ class _StoreAccountSection extends StatelessWidget {
     final canAdd =
         store.enabled &&
         extensionCanConfigureCredential(store) &&
-        store.accounts.length < 16;
+        store.accounts.length < maxStoreAccounts;
     if (store.accounts.isEmpty) {
       return RecordRow(
         store.name,

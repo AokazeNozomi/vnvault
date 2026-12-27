@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 
+import '../extensions/domain/manifest.dart';
 import '../extensions/extensions.dart';
-import '../extensions/manifest.dart';
-import '../extensions/transport.dart';
+import '../extensions/runtime/provider_transport.dart';
+import '../filesystem/random_token.dart';
 import '../generated/protocol.dart';
-import '../random_token.dart';
 
 typedef CoverFields = Map<String, dynamic>;
 typedef CoverLookup = Future<Map<String, dynamic>> Function(String id);
@@ -104,17 +104,20 @@ class CoverReview {
   }
 }
 
-String _coverKey(int id) =>
-    'cover:${Extensions.instance.standardOnly ? "standard" : "unrestricted"}:$id';
+String coverCacheKey(int id, {required bool standardOnly}) =>
+    'cover:${standardOnly ? "standard" : "unrestricted"}:$id';
 
 Future<CoverFields?> readCover(
   Session session,
   int id, {
   Transaction? transaction,
+  bool? standardOnly,
 }) async {
+  final effectiveStandardOnly = standardOnly ?? Extensions.instance.standardOnly;
   final cached = await MetadataRecord.db.findFirstRow(
     session,
-    where: (row) => row.vndbId.equals(_coverKey(id)),
+    where: (row) =>
+        row.vndbId.equals(coverCacheKey(id, standardOnly: effectiveStandardOnly)),
     transaction: transaction,
   );
   return cached == null ? null : jsonDecode(cached.payload) as CoverFields;
@@ -130,52 +133,134 @@ String combineCover(String payload, CoverFields? cover) {
   return jsonEncode(details);
 }
 
-Future<CoverFields> reviewCover(
-  Session session,
-  String action,
-  CoverFields request, {
-  Future<LibraryEntry?> Function(Session session, int id)? findEntry,
-  Future<CoverFields?> Function(Session session, int id)? readOldCover,
-  CoverReview? coverReview,
-  bool? standardOnlyOverride,
-}) async {
-  final id = request['id'] as int;
-  final lookupEntry =
-      findEntry ?? ((s, entryId) => LibraryEntry.db.findById(s, entryId));
-  final readExisting = readOldCover ?? ((s, entryId) => readCover(s, entryId));
-  if (await lookupEntry(session, id) == null) {
-    throw StateError('Title unavailable');
-  }
-  final registry = coverReview == null ? Extensions.instance : null;
-  final standardOnly = standardOnlyOverride ?? registry!.standardOnly;
-  final review =
-      coverReview ??
+/// Typed cover review workflow used by `AdminService` without bouncing
+/// structured commands back through untyped action maps.
+final class CoverService {
+  CoverService({
+    Future<LibraryEntry?> Function(Session session, int id)? findEntry,
+    Future<CoverFields?> Function(
+      Session session,
+      int id, {
+      Transaction? transaction,
+      bool? standardOnly,
+    })?
+    readExistingCover,
+    this._coverReview,
+    this._standardOnlyOverride,
+  }) : _findEntry =
+           findEntry ?? ((session, entryId) => LibraryEntry.db.findById(session, entryId)),
+       _readExistingCover = readExistingCover ?? readCover;
+
+  final Future<LibraryEntry?> Function(Session session, int id) _findEntry;
+  final Future<CoverFields?> Function(
+    Session session,
+    int id, {
+    Transaction? transaction,
+    bool? standardOnly,
+  })
+  _readExistingCover;
+  final CoverReview? _coverReview;
+  final bool? _standardOnlyOverride;
+
+  bool _resolveStandardOnly() =>
+      _standardOnlyOverride ??
+      _coverReview?.standardOnly ??
+      Extensions.instance.standardOnly;
+
+  CoverReview _resolveReview(bool standardOnly) =>
+      _coverReview ??
       CoverReview(
-        lookup: (game) =>
-            registry!.invoke('metadata-steamgriddb', 'details', {'id': game}),
+        lookup: (game) => Extensions.instance.invoke(
+          'metadata-steamgriddb',
+          'details',
+          {'id': game},
+        ),
         transport: ProviderTransport(),
         standardOnly: standardOnly,
       );
-  CoverFields? selection;
-  if (action != 'removeCover') {
-    final preview = await review.preview(
-      id,
-      request['game'] as String,
-      request['index'] as int,
-      allowSkip: action == 'previewCover',
-    );
-    if (action == 'previewCover') {
-      final old = await readExisting(session, id);
-      return {
-        ...preview,
-        'standardOnly': standardOnly,
-        'version': old?['version'],
-      };
+
+  Future<CoverFields> preview(
+    Session session, {
+    required int id,
+    required String game,
+    required int index,
+  }) async {
+    if (await _findEntry(session, id) == null) {
+      throw StateError('Title unavailable');
     }
-    if (action != 'saveCover') throw ArgumentError('Invalid cover action');
-    selection = review.approve(preview, request);
+    final standardOnly = _resolveStandardOnly();
+    final preview = await _resolveReview(standardOnly).preview(
+      id,
+      game,
+      index,
+      allowSkip: true,
+    );
+    final existing = await _readExistingCover(
+      session,
+      id,
+      standardOnly: standardOnly,
+    );
+    return {
+      ...preview,
+      'standardOnly': standardOnly,
+      'version': existing?['version'],
+    };
   }
-  return session.db.transaction((tx) async {
+
+  Future<CoverFields> save(
+    Session session, {
+    required int id,
+    required String game,
+    required int index,
+    required String digest,
+    required int sexual,
+    required int violence,
+    required String? version,
+  }) async {
+    if (await _findEntry(session, id) == null) {
+      throw StateError('Title unavailable');
+    }
+    final standardOnly = _resolveStandardOnly();
+    final review = _resolveReview(standardOnly);
+    final preview = await review.preview(id, game, index, allowSkip: false);
+    final selection = review.approve(preview, {
+      'digest': digest,
+      'sexual': sexual,
+      'violence': violence,
+    });
+    return _persist(
+      session,
+      id: id,
+      expectedVersion: version,
+      standardOnly: standardOnly,
+      selection: selection,
+    );
+  }
+
+  Future<CoverFields> remove(
+    Session session, {
+    required int id,
+    required String? version,
+  }) async {
+    if (await _findEntry(session, id) == null) {
+      throw StateError('Title unavailable');
+    }
+    return _persist(
+      session,
+      id: id,
+      expectedVersion: version,
+      standardOnly: _resolveStandardOnly(),
+      selection: null,
+    );
+  }
+
+  Future<CoverFields> _persist(
+    Session session, {
+    required int id,
+    required String? expectedVersion,
+    required bool standardOnly,
+    required CoverFields? selection,
+  }) => session.db.transaction((tx) async {
     final row = await LibraryEntry.db.findFirstRow(
       session,
       where: (entry) => entry.id.equals(id),
@@ -183,25 +268,31 @@ Future<CoverFields> reviewCover(
       lockMode: LockMode.forUpdate,
     );
     if (row == null) throw StateError('Title unavailable');
-    final old = await readCover(session, id, transaction: tx);
-    if (request['version'] != old?['version']) {
+    final key = coverCacheKey(id, standardOnly: standardOnly);
+    final old = await _readExistingCover(
+      session,
+      id,
+      transaction: tx,
+      standardOnly: standardOnly,
+    );
+    if (expectedVersion != old?['version']) {
       throw StateError('Another administrator updated the cover');
     }
     if (selection == null) {
       await MetadataRecord.db.deleteWhere(
         session,
-        where: (item) => item.vndbId.equals(_coverKey(id)),
+        where: (item) => item.vndbId.equals(key),
         transaction: tx,
       );
     } else {
       final now = DateTime.now().toUtc();
-      final version = randomHexToken(16);
+      final nextVersion = randomHexToken(16);
       await MetadataRecord.db.upsert(
         session,
         [
           MetadataRecord(
-            vndbId: _coverKey(id),
-            payload: jsonEncode({...selection, 'version': version}),
+            vndbId: key,
+            payload: jsonEncode({...selection, 'version': nextVersion}),
             refreshed: now,
           ),
         ],

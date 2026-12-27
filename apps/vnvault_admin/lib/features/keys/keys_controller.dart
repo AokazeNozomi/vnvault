@@ -1,7 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../core/admin_models.dart';
 import '../auth/auth_controller.dart';
+import 'keys_model.dart';
 
 part 'keys_controller.g.dart';
 

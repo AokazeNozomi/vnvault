@@ -1,14 +1,16 @@
 """Unit tests for vnvault_dlsite.py that run without network access."""
 from __future__ import annotations
 
+import asyncio
 import base64
 from http.cookiejar import Cookie, CookieJar
 import json
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from pathlib import Path
 
@@ -143,6 +145,158 @@ class TestVnvaultDlsite(unittest.TestCase):
         self.assertEqual(worker.detect_magic(b"Rar!\x1a\x07xx"), "rar")
         self.assertEqual(worker.detect_magic(b"MZ\x90\x00xxxx"), "exe")
         self.assertIsNone(worker.detect_magic(b"<html>no"))
+
+    def test_response_for_login_redirect_raises_session(self) -> None:
+        class _Headers:
+            def get(self, key: str, default: str = "") -> str:
+                return default
+
+            def get_list(self, key: str) -> list[str]:
+                return ["https://login.dlsite.com/login/"] if key.lower() == "location" else []
+
+        class _FakeResponse:
+            status_code = 302
+            headers = _Headers()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeSession:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, *args, **kwargs):
+                return _FakeResponse()
+
+        async def run() -> None:
+            with patch.object(worker, "resolve_pin", return_value=b"www.dlsite.com:443:151.101.3.52"), \
+                 patch.object(worker, "AsyncSession", _FakeSession):
+                async with worker.response_for(
+                    "https://www.dlsite.com/home/download/=/product_id/RJ123456.html",
+                    CookieJar(),
+                    1024,
+                ):
+                    pass
+
+        with self.assertRaises(worker.WorkerError) as ctx:
+            asyncio.run(run())
+        self.assertEqual(ctx.exception.code, "session")
+
+    def test_safe_volume_name_preserves_original_names_and_sanitizes(self) -> None:
+        resp_url = SimpleNamespace(
+            headers={},
+            url="https://download.dlsite.com/get/RJ123456.part1.exe",
+        )
+        self.assertEqual(
+            worker.safe_volume_name(resp_url, "https://www.dlsite.com/x/1", 1, "exe"),
+            "RJ123456.part1.exe",
+        )
+        resp_cd = SimpleNamespace(
+            headers={"content-disposition": "attachment; filename*=UTF-8''../../Game%20Title.7z.002"},
+            url="https://download.dlsite.com/get/blob",
+        )
+        self.assertEqual(
+            worker.safe_volume_name(resp_cd, "https://www.dlsite.com/x/2", 2, None),
+            "Game Title.7z.002",
+        )
+        resp_reserved = SimpleNamespace(
+            headers={"content-disposition": 'attachment; filename="CON.part1.exe"'},
+            url="https://download.dlsite.com/get/1",
+        )
+        self.assertEqual(
+            worker.safe_volume_name(resp_reserved, "https://www.dlsite.com/x/1", 1, "exe"),
+            "part_001.exe",
+        )
+
+    def test_stream_to_file_allows_magicless_continuation_part(self) -> None:
+        class _Headers:
+            def get(self, key: str, default: str | None = None):
+                return "12" if key.lower() == "content-length" else default
+
+        class _ChunkResp:
+            headers = _Headers()
+
+            async def aiter_content(self):
+                yield b"continuation"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "part.tmp"
+            fmt, size = asyncio.run(
+                worker.stream_to_file(_ChunkResp(), target, 100, require_magic=False)
+            )
+            self.assertIsNone(fmt)
+            self.assertEqual(size, 12)
+            self.assertEqual(target.read_bytes(), b"continuation")
+
+            strict_target = Path(tmp) / "strict.tmp"
+            with self.assertRaises(worker.WorkerError) as ctx:
+                asyncio.run(
+                    worker.stream_to_file(_ChunkResp(), strict_target, 100, require_magic=True)
+                )
+            self.assertEqual(ctx.exception.code, "invalid")
+            self.assertFalse(strict_target.exists())
+
+    def test_archive_links_rejects_ambiguous_part_groups(self) -> None:
+        ambiguous = BeautifulSoup(
+            '<a href="/home/download/=/product_id/RJ123456/a.part1.rar">A1</a>'
+            '<a href="/home/download/=/product_id/RJ123456/b.part1.rar">B1</a>',
+            "html.parser",
+        )
+        with self.assertRaises(worker.WorkerError) as ctx:
+            worker.archive_links(
+                ambiguous,
+                "https://www.dlsite.com/home/download/=/product_id/RJ123456.html",
+                "RJ123456",
+            )
+        self.assertEqual(ctx.exception.code, "unavailable")
+
+    def test_pack_stored_zip_rejects_before_writing_when_over_max_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            part = Path(tmp) / "RJ123456.part1.exe"
+            part.write_bytes(b"0" * 64)
+            dest = Path(tmp) / "out.zip"
+            expected = worker._expected_stored_zip_size([part])
+            with self.assertRaises(worker.WorkerError) as ctx:
+                worker._pack_stored_zip([part], dest, expected - 1)
+            self.assertEqual(ctx.exception.code, "limit")
+            self.assertFalse(dest.exists())
+            worker._pack_stored_zip([part], dest, expected)
+            self.assertTrue(dest.exists())
+            self.assertLessEqual(dest.stat().st_size, expected)
+
+    def test_fetch_owned_handles_whitespace_only_work_name(self) -> None:
+        work = SimpleNamespace(product_id="RJ123456", work_name="   ", age_category=1)
+
+        class _FakeClient:
+            session = SimpleNamespace(cookies=SimpleNamespace(jar=CookieJar()))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def purchases(self):
+                yield work, None
+
+        async def run():
+            with patch.object(worker, "play_client", AsyncMock(return_value=_FakeClient())), \
+                 patch.object(worker, "restore_session", return_value=CookieJar()), \
+                 patch.object(worker, "verify_access", AsyncMock(return_value=1)), \
+                 patch.object(worker, "export_session", return_value=[]):
+                return await worker._fetch_owned([{"domain": "play.dlsite.com"}])
+
+        items, _ = asyncio.run(run())
+        self.assertEqual(items, [{"id": "RJ123456", "title": "RJ123456", "isAdult": False}])
 
 
 if __name__ == "__main__":

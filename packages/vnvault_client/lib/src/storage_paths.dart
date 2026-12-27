@@ -95,4 +95,43 @@ final class StoragePaths {
     }
     return true;
   }
+
+  /// Atomically replaces [target] with [content] via guarded [tempFile].
+  ///
+  /// Verifies live storage ownership and path safety before writing, before
+  /// renaming [tempFile] over [target], and during failure cleanup. When
+  /// [exclusive] is true, [tempFile] must not already exist; otherwise any
+  /// existing file at [tempFile] is deleted before writing.
+  Future<void> writeStringAtomic(
+    String target,
+    String content, {
+    required File tempFile,
+    bool exclusive = true,
+    Future<void> Function(String path)? checkPath,
+    Future<void> Function()? verifyTarget,
+  }) async {
+    Future<void> guard(String candidate) =>
+        checkPath != null ? checkPath(candidate) : check(candidate);
+    Future<void> verifyLive() =>
+        verifyTarget != null ? verifyTarget() : verify();
+
+    await guard(tempFile.path);
+    if (exclusive) {
+      await tempFile.create(exclusive: true);
+    } else if (await tempFile.exists()) {
+      await tempFile.delete();
+    }
+    try {
+      await tempFile.writeAsString(content, flush: true);
+      await guard(tempFile.path);
+      await verifyLive();
+      await guard(target);
+      await tempFile.rename(target);
+    } catch (_) {
+      await verifyForCleanup();
+      await guard(tempFile.path);
+      if (await tempFile.exists()) await tempFile.delete();
+      rethrow;
+    }
+  }
 }

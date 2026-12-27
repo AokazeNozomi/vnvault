@@ -22,6 +22,7 @@ final class WebSocketStream implements StreamTransport {
 
   PacketPlayer? _decoder;
   SelkiesSession? _session;
+  Future<void>? _closing;
   bool _closed = false;
   int _acceptedFrames = 0;
   int _decodedFrames = 0;
@@ -134,7 +135,13 @@ final class WebSocketStream implements StreamTransport {
     if (stream == null || decoder == null || _closed) {
       return (status: null, sample: null);
     }
-    final count = await decoder.decodedFrames;
+    final int count;
+    try {
+      count = await decoder.decodedFrames;
+    } on Object {
+      if (!_closed) _finish('The decoder stopped.');
+      return (status: null, sample: null);
+    }
     if (_closed) return (status: null, sample: null);
     // A static scene may send only one frame. Some decoders need more
     // input before presenting it. Do not time out a healthy still image.
@@ -163,7 +170,13 @@ final class WebSocketStream implements StreamTransport {
       // A rate-limited early probe remains eligible at a later poll.
       _requestFrame(stream, buffered: held);
     }
-    final depth = includeDiagnostics ? await decoder.queueDepth : null;
+    final ({int video, int audio})? depth;
+    try {
+      depth = includeDiagnostics ? await decoder.queueDepth : null;
+    } on Object {
+      if (!_closed) _finish('The decoder stopped.');
+      return (status: null, sample: null);
+    }
     if (_closed) return (status: null, sample: null);
     final queues = depth == null
         ? ''
@@ -200,8 +213,9 @@ final class WebSocketStream implements StreamTransport {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     _closed = true;
     _still.cancel();
     _finish('Disconnected');

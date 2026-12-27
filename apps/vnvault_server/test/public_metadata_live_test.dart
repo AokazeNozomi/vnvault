@@ -1,9 +1,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:vnvault_server/src/extensions/domain/types.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
-import 'package:vnvault_server/src/extensions/runner.dart';
-import 'package:vnvault_server/src/extensions/transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/provider_transport.dart';
+import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
 
 import 'support/test_folder.dart';
 
