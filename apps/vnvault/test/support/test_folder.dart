@@ -46,6 +46,20 @@ Directory testFolder([String prefix = 'vnvault-test-']) {
   return folder;
 }
 
+/// Returns a fresh folder guaranteed to live on a volume that supports
+/// Windows 8.3 short names (using [Directory.systemTemp] on Windows because
+/// workspace drives like GitHub Actions `D:\` often disable 8.3 creation).
+///
+/// Only use this in tests that explicitly verify Windows 8.3 short-name
+/// alias handling; all other tests must use [testFolder].
+Directory shortNameTestFolder([String prefix = 'vnvault-short-']) {
+  final folder = Platform.isWindows
+      ? Directory.systemTemp.createTempSync(prefix)
+      : _create(prefix);
+  addTearDown(() => _delete(folder));
+  return folder;
+}
+
 /// Returns a fresh folder under [testTempRoot] for a whole suite or group.
 Directory suiteFolder([String prefix = 'vnvault-suite-']) {
   final folder = _create(prefix);

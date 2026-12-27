@@ -81,7 +81,7 @@ void main() {
     Future<bool> clear() => DesktopVaultStorage.startupReady(runtime: runtime);
 
     setUp(() async {
-      runtime = testFolder('vnvault-startup-');
+      runtime = shortNameTestFolder('vnvault-startup-');
       folder = Directory(p.join(runtime.path, 'vnvault'));
     });
 
