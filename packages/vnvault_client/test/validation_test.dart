@@ -82,6 +82,14 @@ void main() {
   test('DownloadFailureReason round-trips wire codes', () {
     expect(DownloadFailureReason.fromCode(null), isNull);
     expect(DownloadFailureReason.fromCode('unknown'), isNull);
+    expect(
+      DownloadFailureReason.fromCode('two_factor_invalid'),
+      DownloadFailureReason.twoFactorInvalid,
+    );
+    expect(
+      DownloadFailureReason.fromCode('two_factor_expired'),
+      DownloadFailureReason.twoFactorExpired,
+    );
     for (final reason in DownloadFailureReason.values) {
       expect(DownloadFailureReason.fromCode(reason.code), reason);
     }

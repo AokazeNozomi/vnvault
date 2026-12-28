@@ -1,12 +1,19 @@
 /// Unified declarative entry point for adding or updating store credentials.
 library;
 
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_client/validation.dart';
 
 import '../../core/extension_models.dart';
 import 'steam_credential_dialog.dart';
 import 'store_auth_dialog.dart';
+import 'store_two_factor_dialog.dart';
+import 'stores_controller.dart';
+import 'stores_model.dart';
 
 typedef StoreCredentialResult = ({
   String credential,
@@ -128,4 +135,71 @@ Future<StoreCredentialResult?> showStoreCredentialDialog(
     showAccountFields: showAccountFields,
     existingAccountIds: target.existingAccountIds,
   );
+}
+
+/// Shared credential dialog + optional two-factor challenge flow for both
+/// Add Account and Connect/Replace Credential actions.
+Future<Future<void> Function()?> prepareStoreCredentialAction(
+  BuildContext context,
+  WidgetRef ref,
+  StoreCredentialTarget target, {
+  ValueChanged<String>? onSaved,
+}) async {
+  final firstResult = await showStoreCredentialDialog(context, target);
+  if (firstResult == null) return null;
+  return () async {
+    final stores = ref.read(storesControllerProvider.notifier);
+    final saved = await stores.setStoreCredential(
+      target.store,
+      firstResult.credential,
+      account: firstResult.accountId,
+      label: firstResult.label,
+    );
+    switch (saved) {
+      case StoreCredentialSaved():
+        if (context.mounted) onSaved?.call(firstResult.accountId);
+      case StoreTwoFactorRequired(:final state, :final methods):
+        if (!context.mounted) return;
+        // Let the triggering ActionButton clear its in-flight spinner while
+        // the modal 2FA dialog handles its own submission state.
+        unawaited(
+          _verifyStoreTwoFactor(
+            context,
+            stores: stores,
+            target: target,
+            firstResult: firstResult,
+            state: state,
+            methods: methods,
+            onSaved: onSaved,
+          ),
+        );
+    }
+  };
+}
+
+Future<void> _verifyStoreTwoFactor(
+  BuildContext context, {
+  required StoresController stores,
+  required StoreCredentialTarget target,
+  required StoreCredentialResult firstResult,
+  required String state,
+  required List<String> methods,
+  ValueChanged<String>? onSaved,
+}) async {
+  final verified = await showStoreTwoFactorDialog(
+    context,
+    store: target.store,
+    methods: methods,
+    onVerify: (code) => stores.setStoreCredential(
+      target.store,
+      jsonEncode({
+        'auth': 'jast_two_factor',
+        'state': state,
+        'code': code,
+      }),
+      account: firstResult.accountId,
+      label: firstResult.label,
+    ),
+  );
+  if (verified && context.mounted) onSaved?.call(firstResult.accountId);
 }

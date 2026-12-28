@@ -60,6 +60,12 @@ class Harness {
   int? rejectOAuthStatus;
   String? oauthStateOverride;
   bool omitOAuthState = false;
+  bool requireJastTwoFactor = false;
+  String? jastTwoFactorState;
+  List<String> jastTwoFactorMethods = const ['email'];
+  String? acceptJastTwoFactorCode;
+  bool expireJastTwoFactor = false;
+  bool syncExtraExtensionConfigured = false;
   String? logoutRedirect;
   final extraExtensions = <Json>[];
   final jobs = <Json>[];
@@ -166,6 +172,37 @@ class Harness {
               payload['expectedRevision'] != revision) {
             return http.Response('stale_extension_review', 400);
           }
+          final rawCredential = payload['credential'] as String?;
+          Json? parsedCredential;
+          if (rawCredential != null && rawCredential.startsWith('{')) {
+            try {
+              final decoded = jsonDecode(rawCredential);
+              if (decoded is Json) parsedCredential = decoded;
+            } on FormatException {
+              // Non-JSON credential string.
+            }
+          }
+          if (parsedCredential != null &&
+              parsedCredential['auth'] == 'jast_login' &&
+              requireJastTwoFactor) {
+            return rpc({
+              'twoFactorRequired': true,
+              'state': jastTwoFactorState ?? 'st-1',
+              'methods': jastTwoFactorMethods,
+            });
+          }
+          if (parsedCredential != null &&
+              parsedCredential['auth'] == 'jast_two_factor') {
+            if (expireJastTwoFactor) {
+              return http.Response('two_factor_expired', 400);
+            }
+            final expectedState = jastTwoFactorState ?? 'st-1';
+            if (parsedCredential['state'] != expectedState ||
+                (acceptJastTwoFactorCode != null &&
+                    parsedCredential['code'] != acceptJastTwoFactorCode)) {
+              return http.Response('two_factor_invalid', 400);
+            }
+          }
           final accountId = payload['account'] as String?;
           final accounts = storeAccounts;
           if (accounts != null) {
@@ -175,9 +212,25 @@ class Harness {
               if (idx >= 0) accounts.removeAt(idx);
             } else if (idx >= 0) {
               accounts[idx]['configured'] = true;
+            } else {
+              accounts.add({
+                'id': target,
+                'label': payload['label'] ?? '',
+                'configured': true,
+                'credentialInvalid': false,
+                'canMirror': true,
+                'canListUploads': false,
+              });
             }
           } else {
             available = payload['credential'] != '';
+            if (syncExtraExtensionConfigured) {
+              for (final ext in extraExtensions) {
+                if (ext['id'] == payload['id'] && ext['accounts'] == null) {
+                  ext['configured'] = available;
+                }
+              }
+            }
           }
           return rpc({});
         }

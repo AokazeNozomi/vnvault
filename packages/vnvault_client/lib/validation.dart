@@ -24,6 +24,8 @@ enum DownloadFailureReason {
   steamSessionRequired('steam_session_required'),
   steamAppUnavailable('steam_app_unavailable'),
   storeSessionExpired('store_session_expired'),
+  twoFactorInvalid('two_factor_invalid'),
+  twoFactorExpired('two_factor_expired'),
   dlsiteChallengeRequired('dlsite_challenge_required'),
   contentDenied('content_denied'),
   quotaExceeded('quota_exceeded'),

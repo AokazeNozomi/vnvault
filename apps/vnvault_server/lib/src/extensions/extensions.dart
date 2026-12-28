@@ -476,7 +476,7 @@ class Extensions {
     });
   });
 
-  Future<({String secretValue, Json? initialSession})> _prepareCredentialValue(
+  Future<_PreparedCredential> _prepareCredentialValue(
     Json data,
     String credential, {
     required String accountId,
@@ -494,7 +494,7 @@ class Extensions {
       if (result['valid'] != true) {
         throw const FormatException('Invalid metadata export');
       }
-      return (secretValue: credential, initialSession: null);
+      return _CredentialWrite(credential);
     }
     final exchange = tryParseStoreCredentialExchange(data, credential);
     if (exchange != null) {
@@ -505,8 +505,8 @@ class Extensions {
       return switch (exchange) {
         GogOAuthCodeExchange(:final codeOrUrl) => () async {
           final tokens = await _storeAuth.exchangeGogCode(codeOrUrl);
-          return (
-            secretValue: GogOAuthCredential(
+          return _CredentialWrite(
+            GogOAuthCredential(
               refreshToken: tokens.refreshToken,
             ).toStorageString(),
             initialSession: <String, dynamic>{
@@ -518,8 +518,8 @@ class Extensions {
         }(),
         ItchOAuthCodeExchange(:final code, :final state) => () async {
           final tokens = await _storeAuth.exchangeItchCode(code, state);
-          return (
-            secretValue: ItchOAuthCredential(
+          return _CredentialWrite(
+            ItchOAuthCredential(
               accessToken: tokens.accessToken,
               refreshToken: tokens.refreshToken,
             ).toStorageString(),
@@ -533,15 +533,58 @@ class Extensions {
           );
         }(),
         JastLoginExchange(:final email, :final password) => () async {
-          final login = await _storeAuth.loginJast(email, password);
-          return (
-            secretValue: JastLoginCredential(
-              email: email,
-              password: password,
+          final login = await _storeAuth.loginJast(
+            email,
+            password,
+            accountId: accountId,
+          );
+          return switch (login) {
+            JastTwoFactorChallenge(:final state, :final methods) =>
+              _CredentialResponse({
+                'twoFactorRequired': true,
+                'state': state,
+                'methods': methods,
+              }),
+            JastLoginTokens(
+              :final accessToken,
+              :final refreshToken,
+              :final expiresAt,
+            ) =>
+              _CredentialWrite(
+                (refreshToken != null
+                        ? JastSessionCredential(
+                            refreshToken: refreshToken,
+                            email: email,
+                          )
+                        : JastLoginCredential(email: email, password: password))
+                    .toStorageString(),
+                initialSession: <String, dynamic>{
+                  'accessToken': accessToken,
+                  'refreshToken': ?refreshToken,
+                  'expiresAt': expiresAt.toIso8601String(),
+                },
+              ),
+          };
+        }(),
+        JastTwoFactorExchange(:final state, :final code) => () async {
+          final verified = await _storeAuth.verifyJastTwoFactor(
+            state,
+            code,
+            accountId: accountId,
+          );
+          final refreshToken = verified.refreshToken;
+          if (refreshToken == null) {
+            throw const FormatException('Missing JAST refresh token');
+          }
+          return _CredentialWrite(
+            JastSessionCredential(
+              refreshToken: refreshToken,
+              email: verified.email,
             ).toStorageString(),
             initialSession: <String, dynamic>{
-              'accessToken': login.token,
-              'expiresAt': login.expiresAt.toIso8601String(),
+              'accessToken': verified.accessToken,
+              'refreshToken': refreshToken,
+              'expiresAt': verified.expiresAt.toIso8601String(),
             },
           );
         }(),
@@ -555,8 +598,8 @@ class Extensions {
             password: password,
             timeout: const Duration(seconds: 25),
           );
-          return (
-            secretValue: DlsiteLoginCredential(
+          return _CredentialWrite(
+            DlsiteLoginCredential(
               loginId: loginId,
               password: password,
             ).toStorageString(),
@@ -575,7 +618,7 @@ class Extensions {
           (!storeCredential.hasSession || storeCredential.purchases.isNotEmpty)) {
         throw StateError('Update the store extension first');
       }
-      return (secretValue: credential, initialSession: null);
+      return _CredentialWrite(credential);
     }
     if (data['repository'] == 'bundled' && id == 'store-steam') {
       SteamCredential? existingSteam;
@@ -602,15 +645,15 @@ class Extensions {
           BundledStorePolicy.requiresSteamPrivateAppIdsUpdate(data)) {
         throw StateError('Update the store extension first');
       }
-      return (secretValue: steam.toStorageString(), initialSession: null);
+      return _CredentialWrite(steam.toStorageString());
     }
     if (data['authHost'] == null || !asciiTokenPattern.hasMatch(credential)) {
       throw StateError('Credential unavailable');
     }
-    return (secretValue: credential, initialSession: null);
+    return _CredentialWrite(credential);
   }
 
-  Future<void> setCredential(
+  Future<Json> setCredential(
     String id,
     String credential, {
     String accountId = defaultStoreAccountId,
@@ -646,7 +689,7 @@ class Extensions {
           await steamDepot?.clearAccountSession(accountId);
         }
       }
-      return;
+      return <String, dynamic>{};
     }
     if (secretKey == null) throw StateError('No extension secret key');
     String resolvedLabel = '';
@@ -670,17 +713,21 @@ class Extensions {
       credential,
       accountId: accountId,
     );
+    if (prepared is _CredentialResponse) {
+      return prepared.payload;
+    }
+    final write = prepared as _CredentialWrite;
     if (isStore) {
       await _secrets.writeCredential(
         data,
-        prepared.secretValue,
+        write.secretValue,
         accountId: accountId,
         beforePersist: () => _catalogCache.clear(id, accountId: accountId),
       );
-      if (prepared.initialSession != null) {
+      if (write.initialSession != null) {
         await _secrets.writeSession(
           data,
-          prepared.initialSession!,
+          write.initialSession!,
           accountId: accountId,
         );
       }
@@ -692,11 +739,12 @@ class Extensions {
     } else {
       await _secrets.writeCredential(
         data,
-        prepared.secretValue,
+        write.secretValue,
         accountId: accountId,
         beforePersist: () => _catalogCache.clear(id, accountId: accountId),
       );
     }
+    return <String, dynamic>{};
   });
 
   Future<Json> invoke(
@@ -1117,4 +1165,19 @@ class Extensions {
       cancelled: cancelled,
     );
   });
+}
+
+sealed class _PreparedCredential {
+  const _PreparedCredential();
+}
+
+final class _CredentialWrite extends _PreparedCredential {
+  const _CredentialWrite(this.secretValue, {this.initialSession});
+  final String secretValue;
+  final Json? initialSession;
+}
+
+final class _CredentialResponse extends _PreparedCredential {
+  const _CredentialResponse(this.payload);
+  final Json payload;
 }

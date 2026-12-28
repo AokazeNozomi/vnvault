@@ -22,6 +22,10 @@ String? localizedDownloadFailure(String? code) =>
         t.common.downloadSteamAppUnavailable,
       DownloadFailureReason.storeSessionExpired =>
         t.common.downloadStoreSessionExpired,
+      DownloadFailureReason.twoFactorInvalid =>
+        t.common.downloadTwoFactorInvalid,
+      DownloadFailureReason.twoFactorExpired =>
+        t.common.downloadTwoFactorExpired,
       DownloadFailureReason.dlsiteChallengeRequired =>
         t.common.downloadDlsiteChallengeRequired,
       DownloadFailureReason.contentDenied => t.common.downloadContentDenied,

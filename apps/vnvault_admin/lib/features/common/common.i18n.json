@@ -32,6 +32,8 @@
   "downloadSteamSessionRequired": "Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.",
   "downloadSteamAppUnavailable": "Steam app is unavailable for this account or selected operating system.",
   "downloadStoreSessionExpired": "Store sign-in expired or was rejected. Reconnect this account in Stores.",
+  "downloadTwoFactorInvalid": "Verification code was rejected. Check the code and try again.",
+  "downloadTwoFactorExpired": "Verification expired or reached the attempt limit. Start sign-in again.",
   "downloadDlsiteChallengeRequired": "DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.",
   "downloadContentDenied": "Blocked by this server's content policy.",
   "downloadQuotaExceeded": "Download exceeded the configured file or size limit.",

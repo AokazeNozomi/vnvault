@@ -61,8 +61,9 @@ class StoreCredentialButton extends ConsumerWidget {
           onCredentialChanged?.call(targetAccount);
         };
       }
-      final result = await showStoreCredentialDialog(
+      return prepareStoreCredentialAction(
         context,
+        ref,
         EditStoreAccountTarget(
           store: extension,
           title: text.connectTitle(id: extension.id),
@@ -71,19 +72,8 @@ class StoreCredentialButton extends ConsumerWidget {
           existingAccount: account,
           existingAccountIds: existingAccountIds,
         ),
+        onSaved: onCredentialChanged,
       );
-      if (result == null) return null;
-      return () async {
-        await ref
-            .read(storesControllerProvider.notifier)
-            .setStoreCredential(
-              extension,
-              result.credential,
-              account: result.accountId,
-              label: result.label,
-            );
-        onCredentialChanged?.call(result.accountId);
-      };
     }
 
     return Wrap(

@@ -44,18 +44,21 @@ class StoresController extends _$StoresController {
     return StoreOAuthStart.fromJson(result);
   }
 
-  Future<void> setStoreCredential(
+  Future<StoreCredentialSaveResult> setStoreCredential(
     InstalledExtension item,
     String credential, {
     String account = defaultStoreAccountId,
     String? label,
   }) async {
+    var shouldInvalidate = true;
     try {
-      await ref
+      final result = await ref
           .read(extensionsControllerProvider.notifier)
           .setCredential(item, credential, account: account, label: label);
+      shouldInvalidate = result is StoreCredentialSaved;
+      return result;
     } finally {
-      if (ref.mounted) ref.invalidate(storeProvider);
+      if (shouldInvalidate && ref.mounted) ref.invalidate(storeProvider);
     }
   }
 

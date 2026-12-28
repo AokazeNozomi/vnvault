@@ -103,10 +103,11 @@ class _StoreViewState extends ConsumerState<StoreView> {
 
   Future<Future<void> Function()?> _prepareAddAccount(
     InstalledExtension store,
-  ) async {
-    if (!extensionCanConfigureCredential(store)) return null;
-    final result = await showStoreCredentialDialog(
+  ) {
+    if (!extensionCanConfigureCredential(store)) return Future.value();
+    return prepareStoreCredentialAction(
       context,
+      ref,
       AddStoreAccountTarget(
         store: store,
         title: t.stores.addAccountTitle(store: store.name),
@@ -114,15 +115,6 @@ class _StoreViewState extends ConsumerState<StoreView> {
         existingAccountIds: store.accounts.map((item) => item.id).toList(),
       ),
     );
-    if (result == null) return null;
-    return () => ref
-        .read(storesControllerProvider.notifier)
-        .setStoreCredential(
-          store,
-          result.credential,
-          account: result.accountId,
-          label: result.label,
-        );
   }
 
   @override

@@ -825,4 +825,385 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'JAST Connect 2FA opens dialog without refetching providers and connects on valid code',
+    (tester) async {
+      final server = Harness()
+        ..available = false
+        ..syncExtraExtensionConfigured = true
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorState = 'st-1'
+        ..jastTwoFactorMethods = const ['email']
+        ..acceptJastTwoFactorCode = '123456';
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      await openDialog(tester, find.text('Connect'));
+      expect(
+        inDialog(
+          find.textContaining('If two-factor authentication is enabled'),
+        ),
+        findsOneWidget,
+      );
+      final catalogsBeforeStep1 = server.requests
+          .where((r) => r.url.path == '/api/rpc/extension/catalog')
+          .length;
+      final storeFetchesBeforeStep1 = server.requests
+          .where((r) => r.url.path == '/api/rpc/extension/invoke')
+          .length;
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'jast@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'jast-pw',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+
+      // 2FA dialog opens and neither extensionsProvider nor storeProvider refetched.
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        findsOneWidget,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/catalog')
+            .length,
+        catalogsBeforeStep1,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/invoke')
+            .length,
+        storeFetchesBeforeStep1,
+      );
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '123456',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+
+      expect(find.byType(AlertDialog), findsNothing);
+      final creds = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .toList();
+      expect(creds, hasLength(2));
+      expect(jsonDecode(creds.last.$2['credential'] as String), {
+        'auth': 'jast_two_factor',
+        'state': 'st-1',
+        'code': '123456',
+      });
+      expect(creds.last.$2['expectedApproval'], server.approval);
+      expect(creds.last.$2['expectedRevision'], server.revision);
+      expect(server.available, isTrue);
+      expect(find.text('Connected'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'JAST 2FA invalid code shows inline error and stays open until right code succeeds',
+    (tester) async {
+      final server = Harness()
+        ..available = false
+        ..syncExtraExtensionConfigured = true
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorState = 'st-1'
+        ..acceptJastTwoFactorCode = '654321';
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      await openDialog(tester, find.text('Connect'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'jast@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'jast-pw',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '000000',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+
+      expect(
+        inDialog(
+          find.text('Verification code was rejected. Check the code and try again.'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        findsOneWidget,
+      );
+      expect(server.available, isFalse);
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '654321',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(server.available, isTrue);
+      expect(find.text('Connected'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'JAST 2FA expired challenge shows inline error and disables verify button',
+    (tester) async {
+      final server = Harness()
+        ..available = false
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorState = 'st-exp'
+        ..expireJastTwoFactor = true;
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      await openDialog(tester, find.text('Connect'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'jast@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'jast-pw',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '123456',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+
+      expect(
+        inDialog(
+          find.text(
+            'Verification expired or reached the attempt limit. Start sign-in again.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      final verifyButton = tester.widget<ButtonStyleButton>(
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+      expect(verifyButton.onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'JAST Add secondary account with 2FA preserves account/label and cancel leaves state unchanged',
+    (tester) async {
+      final server = Harness()
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorState = 'st-2'
+        ..acceptJastTwoFactorCode = '222333'
+        ..storeAccounts = [
+          {
+            'id': 'default',
+            'label': 'Main',
+            'configured': true,
+            'credentialInvalid': false,
+            'canMirror': true,
+            'canListUploads': false,
+          },
+        ];
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': true,
+        'enabled': true,
+        'kind': 'store',
+        'accounts': server.storeAccounts,
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      // Browse Main account so we can confirm Step 1 2FA does not refetch active
+      // store/extension providers and cancelling 2FA on replace does not invoke onSaved.
+      await tap(tester, find.text('Browse'));
+      expect(find.text('Owned games'), findsOneWidget);
+      final catalogCountBefore = server.requests
+          .where((r) => r.url.path == '/api/rpc/extension/catalog')
+          .length;
+      final storeInvokeCountBefore = server.requests
+          .where((r) => r.url.path == '/api/rpc/extension/invoke')
+          .length;
+      expect(storeInvokeCountBefore, greaterThan(0));
+
+      await openDialog(tester, find.text('Replace credential'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'main@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'pw-main',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        findsOneWidget,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/catalog')
+            .length,
+        catalogCountBefore,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/invoke')
+            .length,
+        storeInvokeCountBefore,
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+      expect(find.text('Owned games'), findsOneWidget);
+      expect(server.storeAccounts, hasLength(1));
+
+      // Now add secondary account and cancel Step 2 -> account list unchanged.
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-account-label'))),
+        'Alt JAST',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'alt@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'pw-alt',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        findsOneWidget,
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+      expect(server.storeAccounts, hasLength(1));
+      expect(find.text('Alt JAST (alt-jast)'), findsNothing);
+
+      // Add secondary account and complete Step 2 -> preserves account and label.
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-account-label'))),
+        'Alt JAST',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'alt@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'pw-alt',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '222333',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+
+      final last = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .last
+          .$2;
+      expect(last['account'], 'alt-jast');
+      expect(last['label'], 'Alt JAST');
+      expect(jsonDecode(last['credential'] as String), {
+        'auth': 'jast_two_factor',
+        'state': 'st-2',
+        'code': '222333',
+      });
+      expect(server.storeAccounts, hasLength(2));
+      expect(find.text('Alt JAST (alt-jast)'), findsOneWidget);
+    },
+  );
 }

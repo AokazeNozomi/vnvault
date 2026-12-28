@@ -1,3 +1,5 @@
+import 'package:vnvault_client/validation.dart';
+
 import '../domain/store_credential.dart';
 import '../domain/types.dart';
 import '../storage/secret_store.dart';
@@ -27,6 +29,7 @@ final class StoreSessionManager {
   bool isRefreshable(StoreCredential? credential) => switch (credential) {
     GogOAuthCredential() => true,
     JastLoginCredential() => true,
+    JastSessionCredential() => true,
     ItchOAuthCredential(:final refreshToken) =>
       refreshToken != null && refreshToken.isNotEmpty,
     _ => false,
@@ -74,6 +77,20 @@ final class StoreSessionManager {
         now: now,
         forceRefresh: forceRefresh,
       ),
+      JastSessionCredential(
+        :final refreshToken,
+        :final email,
+        :final purchases,
+      ) =>
+        _resolveJastSessionToken(
+          data,
+          storedRefreshToken: refreshToken,
+          email: email,
+          purchases: purchases,
+          accountId: accountId,
+          now: now,
+          forceRefresh: forceRefresh,
+        ),
     };
   }
 
@@ -201,16 +218,76 @@ final class StoreSessionManager {
         return cached;
       }
     }
-    final login = await _storeAuth.loginJast(email, password);
+    final login = await _storeAuth.loginJast(
+      email,
+      password,
+      accountId: accountId,
+      allowTwoFactor: false,
+    );
+    if (login is! JastLoginTokens) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.storeSessionExpired,
+      );
+    }
     await _secrets.writeSession(
       data,
       {
-        'accessToken': login.token,
+        'accessToken': login.accessToken,
         'expiresAt': login.expiresAt.toIso8601String(),
       },
       accountId: accountId,
     );
-    return login.token;
+    return login.accessToken;
+  }
+
+  Future<String> _resolveJastSessionToken(
+    Json data, {
+    required String storedRefreshToken,
+    required String? email,
+    required Map<String, Json> purchases,
+    required String accountId,
+    required DateTime now,
+    required bool forceRefresh,
+  }) async {
+    final session = await _secrets.readSession(data, accountId: accountId);
+    if (!forceRefresh) {
+      final cached = session?['accessToken'];
+      final expiry = DateTime.tryParse(session?['expiresAt'] as String? ?? '');
+      if (cached is String &&
+          cached.isNotEmpty &&
+          expiry != null &&
+          expiry.isAfter(now.add(_refreshMargin))) {
+        return cached;
+      }
+    }
+    final activeRefresh =
+        session?['refreshToken'] is String &&
+            (session!['refreshToken'] as String).isNotEmpty
+        ? session['refreshToken'] as String
+        : storedRefreshToken;
+    final refreshed = await _storeAuth.refreshJastToken(activeRefresh);
+    await _secrets.writeSession(
+      data,
+      {
+        'accessToken': refreshed.accessToken,
+        'refreshToken': refreshed.refreshToken,
+        'expiresAt': refreshed.expiresAt.toIso8601String(),
+      },
+      accountId: accountId,
+    );
+    if (refreshed.refreshToken != storedRefreshToken) {
+      await _secrets.writeCredential(
+        data,
+        JastSessionCredential(
+          refreshToken: refreshed.refreshToken,
+          email: email,
+          purchases: purchases,
+        ).toStorageString(),
+        accountId: accountId,
+        preserveSession: true,
+      );
+    }
+    return refreshed.accessToken;
   }
 
   Future<List<Json>> resolveDlsiteCookies(

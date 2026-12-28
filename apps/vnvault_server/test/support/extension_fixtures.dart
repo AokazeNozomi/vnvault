@@ -110,10 +110,13 @@ class FakeTransport extends ProviderTransport {
   String signedUrl = 'https://api.example.com/package?opaque=signature';
   Future<String> Function(Uri, String?)? route;
   Future<String> Function(Uri, String?, String?)? routeWithAuth;
+  Future<({int statusCode, String body})> Function(Uri, String?, String?)?
+  routeStatus;
 
   @override
-  Future<String> read(
+  Future<({int statusCode, String body})> readWithStatus(
     Uri uri, {
+    required Set<int> acceptedStatuses,
     String? body,
     String? authorization,
     ContentType? contentType,
@@ -124,11 +127,45 @@ class FakeTransport extends ProviderTransport {
     requested = uri;
     lastBody = body;
     lastContentType = contentType;
-    if (routeWithAuth != null) {
-      return await routeWithAuth!(uri, body, authorization);
+    final ({int statusCode, String body}) result;
+    if (routeStatus != null) {
+      result = await routeStatus!(uri, body, authorization);
+    } else if (routeWithAuth != null) {
+      result = (
+        statusCode: HttpStatus.ok,
+        body: await routeWithAuth!(uri, body, authorization),
+      );
+    } else {
+      result = (
+        statusCode: HttpStatus.ok,
+        body: await route?.call(uri, body) ?? 'hello',
+      );
     }
-    return await route?.call(uri, body) ?? 'hello';
+    if (!acceptedStatuses.contains(result.statusCode)) {
+      throw UpstreamHttpException(result.statusCode);
+    }
+    return result;
   }
+
+  @override
+  Future<String> read(
+    Uri uri, {
+    String? body,
+    String? authorization,
+    ContentType? contentType,
+    Map<String, String>? headers,
+    int limit = 3 << 20,
+  }) async => (await readWithStatus(
+    uri,
+    acceptedStatuses: body == null
+        ? const {HttpStatus.ok}
+        : const {HttpStatus.ok, HttpStatus.created},
+    body: body,
+    authorization: authorization,
+    contentType: contentType,
+    headers: headers,
+    limit: limit,
+  )).body;
 
   @override
   Future<Uri> resolveDownload(Uri uri, {required String authorization}) async {

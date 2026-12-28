@@ -424,7 +424,7 @@ class _LoginSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(text.storeLoginHelp),
+        Text(isJast ? text.jastLoginHelp : text.storeLoginHelp),
         const SizedBox(height: 12),
         TextFormField(
           key: const ValueKey('store-auth-login-id'),

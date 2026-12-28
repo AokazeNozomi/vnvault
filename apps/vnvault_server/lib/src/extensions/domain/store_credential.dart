@@ -126,6 +126,10 @@ sealed class StoreCredential {
             allowedHosts,
           ),
           'jast_login' when id == 'store-jast' => _parseJastLogin(map),
+          'jast_session' when id == 'store-jast' => _parseJastSession(
+            map,
+            allowedHosts,
+          ),
           'dlsite_login' when id == 'store-dlsite' => _parseDlsiteLogin(map),
           _ => throw const FormatException(),
         };
@@ -217,6 +221,33 @@ sealed class StoreCredential {
       throw const FormatException();
     }
     return JastLoginCredential(email: email.trim(), password: password);
+  }
+
+  static JastSessionCredential _parseJastSession(
+    Json map,
+    Set<String> allowedHosts,
+  ) {
+    final refreshToken = map['refreshToken'];
+    final email = map['email'];
+    if (refreshToken is! String ||
+        !asciiTokenPattern.hasMatch(refreshToken) ||
+        (email != null &&
+            (email is! String || !_validLoginField(email.trim(), 254)))) {
+      throw const FormatException();
+    }
+    final entries = map.containsKey('purchases')
+        ? map['purchases'] as List<dynamic>
+        : const <dynamic>[];
+    return JastSessionCredential(
+      refreshToken: refreshToken,
+      email: (email as String?)?.trim(),
+      purchases: validateStorePurchases(
+        entries,
+        numericIds: false,
+        allowUploadId: false,
+        allowedHosts: allowedHosts,
+      ),
+    );
   }
 
   static DlsiteLoginCredential _parseDlsiteLogin(Json map) {
@@ -332,6 +363,34 @@ final class JastLoginCredential extends StoreCredential {
   });
 }
 
+final class JastSessionCredential extends StoreCredential {
+  const JastSessionCredential({
+    required this.refreshToken,
+    this.email,
+    this.purchases = const {},
+  });
+
+  final String refreshToken;
+  final String? email;
+
+  @override
+  final Map<String, Json> purchases;
+
+  @override
+  String get authType => 'oauth';
+
+  @override
+  String? get accountHint => email;
+
+  @override
+  String toStorageString() => jsonEncode({
+    'type': 'jast_session',
+    'refreshToken': refreshToken,
+    'email': ?email,
+    if (purchases.isNotEmpty) 'purchases': purchases.values.toList(),
+  });
+}
+
 final class DlsiteLoginCredential extends StoreCredential {
   const DlsiteLoginCredential({required this.loginId, required this.password});
 
@@ -375,6 +434,12 @@ final class JastLoginExchange extends StoreCredentialExchange {
   final String password;
 }
 
+final class JastTwoFactorExchange extends StoreCredentialExchange {
+  const JastTwoFactorExchange({required this.state, required this.code});
+  final String state;
+  final String code;
+}
+
 final class DlsiteLoginExchange extends StoreCredentialExchange {
   const DlsiteLoginExchange({required this.loginId, required this.password});
   final String loginId;
@@ -405,6 +470,9 @@ StoreCredentialExchange? tryParseStoreCredentialExchange(
       ('store-gog', 'gog_oauth_code') => _parseGogExchange(decoded),
       ('store-itch', 'itch_oauth_code') => _parseItchExchange(decoded),
       ('store-jast', 'jast_login') => _parseJastExchange(decoded),
+      ('store-jast', 'jast_two_factor') => _parseJastTwoFactorExchange(
+        decoded,
+      ),
       ('store-dlsite', 'dlsite_login') => _parseDlsiteExchange(decoded),
       _ => throw const FormatException('Invalid store credential'),
     };
@@ -450,6 +518,20 @@ JastLoginExchange _parseJastExchange(Json map) {
     throw const FormatException();
   }
   return JastLoginExchange(email: email.trim(), password: password);
+}
+
+JastTwoFactorExchange _parseJastTwoFactorExchange(Json map) {
+  final state = map['state'];
+  final code = map['code'];
+  if (state is! String ||
+      code is! String ||
+      controlCharactersPattern.hasMatch(state) ||
+      controlCharactersPattern.hasMatch(code) ||
+      !_validLoginField(state.trim(), 256) ||
+      !_validLoginField(code.trim(), 64)) {
+    throw const FormatException();
+  }
+  return JastTwoFactorExchange(state: state.trim(), code: code.trim());
 }
 
 DlsiteLoginExchange _parseDlsiteExchange(Json map) {

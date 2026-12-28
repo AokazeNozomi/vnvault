@@ -475,17 +475,17 @@ class AdminService {
     });
   }
 
-  Future<String> _setCredential(CredentialApprovedCommand command) async {
-    await _extensions.setCredential(
-      command.id,
-      command.credential,
-      accountId: command.account,
-      label: command.label,
-      expectedApproval: command.expectedApproval,
-      expectedRevision: command.expectedRevision,
-    );
-    return jsonEncode(<String, dynamic>{});
-  }
+  Future<String> _setCredential(CredentialApprovedCommand command) async =>
+      jsonEncode(
+        await _extensions.setCredential(
+          command.id,
+          command.credential,
+          accountId: command.account,
+          label: command.label,
+          expectedApproval: command.expectedApproval,
+          expectedRevision: command.expectedRevision,
+        ),
+      );
 
   Future<String> _configureExtension(ConfigureApprovedCommand command) async {
     await _extensions.configure(

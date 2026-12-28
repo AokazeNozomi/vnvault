@@ -4,11 +4,38 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:vnvault_client/validation.dart';
 
+import '../../filesystem/build_paths.dart';
 import '../../filesystem/random_token.dart';
 import '../domain/types.dart';
 import '../runtime/provider_transport.dart';
 
 final _formContentType = ContentType('application', 'x-www-form-urlencoded');
+
+sealed class JastLoginResult {
+  const JastLoginResult();
+}
+
+final class JastLoginTokens extends JastLoginResult {
+  const JastLoginTokens({
+    required this.accessToken,
+    required this.expiresAt,
+    this.refreshToken,
+  });
+  final String accessToken;
+  final DateTime expiresAt;
+  final String? refreshToken;
+}
+
+final class JastTwoFactorChallenge extends JastLoginResult {
+  const JastTwoFactorChallenge({
+    required this.state,
+    required this.methods,
+    required this.expiresAt,
+  });
+  final String state;
+  final List<String> methods;
+  final DateTime expiresAt;
+}
 
 /// Handles official store OAuth2 exchanges, token refreshes, and credential
 /// logins via [ProviderTransport] so every call inherits SSRF public-IP
@@ -63,6 +90,8 @@ class StoreAuthClient {
 
   static const _pkceLimit = 64;
   static const _pkceTtl = Duration(minutes: 10);
+  static const _challengeLimit = 64;
+  static const _challengeTtl = Duration(minutes: 10);
 
   final String gogClientId;
   final String gogClientSecret;
@@ -73,6 +102,17 @@ class StoreAuthClient {
   final DateTime Function() _clock;
 
   final _pendingItchPkce = <String, ({String verifier, DateTime expiresAt})>{};
+  final _pendingJastChallenges =
+      <
+        String,
+        ({
+          String challenge,
+          String email,
+          String accountId,
+          DateTime expiresAt,
+          int attemptsLeft,
+        })
+      >{};
 
   bool get itchOAuthAvailable =>
       itchClientId != null && itchClientId!.isNotEmpty;
@@ -80,6 +120,13 @@ class StoreAuthClient {
   void _pruneExpiredPkce() {
     final now = _clock();
     _pendingItchPkce.removeWhere((_, entry) => !entry.expiresAt.isAfter(now));
+  }
+
+  void _pruneExpiredChallenges() {
+    final now = _clock();
+    _pendingJastChallenges.removeWhere(
+      (_, entry) => !entry.expiresAt.isAfter(now),
+    );
   }
 
   Json startGogOAuth() {
@@ -365,15 +412,202 @@ class StoreAuthClient {
     );
   }
 
-  Future<({String token, DateTime expiresAt})> loginJast(
+  Future<JastLoginResult> loginJast(
     String email,
-    String password,
-  ) async {
+    String password, {
+    String accountId = defaultStoreAccountId,
+    bool allowTwoFactor = true,
+  }) async {
+    final ({int statusCode, String body}) response;
+    try {
+      response = await _transport.readWithStatus(
+        Uri.https('app.jaststore.com', '/api/v2/shop/customers/token'),
+        acceptedStatuses: const {HttpStatus.ok, HttpStatus.accepted},
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+          'remember_me': true,
+        }),
+        contentType: ContentType.json,
+        headers: const {'accept': 'application/json'},
+      );
+    } on UpstreamHttpException catch (error) {
+      if (error.statusCode == HttpStatus.badRequest ||
+          error.statusCode == HttpStatus.unauthorized) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      rethrow;
+    }
+    final payload = jsonDecode(response.body) as Json;
+    if (response.statusCode == HttpStatus.accepted) {
+      if (!allowTwoFactor) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      final challenge = payload['challenge'];
+      if (payload['twoFactorRequired'] != true ||
+          challenge is! String ||
+          controlCharactersPattern.hasMatch(challenge) ||
+          challenge.trim().isEmpty ||
+          challenge.trim().length > 4096) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      final rawMethods = payload['methods'];
+      final parsedMethods = rawMethods is List
+          ? [
+              for (final item in rawMethods)
+                if (item is String &&
+                    !controlCharactersPattern.hasMatch(item) &&
+                    item.trim().isNotEmpty &&
+                    item.trim().length <= 64 &&
+                    item.trim().codeUnits.every((c) => c >= 0x20 && c <= 0x7e))
+                  item.trim(),
+            ]
+          : const <String>[];
+      final methods = parsedMethods.isEmpty ? const ['email'] : parsedMethods;
+      final rawExpiresIn = payload['expiresIn'];
+      final seconds = rawExpiresIn is int
+          ? rawExpiresIn.clamp(1, _challengeTtl.inSeconds)
+          : _challengeTtl.inSeconds;
+      final expiresAt = _clock().add(Duration(seconds: seconds));
+      _pruneExpiredChallenges();
+      if (_pendingJastChallenges.length >= _challengeLimit) {
+        throw StateError('Too many pending 2FA flows');
+      }
+      final state = randomBase64UrlToken(24, false);
+      _pendingJastChallenges[state] = (
+        challenge: challenge.trim(),
+        email: email,
+        accountId: accountId,
+        expiresAt: expiresAt,
+        attemptsLeft: 5,
+      );
+      return JastTwoFactorChallenge(
+        state: state,
+        methods: methods,
+        expiresAt: expiresAt,
+      );
+    }
+    final token = payload['token'];
+    if (token is! String || !asciiTokenPattern.hasMatch(token)) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.storeSessionExpired,
+      );
+    }
+    final refreshToken = payload['refresh_token'];
+    final validRefresh =
+        refreshToken is String && asciiTokenPattern.hasMatch(refreshToken)
+        ? refreshToken
+        : null;
+    return JastLoginTokens(
+      accessToken: token,
+      refreshToken: validRefresh,
+      expiresAt: _jwtExpiry(token),
+    );
+  }
+
+  Future<
+    ({String accessToken, String? refreshToken, DateTime expiresAt, String email})
+  >
+  verifyJastTwoFactor(
+    String state,
+    String code, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    _pruneExpiredChallenges();
+    final pending = _pendingJastChallenges[state];
+    if (pending == null) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.twoFactorExpired,
+      );
+    }
+    if (pending.accountId != accountId) {
+      _pendingJastChallenges.remove(state);
+      throw const DownloadFailureException(
+        DownloadFailureReason.twoFactorExpired,
+      );
+    }
     final Json payload;
     try {
       final raw = await _transport.read(
-        Uri.https('app.jaststore.com', '/api/v2/shop/customers/token'),
-        body: jsonEncode({'email': email, 'password': password}),
+        Uri.https('app.jaststore.com', '/api/v2/shop/two-factor/verify'),
+        body: jsonEncode({
+          'challenge': pending.challenge,
+          'code': code,
+          'rememberMe': true,
+        }),
+        contentType: ContentType.json,
+        headers: const {'accept': 'application/json'},
+      );
+      payload = jsonDecode(raw) as Json;
+    } on UpstreamHttpException catch (error) {
+      if (error.statusCode == HttpStatus.gone ||
+          error.statusCode == HttpStatus.tooManyRequests) {
+        _pendingJastChallenges.remove(state);
+        throw const DownloadFailureException(
+          DownloadFailureReason.twoFactorExpired,
+        );
+      }
+      if (error.statusCode == HttpStatus.badRequest ||
+          error.statusCode == HttpStatus.unauthorized ||
+          error.statusCode == HttpStatus.unprocessableEntity) {
+        final remaining = pending.attemptsLeft - 1;
+        if (remaining <= 0) {
+          _pendingJastChallenges.remove(state);
+          throw const DownloadFailureException(
+            DownloadFailureReason.twoFactorExpired,
+          );
+        }
+        _pendingJastChallenges[state] = (
+          challenge: pending.challenge,
+          email: pending.email,
+          accountId: pending.accountId,
+          expiresAt: pending.expiresAt,
+          attemptsLeft: remaining,
+        );
+        throw const DownloadFailureException(
+          DownloadFailureReason.twoFactorInvalid,
+        );
+      }
+      rethrow;
+    }
+    _pendingJastChallenges.remove(state);
+    final token = payload['token'];
+    if (token is! String || !asciiTokenPattern.hasMatch(token)) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.storeSessionExpired,
+      );
+    }
+    final refreshToken = payload['refresh_token'];
+    final validRefresh =
+        refreshToken is String && asciiTokenPattern.hasMatch(refreshToken)
+        ? refreshToken
+        : null;
+    return (
+      accessToken: token,
+      refreshToken: validRefresh,
+      expiresAt: _jwtExpiry(token),
+      email: pending.email,
+    );
+  }
+
+  Future<({String accessToken, String refreshToken, DateTime expiresAt})>
+  refreshJastToken(String refreshToken) async {
+    if (!asciiTokenPattern.hasMatch(refreshToken)) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.storeSessionExpired,
+      );
+    }
+    final Json payload;
+    try {
+      final raw = await _transport.read(
+        Uri.https('app.jaststore.com', '/api/v2/shop/authentication-refresh'),
+        body: jsonEncode({'refresh_token': refreshToken}),
         contentType: ContentType.json,
         headers: const {'accept': 'application/json'},
       );
@@ -393,7 +627,16 @@ class StoreAuthClient {
         DownloadFailureReason.storeSessionExpired,
       );
     }
-    return (token: token, expiresAt: _jwtExpiry(token));
+    final rotated = payload['refresh_token'];
+    final nextRefresh =
+        (rotated is String && asciiTokenPattern.hasMatch(rotated))
+        ? rotated
+        : refreshToken;
+    return (
+      accessToken: token,
+      refreshToken: nextRefresh,
+      expiresAt: _jwtExpiry(token),
+    );
   }
 
   DateTime _jwtExpiry(String token) {

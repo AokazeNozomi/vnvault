@@ -4,8 +4,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path/path.dart' as p;
+import 'package:serverpod/serverpod.dart' show Session;
 import 'package:test/test.dart';
 import 'package:vnvault_client/validation.dart';
+import 'package:vnvault_server/src/admin/commands.dart';
+import 'package:vnvault_server/src/admin/operations.dart';
 import 'package:vnvault_server/src/extensions/domain/store_credential.dart';
 import 'package:vnvault_server/src/extensions/domain/types.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
@@ -16,9 +19,15 @@ import 'package:vnvault_server/src/extensions/stores/dlsite_worker.dart';
 import 'package:vnvault_server/src/extensions/stores/store_auth_client.dart';
 import 'package:vnvault_server/src/extensions/stores/store_session_manager.dart';
 import 'package:vnvault_server/src/extensions/stores/store_sync_runner.dart';
+import 'package:vnvault_server/src/play/broker.dart';
 
 import 'support/extension_fixtures.dart';
 import 'support/test_folder.dart';
+
+class _FakeAdminSession implements Session {
+  @override
+  Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
+}
 
 void main() {
   final worker = extensionWorker();
@@ -233,8 +242,11 @@ void main() {
         return jsonEncode({'token': jwt});
       };
       final jast = await auth.loginJast('u@example.com', 'pw');
-      expect(jast.token, jwt);
-      expect(jast.expiresAt.millisecondsSinceEpoch ~/ 1000, exp);
+      expect(jast, isA<JastLoginTokens>());
+      final jastTokens = jast as JastLoginTokens;
+      expect(jastTokens.accessToken, jwt);
+      expect(jastTokens.refreshToken, isNull);
+      expect(jastTokens.expiresAt.millisecondsSinceEpoch ~/ 1000, exp);
 
       fixture.route = (_, _) async => throw const UpstreamHttpException(401);
       await expectLater(
@@ -824,5 +836,767 @@ void main() {
       );
       expect(fixture.requested, isNull);
     }, skip: !bundled);
+
+    group('JAST 2FA and refresh_token lifecycle', () {
+      String makeJwt(DateTime expiresAt) {
+        final exp = expiresAt.millisecondsSinceEpoch ~/ 1000;
+        return 'h.${base64Url.encode(utf8.encode(jsonEncode({'exp': exp}))).replaceAll('=', '')}.s';
+      }
+
+      const jastData = <String, dynamic>{
+        'id': 'store-jast',
+        'repository': 'bundled',
+        'kind': 'store',
+        'authHost': 'app.jaststore.com',
+      };
+
+      test('loginJast handles 200 with and without refresh_token and sends remember_me', () async {
+        final fixture = FakeTransport();
+        final now = DateTime.utc(2026, 12, 28, 2);
+        final jwt = makeJwt(now.add(const Duration(hours: 1)));
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+
+        fixture.routeStatus = (uri, body, _) async {
+          expect(
+            uri.toString(),
+            'https://app.jaststore.com/api/v2/shop/customers/token',
+          );
+          expect(jsonDecode(body!), {
+            'email': 'u@example.com',
+            'password': 'pw',
+            'remember_me': true,
+          });
+          return (
+            statusCode: HttpStatus.ok,
+            body: jsonEncode({'token': jwt, 'refresh_token': 'jast-rt-1'}),
+          );
+        };
+        final withRefresh = await auth.loginJast('u@example.com', 'pw');
+        expect(withRefresh, isA<JastLoginTokens>());
+        expect((withRefresh as JastLoginTokens).accessToken, jwt);
+        expect(withRefresh.refreshToken, 'jast-rt-1');
+
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt, 'refresh_token': 'bad token'}),
+        );
+        final invalidRefresh = await auth.loginJast('u@example.com', 'pw');
+        expect(invalidRefresh, isA<JastLoginTokens>());
+        expect((invalidRefresh as JastLoginTokens).refreshToken, isNull);
+      });
+
+      test('loginJast handles 202 challenge with opaque state, clamped TTL and fallback methods', () async {
+        final fixture = FakeTransport();
+        final now = DateTime.utc(2026, 12, 28, 2);
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'upstream-secret-challenge',
+            'methods': ['  ', 'bad\nmethod'],
+            'expiresIn': 9999,
+          }),
+        );
+        final res = await auth.loginJast('u@example.com', 'pw');
+        expect(res, isA<JastTwoFactorChallenge>());
+        final challenge = res as JastTwoFactorChallenge;
+        expect(challenge.state, isNot('upstream-secret-challenge'));
+        expect(challenge.state, isNot(contains('upstream-secret')));
+        expect(challenge.methods, ['email']);
+        expect(challenge.expiresAt, now.add(const Duration(seconds: 600)));
+
+        // Invalid 202 payload without twoFactorRequired fails closed.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({'challenge': 'missing-flag'}),
+        );
+        await expectLater(
+          auth.loginJast('u@example.com', 'pw'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.storeSessionExpired,
+            ),
+          ),
+        );
+      });
+
+      test('verifyJastTwoFactor handles retries, attempt exhaustion, 410/429, TTL, accountId, replay and challenge cap', () async {
+        final fixture = FakeTransport();
+        var now = DateTime.utc(2026, 12, 28, 2);
+        final jwt = makeJwt(now.add(const Duration(hours: 1)));
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+
+        // Wrong code on 400, 401, 422 throws twoFactorInvalid, retry succeeds, replay throws twoFactorExpired.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'ch-1',
+            'methods': ['totp', 'email'],
+            'expiresIn': 120,
+          }),
+        );
+        final ch1 =
+            await auth.loginJast('u@example.com', 'pw', accountId: 'alt')
+                as JastTwoFactorChallenge;
+        expect(ch1.methods, ['totp', 'email']);
+
+        // Wrong accountId deletes the pending challenge and throws twoFactorExpired.
+        final chWrong =
+            await auth.loginJast('u@example.com', 'pw', accountId: 'alt')
+                as JastTwoFactorChallenge;
+        await expectLater(
+          auth.verifyJastTwoFactor(
+            chWrong.state,
+            '123456',
+            accountId: 'default',
+          ),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+        await expectLater(
+          auth.verifyJastTwoFactor(chWrong.state, '123456', accountId: 'alt'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        for (final status in [400, 401, 422]) {
+          fixture.routeStatus = (uri, body, _) async {
+            expect(
+              uri.toString(),
+              'https://app.jaststore.com/api/v2/shop/two-factor/verify',
+            );
+            expect(jsonDecode(body!), {
+              'challenge': 'ch-1',
+              'code': '000000',
+              'rememberMe': true,
+            });
+            return (statusCode: status, body: '{}');
+          };
+          await expectLater(
+            auth.verifyJastTwoFactor(ch1.state, '000000', accountId: 'alt'),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.twoFactorInvalid,
+              ),
+            ),
+          );
+        }
+
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt, 'refresh_token': 'jast-rt-verified'}),
+        );
+        final verified = await auth.verifyJastTwoFactor(
+          ch1.state,
+          '654321',
+          accountId: 'alt',
+        );
+        expect(verified.accessToken, jwt);
+        expect(verified.refreshToken, 'jast-rt-verified');
+        expect(verified.email, 'u@example.com');
+
+        // Replay after success throws twoFactorExpired.
+        await expectLater(
+          auth.verifyJastTwoFactor(ch1.state, '654321', accountId: 'alt'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        // 5th failed attempt removes state and throws twoFactorExpired.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({'twoFactorRequired': true, 'challenge': 'ch-5'}),
+        );
+        final ch5 =
+            await auth.loginJast('u@example.com', 'pw')
+                as JastTwoFactorChallenge;
+        fixture.routeStatus = (_, _, _) async =>
+            (statusCode: HttpStatus.unprocessableEntity, body: '{}');
+        for (var i = 0; i < 4; i++) {
+          await expectLater(
+            auth.verifyJastTwoFactor(ch5.state, 'bad'),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.twoFactorInvalid,
+              ),
+            ),
+          );
+        }
+        await expectLater(
+          auth.verifyJastTwoFactor(ch5.state, 'bad'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        // 410 and 429 remove state and throw twoFactorExpired.
+        for (final status in [410, 429]) {
+          fixture.routeStatus = (_, _, _) async => (
+            statusCode: HttpStatus.accepted,
+            body: jsonEncode({
+              'twoFactorRequired': true,
+              'challenge': 'ch-$status',
+            }),
+          );
+          final ch =
+              await auth.loginJast('u@example.com', 'pw')
+                  as JastTwoFactorChallenge;
+          fixture.routeStatus = (_, _, _) async =>
+              (statusCode: status, body: '{}');
+          await expectLater(
+            auth.verifyJastTwoFactor(ch.state, '123456'),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.twoFactorExpired,
+              ),
+            ),
+          );
+        }
+
+        // TTL expiry throws twoFactorExpired.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'ch-ttl',
+            'expiresIn': 30,
+          }),
+        );
+        final chTtl =
+            await auth.loginJast('u@example.com', 'pw')
+                as JastTwoFactorChallenge;
+        now = now.add(const Duration(seconds: 31));
+        await expectLater(
+          auth.verifyJastTwoFactor(chTtl.state, '123456'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        // Pending challenge cap (64) throws StateError.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'ch-cap',
+            'expiresIn': 600,
+          }),
+        );
+        for (var i = 0; i < 64; i++) {
+          await auth.loginJast('u@example.com', 'pw');
+        }
+        await expectLater(
+          auth.loginJast('u@example.com', 'pw'),
+          throwsStateError,
+        );
+      });
+
+      test('refreshJastToken rotates, retains when absent, and maps 400/401 to storeSessionExpired', () async {
+        final fixture = FakeTransport();
+        final now = DateTime.utc(2026, 12, 28, 2);
+        final jwt = makeJwt(now.add(const Duration(hours: 1)));
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+
+        fixture.routeStatus = (uri, body, _) async {
+          expect(
+            uri.toString(),
+            'https://app.jaststore.com/api/v2/shop/authentication-refresh',
+          );
+          expect(jsonDecode(body!), {'refresh_token': 'rt-old'});
+          return (
+            statusCode: HttpStatus.ok,
+            body: jsonEncode({'token': jwt, 'refresh_token': 'rt-new'}),
+          );
+        };
+        final rotated = await auth.refreshJastToken('rt-old');
+        expect(rotated.accessToken, jwt);
+        expect(rotated.refreshToken, 'rt-new');
+
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt}),
+        );
+        final retained = await auth.refreshJastToken('rt-new');
+        expect(retained.refreshToken, 'rt-new');
+
+        for (final status in [400, 401]) {
+          fixture.routeStatus = (_, _, _) async =>
+              (statusCode: status, body: '{}');
+          await expectLater(
+            auth.refreshJastToken('rt-new'),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.storeSessionExpired,
+              ),
+            ),
+          );
+        }
+      });
+
+      test('JastSessionCredential and JastTwoFactorExchange validate inputs strictly', () {
+        const cred = JastSessionCredential(
+          refreshToken: 'rt-1',
+          email: 'u@example.com',
+        );
+        expect(cred.authType, 'oauth');
+        expect(cred.accountHint, 'u@example.com');
+        expect(cred.hasSession, isTrue);
+        final parsed =
+            StoreCredential.parse(jastData, cred.toStorageString(), const {})
+                as JastSessionCredential;
+        expect(parsed.refreshToken, 'rt-1');
+        expect(parsed.email, 'u@example.com');
+
+        expect(
+          () => StoreCredential.parse(
+            jastData,
+            jsonEncode({'type': 'jast_session', 'refreshToken': 'bad token'}),
+            const {},
+          ),
+          throwsFormatException,
+        );
+        expect(
+          () => StoreCredential.parse(
+            jastData,
+            jsonEncode({
+              'type': 'jast_session',
+              'refreshToken': 'rt-1',
+              'email': 123,
+            }),
+            const {},
+          ),
+          throwsFormatException,
+        );
+        expect(
+          () => StoreCredential.parse(
+            jastData,
+            jsonEncode({
+              'type': 'jast_session',
+              'refreshToken': 'rt-1',
+              'cookie': 'sid=1',
+            }),
+            const {},
+          ),
+          throwsFormatException,
+        );
+
+        final validExchange = tryParseStoreCredentialExchange(
+          jastData,
+          jsonEncode({
+            'auth': 'jast_two_factor',
+            'state': 'opaque-state',
+            'code': '123456',
+          }),
+        );
+        expect(validExchange, isA<JastTwoFactorExchange>());
+        expect((validExchange as JastTwoFactorExchange).state, 'opaque-state');
+        expect(validExchange.code, '123456');
+
+        for (final bad in [
+          {'auth': 'jast_two_factor', 'state': '', 'code': '123456'},
+          {'auth': 'jast_two_factor', 'state': 's', 'code': ''},
+          {'auth': 'jast_two_factor', 'state': 's' * 257, 'code': '123456'},
+          {'auth': 'jast_two_factor', 'state': 's', 'code': '1' * 65},
+          {'auth': 'jast_two_factor', 'state': 's\n', 'code': '123456'},
+          {'auth': 'jast_two_factor', 'state': 's', 'code': '12\x0034'},
+          {
+            'auth': 'jast_two_factor',
+            'state': 's',
+            'code': '123456',
+            'cookie': 'a=b',
+          },
+        ]) {
+          expect(
+            () => tryParseStoreCredentialExchange(jastData, jsonEncode(bad)),
+            throwsFormatException,
+            reason: jsonEncode(bad),
+          );
+        }
+      });
+
+      test('Extensions and AdminService preserve state on 2FA challenge and persist session token on verify', () async {
+        final fixture = FakeTransport();
+        final extRoot = testFolder('vnv-jast-2fa-');
+        final now = DateTime.utc(2026, 12, 28, 2);
+        final jwt1 = makeJwt(now.add(const Duration(hours: 1)));
+        final jwt2 = makeJwt(now.add(const Duration(hours: 2)));
+        final secretKey = SecretKey(List.filled(32, 13));
+        final secrets = ExtensionSecretStore(
+          root: extRoot,
+          secretKey: secretKey,
+        );
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+        final manager = buildExtensions(
+          root: extRoot,
+          bundled: sources,
+          worker: ExtensionWorker(''),
+          transport: fixture,
+          secretKey: secretKey,
+          storeAuth: auth,
+        );
+        await manager.install('bundled', 'store-jast');
+
+        // Seed an existing credential + session to prove 202 leaves them intact.
+        await manager.setCredential(
+          'store-jast',
+          const JastSessionCredential(
+            refreshToken: 'rt-initial',
+            email: 'old@example.com',
+          ).toStorageString(),
+        );
+        await secrets.writeSession(jastData, {
+          'accessToken': jwt1,
+          'refreshToken': 'rt-initial',
+          'expiresAt': now.add(const Duration(hours: 1)).toIso8601String(),
+        });
+        Json jastEntry(Json cat) =>
+            (cat['extensions'] as List<Json>).singleWhere(
+              (r) => r['id'] == 'store-jast',
+            );
+        final beforeEntry = jastEntry(await manager.catalog());
+        final approval = beforeEntry['approval'] as String;
+        final revBefore = beforeEntry['revision'] as String;
+
+        // Step 1 via AdminService returns twoFactorRequired/state/methods.
+        fixture.routeStatus = (uri, body, _) async {
+          expect(
+            uri.toString(),
+            'https://app.jaststore.com/api/v2/shop/customers/token',
+          );
+          return (
+            statusCode: HttpStatus.accepted,
+            body: jsonEncode({
+              'twoFactorRequired': true,
+              'challenge': 'secret-upstream-challenge',
+              'methods': ['email'],
+              'expiresIn': 300,
+            }),
+          );
+        };
+        final admin = AdminService(
+          libraryRoot: extRoot,
+          inbox: null,
+          extensions: manager,
+          broker: HostBroker('[]'),
+        );
+        final step1Raw = await admin.executeCommand(
+          _FakeAdminSession(),
+          CredentialApprovedCommand(
+            id: 'store-jast',
+            credential: jsonEncode({
+              'auth': 'jast_login',
+              'email': 'new@example.com',
+              'password': 'pw',
+            }),
+            expectedApproval: approval,
+            expectedRevision: revBefore,
+          ),
+        );
+        final step1 = jsonDecode(step1Raw) as Json;
+        expect(step1['twoFactorRequired'], isTrue);
+        expect(step1['methods'], ['email']);
+        final state = step1['state'] as String;
+        expect(state, isNot('secret-upstream-challenge'));
+
+        // Nothing persisted, session intact, revision unchanged.
+        final midEntry = jastEntry(await manager.catalog());
+        expect(midEntry['revision'], revBefore);
+        final midSecret =
+            StoreCredential.parse(
+                  jastData,
+                  (await secrets.readCredential(jastData))!,
+                  const {},
+                )
+                as JastSessionCredential;
+        expect(midSecret.refreshToken, 'rt-initial');
+        expect((await secrets.readSession(jastData))?['accessToken'], jwt1);
+
+        // Step 2 with same expectedApproval/expectedRevision persists JastSessionCredential (no password) + .session.
+        fixture.routeStatus = (uri, body, _) async {
+          expect(
+            uri.toString(),
+            'https://app.jaststore.com/api/v2/shop/two-factor/verify',
+          );
+          return (
+            statusCode: HttpStatus.ok,
+            body: jsonEncode({'token': jwt2, 'refresh_token': 'rt-verified'}),
+          );
+        };
+        final step2 = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_two_factor',
+            'state': state,
+            'code': '123456',
+          }),
+          expectedApproval: approval,
+          expectedRevision: revBefore,
+        );
+        expect(step2, isEmpty);
+        final rawSaved = (await secrets.readCredential(jastData))!;
+        expect(rawSaved, isNot(contains('password')));
+        final saved =
+            StoreCredential.parse(jastData, rawSaved, const {})
+                as JastSessionCredential;
+        expect(saved.refreshToken, 'rt-verified');
+        expect(saved.email, 'new@example.com');
+        expect(await secrets.readSession(jastData), {
+          'accessToken': jwt2,
+          'refreshToken': 'rt-verified',
+          'expiresAt': DateTime.fromMillisecondsSinceEpoch(
+            (now.add(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000) *
+                1000,
+            isUtc: true,
+          ).toIso8601String(),
+        });
+
+        // Step 2 without refresh_token throws FormatException and preserves existing state.
+        fixture.routeStatus = (uri, body, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'ch-no-rt',
+            'methods': ['email'],
+          }),
+        );
+        final noRtStep1 = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_login',
+            'email': 'no-rt@example.com',
+            'password': 'pw',
+          }),
+          expectedApproval: approval,
+          expectedRevision: jastEntry(await manager.catalog())['revision']
+              as String,
+        );
+        final revBeforeNoRt =
+            jastEntry(await manager.catalog())['revision'] as String;
+        fixture.routeStatus = (uri, body, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt2}),
+        );
+        await expectLater(
+          manager.setCredential(
+            'store-jast',
+            jsonEncode({
+              'auth': 'jast_two_factor',
+              'state': noRtStep1['state'],
+              'code': '123456',
+            }),
+            expectedApproval: approval,
+            expectedRevision: revBeforeNoRt,
+          ),
+          throwsFormatException,
+        );
+        expect(
+          jastEntry(await manager.catalog())['revision'],
+          revBeforeNoRt,
+        );
+        final keptAfterNoRt =
+            StoreCredential.parse(
+                  jastData,
+                  (await secrets.readCredential(jastData))!,
+                  const {},
+                )
+                as JastSessionCredential;
+        expect(keptAfterNoRt.refreshToken, 'rt-verified');
+
+        // Step 1 HTTP 200 with refresh_token stores JastSessionCredential (no password on disk).
+        final revForDirect =
+            jastEntry(await manager.catalog())['revision'] as String;
+        fixture.routeStatus = (uri, body, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt1, 'refresh_token': 'rt-direct-200'}),
+        );
+        expect(
+          await manager.setCredential(
+            'store-jast',
+            jsonEncode({
+              'auth': 'jast_login',
+              'email': 'direct@example.com',
+              'password': 'secret-password-value',
+            }),
+            expectedApproval: approval,
+            expectedRevision: revForDirect,
+          ),
+          isEmpty,
+        );
+        final rawDirect = (await secrets.readCredential(jastData))!;
+        expect(rawDirect, isNot(contains('secret-password-value')));
+        final savedDirect =
+            StoreCredential.parse(jastData, rawDirect, const {})
+                as JastSessionCredential;
+        expect(savedDirect.refreshToken, 'rt-direct-200');
+        expect(savedDirect.email, 'direct@example.com');
+        expect((await secrets.readSession(jastData))?['accessToken'], jwt1);
+
+        // Step 1 HTTP 200 without refresh_token falls back to JastLoginCredential.
+        final revForLegacy =
+            jastEntry(await manager.catalog())['revision'] as String;
+        fixture.routeStatus = (uri, body, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt2}),
+        );
+        expect(
+          await manager.setCredential(
+            'store-jast',
+            jsonEncode({
+              'auth': 'jast_login',
+              'email': 'legacy@example.com',
+              'password': 'legacy-password',
+            }),
+            expectedApproval: approval,
+            expectedRevision: revForLegacy,
+          ),
+          isEmpty,
+        );
+        final savedLegacy =
+            StoreCredential.parse(
+                  jastData,
+                  (await secrets.readCredential(jastData))!,
+                  const {},
+                )
+                as JastLoginCredential;
+        expect(savedLegacy.email, 'legacy@example.com');
+        expect(savedLegacy.password, 'legacy-password');
+        expect((await secrets.readSession(jastData))?['accessToken'], jwt2);
+      }, skip: !bundled);
+
+      test('StoreSessionManager refreshes JastSessionCredential and handles legacy 202', () async {
+        final extRoot = testFolder('vnv-jast-sess-');
+        final secrets = ExtensionSecretStore(
+          root: extRoot,
+          secretKey: SecretKey(List.filled(32, 15)),
+        );
+        final fixture = FakeTransport();
+        final now = DateTime.utc(2026, 12, 28, 2);
+        final jwt1 = makeJwt(now.add(const Duration(hours: 1)));
+        final jwt2 = makeJwt(now.add(const Duration(hours: 2)));
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+        final sessions = StoreSessionManager(
+          secrets: secrets,
+          storeAuth: auth,
+          clock: () => now,
+        );
+
+        const initial = JastSessionCredential(
+          refreshToken: 'rt-1',
+          email: 'u@example.com',
+        );
+        expect(sessions.isRefreshable(initial), isTrue);
+        await secrets.writeCredential(jastData, initial.toStorageString());
+
+        // Non-rotated refresh keeps .secret unchanged.
+        final digestBefore = sha256
+            .convert(await secrets.secretFile('store-jast').readAsBytes())
+            .toString();
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt1}),
+        );
+        expect(
+          await sessions.resolveBearerToken(
+            jastData,
+            initial,
+            accountId: defaultStoreAccountId,
+            forceRefresh: true,
+          ),
+          jwt1,
+        );
+        expect(
+          sha256
+              .convert(await secrets.secretFile('store-jast').readAsBytes())
+              .toString(),
+          digestBefore,
+        );
+
+        // Rotated refresh updates .secret with preserveSession: true.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt2, 'refresh_token': 'rt-2'}),
+        );
+        expect(
+          await sessions.resolveBearerToken(
+            jastData,
+            initial,
+            accountId: defaultStoreAccountId,
+            forceRefresh: true,
+          ),
+          jwt2,
+        );
+        final rotated =
+            StoreCredential.parse(
+                  jastData,
+                  (await secrets.readCredential(jastData))!,
+                  const {},
+                )
+                as JastSessionCredential;
+        expect(rotated.refreshToken, 'rt-2');
+        expect((await secrets.readSession(jastData))?['accessToken'], jwt2);
+
+        // Repeated legacy JastLoginCredential refreshes hitting 202 throw
+        // storeSessionExpired without consuming interactive 2FA challenge slots.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({'twoFactorRequired': true, 'challenge': 'ch-202'}),
+        );
+        for (var i = 0; i < 70; i++) {
+          await expectLater(
+            sessions.resolveBearerToken(
+              jastData,
+              const JastLoginCredential(email: 'u@example.com', password: 'pw'),
+              accountId: defaultStoreAccountId,
+              forceRefresh: true,
+            ),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.storeSessionExpired,
+              ),
+            ),
+          );
+        }
+        final interactive = await auth.loginJast('u@example.com', 'pw');
+        expect(interactive, isA<JastTwoFactorChallenge>());
+      });
+    });
   });
 }

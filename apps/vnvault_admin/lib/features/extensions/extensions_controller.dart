@@ -4,6 +4,7 @@ import 'package:vnvault_client/validation.dart';
 import '../../core/extension_models.dart';
 import '../../core/operations.dart';
 import '../auth/auth_controller.dart';
+import '../stores/stores_model.dart';
 import 'extensions_model.dart';
 
 part 'extensions_controller.g.dart';
@@ -55,14 +56,15 @@ class ExtensionsController extends _$ExtensionsController {
     }
   }
 
-  Future<void> setCredential(
+  Future<StoreCredentialSaveResult> setCredential(
     InstalledExtension item,
     String credential, {
     String account = defaultStoreAccountId,
     String? label,
   }) async {
+    var shouldInvalidate = true;
     try {
-      await ref.read(adminClientProvider).execute(
+      final json = await ref.read(adminClientProvider).execute(
         Operation.credentialApproved,
         {
           'id': item.id,
@@ -73,8 +75,11 @@ class ExtensionsController extends _$ExtensionsController {
           if (label != null && label.isNotEmpty) 'label': label,
         },
       );
+      final result = StoreCredentialSaveResult.fromJson(json);
+      shouldInvalidate = result is StoreCredentialSaved;
+      return result;
     } finally {
-      if (ref.mounted) ref.invalidate(extensionsProvider);
+      if (shouldInvalidate && ref.mounted) ref.invalidate(extensionsProvider);
     }
   }
 }

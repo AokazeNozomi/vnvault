@@ -77,3 +77,40 @@ class StoreUploads {
 
   final List<StoreUpload> items;
 }
+
+sealed class StoreCredentialSaveResult {
+  const StoreCredentialSaveResult();
+
+  factory StoreCredentialSaveResult.fromJson(Json json) {
+    if (json['twoFactorRequired'] != true) {
+      return const StoreCredentialSaved();
+    }
+    final state = json['state'];
+    if (state is! String || state.trim().isEmpty) {
+      throw const FormatException('Expected a non-empty string for "state"');
+    }
+    final rawMethods = json['methods'];
+    final methods = rawMethods is List
+        ? rawMethods
+              .whereType<String>()
+              .map((method) => method.trim())
+              .where((method) => method.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    return StoreTwoFactorRequired(
+      state: state,
+      methods: methods.isEmpty ? const ['email'] : methods,
+    );
+  }
+}
+
+final class StoreCredentialSaved extends StoreCredentialSaveResult {
+  const StoreCredentialSaved();
+}
+
+final class StoreTwoFactorRequired extends StoreCredentialSaveResult {
+  const StoreTwoFactorRequired({required this.state, required this.methods});
+
+  final String state;
+  final List<String> methods;
+}

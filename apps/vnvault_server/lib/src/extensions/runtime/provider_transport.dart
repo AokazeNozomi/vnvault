@@ -231,8 +231,9 @@ class ProviderTransport {
         return bytes;
       });
 
-  Future<String> read(
+  Future<({int statusCode, String body})> readWithStatus(
     Uri uri, {
+    required Set<int> acceptedStatuses,
     String? body,
     String? authorization,
     ContentType? contentType,
@@ -244,20 +245,40 @@ class ProviderTransport {
     authorization,
     const Duration(seconds: 25),
     (response) async {
-      final ok = body == null
-          ? response.statusCode == HttpStatus.ok
-          : (response.statusCode == HttpStatus.ok ||
-                response.statusCode == HttpStatus.created);
-      if (!ok) throw UpstreamHttpException(response.statusCode);
+      if (!acceptedStatuses.contains(response.statusCode)) {
+        throw UpstreamHttpException(response.statusCode);
+      }
       final stream = _bounded(response, limit);
       final bytes = uri.path.endsWith('.json.gz')
           ? inflateDump(stream, limit)
           : stream;
-      return bytes.transform(utf8.decoder).join();
+      return (
+        statusCode: response.statusCode,
+        body: await bytes.transform(utf8.decoder).join(),
+      );
     },
     contentType: contentType,
     extraHeaders: headers,
   );
+
+  Future<String> read(
+    Uri uri, {
+    String? body,
+    String? authorization,
+    ContentType? contentType,
+    Map<String, String>? headers,
+    int limit = 3 << 20,
+  }) async => (await readWithStatus(
+    uri,
+    acceptedStatuses: body == null
+        ? const {HttpStatus.ok}
+        : const {HttpStatus.ok, HttpStatus.created},
+    body: body,
+    authorization: authorization,
+    contentType: contentType,
+    headers: headers,
+    limit: limit,
+  )).body;
 
   // Feed the decoder small chunks so even extreme compression cannot allocate
   // an unbounded amount of memory before the decoded-size check.

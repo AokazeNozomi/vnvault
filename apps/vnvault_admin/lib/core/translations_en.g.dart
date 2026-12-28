@@ -200,6 +200,12 @@ class Translations$common$en {
 	/// en: 'Store sign-in expired or was rejected. Reconnect this account in Stores.'
 	String get downloadStoreSessionExpired => 'Store sign-in expired or was rejected. Reconnect this account in Stores.';
 
+	/// en: 'Verification code was rejected. Check the code and try again.'
+	String get downloadTwoFactorInvalid => 'Verification code was rejected. Check the code and try again.';
+
+	/// en: 'Verification expired or reached the attempt limit. Start sign-in again.'
+	String get downloadTwoFactorExpired => 'Verification expired or reached the attempt limit. Start sign-in again.';
+
 	/// en: 'DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.'
 	String get downloadDlsiteChallengeRequired => 'DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.';
 
@@ -439,6 +445,21 @@ class Translations$extensions$en {
 
 	/// en: 'Stored encrypted on the server to automatically refresh your session when it expires.'
 	String get storeLoginHelp => 'Stored encrypted on the server to automatically refresh your session when it expires.';
+
+	/// en: 'Signs in with your JAST Store account. If two-factor authentication is enabled, you will be asked for an email verification code next. Only a refresh token is stored when JAST provides one.'
+	String get jastLoginHelp => 'Signs in with your JAST Store account. If two-factor authentication is enabled, you will be asked for an email verification code next. Only a refresh token is stored when JAST provides one.';
+
+	/// en: 'Verify $store sign-in'
+	String twoFactorTitle({required Object store}) => 'Verify ${store} sign-in';
+
+	/// en: 'Enter the verification code sent to your email address.'
+	String get twoFactorEmailHelp => 'Enter the verification code sent to your email address.';
+
+	/// en: 'Verification code'
+	String get twoFactorCodeLabel => 'Verification code';
+
+	/// en: 'Verify'
+	String get twoFactorVerify => 'Verify';
 
 	/// en: 'Signs in with GOG's official OAuth flow. Only a refresh token is stored; no password is saved.'
 	String get gogOAuthHelp => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.';
@@ -1068,6 +1089,8 @@ extension on Translations {
 			'common.downloadSteamSessionRequired' => 'Steam depot session expired or not signed in. Run the one-time QR sign-in on the server.',
 			'common.downloadSteamAppUnavailable' => 'Steam app is unavailable for this account or selected operating system.',
 			'common.downloadStoreSessionExpired' => 'Store sign-in expired or was rejected. Reconnect this account in Stores.',
+			'common.downloadTwoFactorInvalid' => 'Verification code was rejected. Check the code and try again.',
+			'common.downloadTwoFactorExpired' => 'Verification expired or reached the attempt limit. Start sign-in again.',
 			'common.downloadDlsiteChallengeRequired' => 'DLsite requested a browser verification challenge. Automatic sign-in is paused until the challenge clears.',
 			'common.downloadContentDenied' => 'Blocked by this server\'s content policy.',
 			'common.downloadQuotaExceeded' => 'Download exceeded the configured file or size limit.',
@@ -1145,6 +1168,11 @@ extension on Translations {
 			'extensions.dlsiteLoginIdLabel' => 'DLsite login ID',
 			'extensions.storePasswordLabel' => 'Password',
 			'extensions.storeLoginHelp' => 'Stored encrypted on the server to automatically refresh your session when it expires.',
+			'extensions.jastLoginHelp' => 'Signs in with your JAST Store account. If two-factor authentication is enabled, you will be asked for an email verification code next. Only a refresh token is stored when JAST provides one.',
+			'extensions.twoFactorTitle' => ({required Object store}) => 'Verify ${store} sign-in',
+			'extensions.twoFactorEmailHelp' => 'Enter the verification code sent to your email address.',
+			'extensions.twoFactorCodeLabel' => 'Verification code',
+			'extensions.twoFactorVerify' => 'Verify',
 			'extensions.gogOAuthHelp' => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.',
 			'extensions.itchOAuthHelp' => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.',
 			'extensions.itchApiKeyHelp' => 'Use a permanent API key (profile:owned, game:view:uploads).',
