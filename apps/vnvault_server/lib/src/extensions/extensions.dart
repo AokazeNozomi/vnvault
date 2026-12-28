@@ -390,8 +390,10 @@ class Extensions {
       throw ExtensionReviewChanged();
     }
     var enabled = true;
+    String? oldApproval;
     if (await file.exists()) {
       final old = await _load(id);
+      oldApproval = old['approval'] as String?;
       final oldReview = await _secrets.reviewInstallation(
         old,
         accountsDigest: await _accounts.digest(id),
@@ -418,6 +420,9 @@ class Extensions {
       'source': source,
       'enabled': enabled,
     });
+    if (oldApproval != null && oldApproval != metadata['approval']) {
+      await _catalogCache.clearAll(id);
+    }
   });
 
   // Check the normalized manifest while the per-extension lock is held.

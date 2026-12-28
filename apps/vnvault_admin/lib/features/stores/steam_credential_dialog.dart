@@ -5,6 +5,8 @@ import 'package:vnvault_client/validation.dart';
 
 import '../../core/extension_models.dart';
 import '../../core/translations.g.dart';
+import '../extensions/credential_guide.dart';
+import '../extensions/credential_text.dart';
 import 'store_account_fields.dart';
 import 'store_credential_dialog.dart';
 
@@ -245,6 +247,8 @@ class _SteamHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(description),
+        const SizedBox(height: 12),
+        CredentialGuideCard(steamCredentialGuide()),
         const SizedBox(height: 12),
         Text(text.steamHelp),
         const SizedBox(height: 6),

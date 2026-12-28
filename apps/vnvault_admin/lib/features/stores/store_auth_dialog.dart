@@ -8,6 +8,8 @@ import 'package:vnvault_client/validation.dart';
 import '../../core/extension_models.dart';
 import '../../core/translations.g.dart';
 import '../../ui/error_reason.dart';
+import '../../ui/external_links.dart';
+import '../extensions/credential_guide.dart';
 import '../extensions/credential_text.dart';
 import 'store_account_fields.dart';
 import 'store_credential_dialog.dart';
@@ -228,6 +230,7 @@ class _StoreAuthDialogState extends ConsumerState<_StoreAuthDialog> {
     final itchHelp = widget.extension.oauthAvailable == true
         ? text.itchOAuthHelp
         : text.itchApiKeyHelp;
+    final guide = extensionCredentialGuide(widget.extension);
     return switch (_tab) {
       StoreAuthTab.oauth => _OAuthSection(
         helpText: isGog ? text.gogOAuthHelp : itchHelp,
@@ -238,6 +241,10 @@ class _StoreAuthDialogState extends ConsumerState<_StoreAuthDialog> {
         codeController: _oauthCodeController,
         onStart: _startOAuth,
         onCopyUrl: _copyOAuthUrl,
+        onOpenUrl: (url) {
+          final uri = Uri.tryParse(url);
+          if (uri != null) openExternalHttpsUrl(ref, uri);
+        },
       ),
       StoreAuthTab.login => _LoginSection(
         isJast: isJast,
@@ -254,6 +261,7 @@ class _StoreAuthDialogState extends ConsumerState<_StoreAuthDialog> {
       StoreAuthTab.apiKey => _SecretFieldSection(
         fieldKey: const ValueKey('store-auth-credential'),
         label: extensionCredentialLabel(widget.extension),
+        guide: guide,
         helpText: isItch ? itchHelp : null,
         controller: _apiKeyController,
         autofocus: !widget.showAccountFields,
@@ -261,6 +269,7 @@ class _StoreAuthDialogState extends ConsumerState<_StoreAuthDialog> {
       StoreAuthTab.rawToken => _SecretFieldSection(
         fieldKey: const ValueKey('store-auth-credential'),
         label: extensionCredentialLabel(widget.extension),
+        guide: guide,
         helpText: isItch ? itchHelp : null,
         controller: _rawTokenController,
         autofocus: !widget.showAccountFields,
@@ -338,6 +347,7 @@ class _OAuthSection extends StatelessWidget {
     required this.codeController,
     required this.onStart,
     required this.onCopyUrl,
+    required this.onOpenUrl,
   });
 
   final String helpText;
@@ -348,6 +358,7 @@ class _OAuthSection extends StatelessWidget {
   final TextEditingController codeController;
   final VoidCallback onStart;
   final ValueChanged<String> onCopyUrl;
+  final ValueChanged<String> onOpenUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -383,14 +394,23 @@ class _OAuthSection extends StatelessWidget {
             key: const ValueKey('store-auth-oauth-url'),
           ),
           const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const ValueKey('store-auth-oauth-copy'),
-              onPressed: () => onCopyUrl(current.authorizeUrl),
-              icon: const Icon(Icons.copy),
-              label: Text(copied ? text.oauthCopied : text.oauthCopyUrl),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('store-auth-oauth-open'),
+                onPressed: () => onOpenUrl(current.authorizeUrl),
+                icon: const Icon(Icons.open_in_new),
+                label: Text(text.oauthOpenUrl),
+              ),
+              TextButton.icon(
+                key: const ValueKey('store-auth-oauth-copy'),
+                onPressed: () => onCopyUrl(current.authorizeUrl),
+                icon: const Icon(Icons.copy),
+                label: Text(copied ? text.oauthCopied : text.oauthCopyUrl),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           TextFormField(
@@ -473,6 +493,7 @@ class _SecretFieldSection extends StatelessWidget {
     required this.label,
     required this.controller,
     required this.autofocus,
+    this.guide,
     this.helpText,
   });
 
@@ -480,13 +501,20 @@ class _SecretFieldSection extends StatelessWidget {
   final String label;
   final TextEditingController controller;
   final bool autofocus;
+  final CredentialGuide? guide;
   final String? helpText;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (helpText != null) ...[Text(helpText!), const SizedBox(height: 12)],
+      if (guide != null) ...[
+        CredentialGuideCard(guide!),
+        const SizedBox(height: 12),
+      ] else if (helpText != null) ...[
+        Text(helpText!),
+        const SizedBox(height: 12),
+      ],
       TextFormField(
         key: fieldKey,
         controller: controller,

@@ -49,6 +49,7 @@ Future<String?> prompt(
   int lines = 1,
   String? hint,
   String? description,
+  Widget? help,
   String? Function(String text)? validate,
 }) async {
   var value = initial ?? '';
@@ -73,8 +74,14 @@ Future<String?> prompt(
               children: [
                 if (description != null) ...[
                   Text(description),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 12),
                 ],
+                if (help != null) ...[
+                  help,
+                  const SizedBox(height: 12),
+                ],
+                if (description != null && help == null)
+                  const SizedBox(height: 8),
                 TextFormField(
                   initialValue: value,
                   autofocus: true,

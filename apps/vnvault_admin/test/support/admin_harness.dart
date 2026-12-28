@@ -10,6 +10,7 @@ import 'package:vnvault_admin/app/admin_app.dart';
 import 'package:vnvault_admin/core/json.dart';
 import 'package:vnvault_admin/features/auth/admin_client.dart';
 import 'package:vnvault_admin/features/auth/auth_controller.dart';
+import 'package:vnvault_admin/ui/external_links.dart';
 
 import 'cover_test_helpers.dart';
 
@@ -29,6 +30,7 @@ class Harness {
   String mode;
   final requests = <http.Request>[];
   final redirects = <Uri>[];
+  final openedUrls = <Uri>[];
   Json? issued;
   bool enabled = true;
   bool installed = true;
@@ -39,6 +41,7 @@ class Harness {
   bool? steamDepotAvailable;
   List<Map<String, Object?>>? storeAccounts;
   bool catalogOnly = false;
+  bool unsyncedCatalog = false;
   bool linkedPurchases = false;
   bool available = true;
   bool includeSessions = false;
@@ -415,6 +418,17 @@ class Harness {
             ],
           });
         }
+        if (params['operation'] == 'cached' && unsyncedCatalog) {
+          return rpc({
+            'items': <Json>[],
+            'more': false,
+            'syncedAt': '',
+            'snapshot': '',
+          });
+        }
+        if (params['operation'] == 'refresh' && unsyncedCatalog) {
+          unsyncedCatalog = false;
+        }
         final first = input['page'] == 1;
         return rpc({
           'items': [
@@ -543,7 +557,10 @@ class Harness {
     await tester.pumpWidget(
       ProviderScope(
         retry: (_, _) => null,
-        overrides: [adminClientProvider.overrideWithValue(api)],
+        overrides: [
+          adminClientProvider.overrideWithValue(api),
+          externalUrlOpenerProvider.overrideWithValue(openedUrls.add),
+        ],
         child: AdminApp(navigate: redirects.add),
       ),
     );

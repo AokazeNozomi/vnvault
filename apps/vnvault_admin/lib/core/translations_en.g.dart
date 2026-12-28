@@ -326,6 +326,15 @@ class Translations$extensions$en {
 	/// en: 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.'
 	String get steamHelp => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.';
 
+	/// en: 'Find your 17-digit SteamID64 on Steam Account Details, then register a Steam Web API key (any domain label works).'
+	String get steamApiKeyHelp => 'Find your 17-digit SteamID64 on Steam Account Details, then register a Steam Web API key (any domain label works).';
+
+	/// en: 'Get Steam Web API key'
+	String get steamApiKeyLink => 'Get Steam Web API key';
+
+	/// en: 'Find SteamID64'
+	String get steamAccountDetailsLink => 'Find SteamID64';
+
 	/// en: 'Server session directory · $path'
 	String steamSessionPath({required Object path}) => 'Server session directory · ${path}';
 
@@ -395,6 +404,30 @@ class Translations$extensions$en {
 	/// en: 'VNDB API token'
 	String get vndbCredentialLabel => 'VNDB API token';
 
+	/// en: 'Optional — public search, details, and tag dumps work without a token. To authenticate requests, sign in to VNDB, open My Profile → Applications, and create an API token.'
+	String get vndbCredentialHelp => 'Optional — public search, details, and tag dumps work without a token. To authenticate requests, sign in to VNDB, open My Profile → Applications, and create an API token.';
+
+	/// en: 'Create VNDB API token'
+	String get vndbApiTokensLink => 'Create VNDB API token';
+
+	/// en: 'SteamGridDB API key'
+	String get steamGridDbCredentialLabel => 'SteamGridDB API key';
+
+	/// en: 'Sign in to SteamGridDB, open Preferences → API, and generate an API key for cover lookups.'
+	String get steamGridDbCredentialHelp => 'Sign in to SteamGridDB, open Preferences → API, and generate an API key for cover lookups.';
+
+	/// en: 'Open SteamGridDB API settings'
+	String get steamGridDbApiKeyLink => 'Open SteamGridDB API settings';
+
+	/// en: 'Paste a JSON array of authorized game records (required fields: id and gamename).'
+	String get erogamescapeExportHelp => 'Paste a JSON array of authorized game records (required fields: id and gamename).';
+
+	/// en: 'View ErogameScape table fields'
+	String get erogamescapeSchemaLink => 'View ErogameScape table fields';
+
+	/// en: 'Create itch.io API key'
+	String get itchApiKeysLink => 'Create itch.io API key';
+
 	/// en: 'API key or purchase JSON'
 	String get itchGogCredentialLabel => 'API key or purchase JSON';
 
@@ -427,6 +460,9 @@ class Translations$extensions$en {
 
 	/// en: 'Copy link'
 	String get oauthCopyUrl => 'Copy link';
+
+	/// en: 'Open link'
+	String get oauthOpenUrl => 'Open link';
 
 	/// en: 'Sign-in URL copied.'
 	String get oauthCopied => 'Sign-in URL copied.';
@@ -482,11 +518,11 @@ class Translations$extensions$en {
 	/// en: 'Signs in with GOG's official OAuth flow. Only a refresh token is stored; no password is saved.'
 	String get gogOAuthHelp => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.';
 
-	/// en: 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.'
-	String get itchOAuthHelp => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.';
+	/// en: 'Use a permanent API key from Account Settings → Developer → API keys (profile:owned, game:view:uploads), or official OAuth2 PKCE sign-in.'
+	String get itchOAuthHelp => 'Use a permanent API key from Account Settings → Developer → API keys (profile:owned, game:view:uploads), or official OAuth2 PKCE sign-in.';
 
-	/// en: 'Use a permanent API key (profile:owned, game:view:uploads).'
-	String get itchApiKeyHelp => 'Use a permanent API key (profile:owned, game:view:uploads).';
+	/// en: 'Create a permanent API key under Account Settings → Developer → API keys (profile:owned, game:view:uploads).'
+	String get itchApiKeyHelp => 'Create a permanent API key under Account Settings → Developer → API keys (profile:owned, game:view:uploads).';
 
 	/// en: 'Import metadata'
 	String get importMetadata => 'Import metadata';
@@ -944,6 +980,9 @@ class Translations$stores$en {
 	/// en: 'No purchases on this page. Sync to refresh the catalog.'
 	String get noPurchases => 'No purchases on this page. Sync to refresh the catalog.';
 
+	/// en: 'Catalog has not been synced yet. Sync to load your owned games.'
+	String get notSyncedYet => 'Catalog has not been synced yet. Sync to load your owned games.';
+
 	/// en: 'Catalog only'
 	String get catalogOnly => 'Catalog only';
 
@@ -1146,6 +1185,9 @@ extension on Translations {
 			'extensions.metadataExport' => 'Metadata export (JSON)',
 			'extensions.purchaseExport' => 'Purchase export (JSON)',
 			'extensions.steamHelp' => 'Add a Steam login username to enable DepotDownloader transfers. Never enter a Steam password; sign in once on the server with QR.',
+			'extensions.steamApiKeyHelp' => 'Find your 17-digit SteamID64 on Steam Account Details, then register a Steam Web API key (any domain label works).',
+			'extensions.steamApiKeyLink' => 'Get Steam Web API key',
+			'extensions.steamAccountDetailsLink' => 'Find SteamID64',
 			'extensions.steamSessionPath' => ({required Object path}) => 'Server session directory · ${path}',
 			'extensions.steamKeepCredentialsHelp' => 'Leave SteamID64 and Web API key blank to keep the saved credentials while updating username, OS, or private App IDs.',
 			'extensions.steamCredentialsPairRequired' => 'Enter both SteamID64 and Web API key, or leave both blank to keep existing values.',
@@ -1169,6 +1211,14 @@ extension on Translations {
 			'extensions.removeAccount' => 'Remove account',
 			'extensions.removeAccountPrompt' => ({required Object account, required Object id, required Object description}) => 'Remove account ${account} from ${id}? This deletes its saved credential, cached purchases, and any isolated Steam session directory.\n\n${description}',
 			'extensions.vndbCredentialLabel' => 'VNDB API token',
+			'extensions.vndbCredentialHelp' => 'Optional — public search, details, and tag dumps work without a token. To authenticate requests, sign in to VNDB, open My Profile → Applications, and create an API token.',
+			'extensions.vndbApiTokensLink' => 'Create VNDB API token',
+			'extensions.steamGridDbCredentialLabel' => 'SteamGridDB API key',
+			'extensions.steamGridDbCredentialHelp' => 'Sign in to SteamGridDB, open Preferences → API, and generate an API key for cover lookups.',
+			'extensions.steamGridDbApiKeyLink' => 'Open SteamGridDB API settings',
+			'extensions.erogamescapeExportHelp' => 'Paste a JSON array of authorized game records (required fields: id and gamename).',
+			'extensions.erogamescapeSchemaLink' => 'View ErogameScape table fields',
+			'extensions.itchApiKeysLink' => 'Create itch.io API key',
 			'extensions.itchGogCredentialLabel' => 'API key or purchase JSON',
 			'extensions.bearerCredentialLabel' => 'Bearer token',
 			'extensions.authMethodOAuth' => 'OAuth sign-in',
@@ -1180,6 +1230,7 @@ extension on Translations {
 			'extensions.oauthStartFailed' => 'Could not start OAuth sign-in. Check server configuration.',
 			'extensions.oauthInstructions' => 'Open the sign-in URL in your browser, approve access, then paste the authorization code (or full redirect URL) below.',
 			'extensions.oauthCopyUrl' => 'Copy link',
+			'extensions.oauthOpenUrl' => 'Open link',
 			'extensions.oauthCopied' => 'Sign-in URL copied.',
 			'extensions.oauthCodeLabel' => 'Authorization code or redirect URL',
 			'extensions.jastEmailLabel' => 'JAST Store email',
@@ -1198,8 +1249,8 @@ extension on Translations {
 			'extensions.magicLinkConfirm' => 'I\'ve approved the link',
 			'extensions.magicLinkPending' => 'Waiting for approval. Open the email link, confirm the pairing number, then try again.',
 			'extensions.gogOAuthHelp' => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.',
-			'extensions.itchOAuthHelp' => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.',
-			'extensions.itchApiKeyHelp' => 'Use a permanent API key (profile:owned, game:view:uploads).',
+			'extensions.itchOAuthHelp' => 'Use a permanent API key from Account Settings → Developer → API keys (profile:owned, game:view:uploads), or official OAuth2 PKCE sign-in.',
+			'extensions.itchApiKeyHelp' => 'Create a permanent API key under Account Settings → Developer → API keys (profile:owned, game:view:uploads).',
 			'extensions.importMetadata' => 'Import metadata',
 			'extensions.replaceMetadata' => 'Replace metadata',
 			'extensions.importPurchases' => 'Import purchases',
@@ -1337,6 +1388,7 @@ extension on Translations {
 			'stores.ownedGames' => 'Owned games',
 			'stores.lastSync' => ({required Object time}) => 'Last sync · ${time}',
 			'stores.noPurchases' => 'No purchases on this page. Sync to refresh the catalog.',
+			'stores.notSyncedYet' => 'Catalog has not been synced yet. Sync to load your owned games.',
 			'stores.catalogOnly' => 'Catalog only',
 			'stores.idCatalogOnly' => ({required Object id}) => '${id} · Catalog only',
 			'stores.steamDepotUnavailable' => 'Server DepotDownloader is not configured',

@@ -1642,4 +1642,141 @@ void main() {
       expect(server.storeAccounts, hasLength(2));
     },
   );
+
+  testWidgets(
+    'Steam, itch.io, and GOG OAuth dialogs expose setup instructions and open HTTPS links',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..bundledSteam = true
+        ..steamDepotAvailable = false
+        ..available = false
+        ..extraExtensions.addAll([
+          {
+            'id': 'store-itch',
+            'name': 'itch.io',
+            'version': '1.2.0',
+            'repository': 'bundled',
+            'approval': 'a' * 64,
+            'revision': 'd' * 64,
+            'authHost': 'api.itch.io',
+            'authMode': 'apiKeyOrOAuth',
+            'oauthAvailable': false,
+            'enabled': true,
+            'configured': false,
+            'kind': 'store',
+          },
+          {
+            'id': 'store-gog',
+            'name': 'GOG',
+            'version': '1.2.0',
+            'repository': 'bundled',
+            'approval': 'a' * 64,
+            'revision': 'd' * 64,
+            'authHost': 'www.gog.com',
+            'authMode': 'oauthCode',
+            'oauthAvailable': true,
+            'enabled': true,
+            'configured': false,
+            'kind': 'store',
+          },
+        ]);
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      // Steam dialog links.
+      await openDialog(tester, find.text('Connect').at(2));
+      expect(inDialog(find.text(t.extensions.steamApiKeyHelp)), findsOneWidget);
+      await tap(
+        tester,
+        inDialog(
+          find.byKey(
+            const ValueKey('credential-link-https://steamcommunity.com/dev/apikey'),
+          ),
+        ),
+      );
+      await tap(
+        tester,
+        inDialog(
+          find.byKey(
+            const ValueKey(
+              'credential-link-https://store.steampowered.com/account/',
+            ),
+          ),
+        ),
+      );
+      expect(server.openedUrls, [
+        Uri.parse('https://steamcommunity.com/dev/apikey'),
+        Uri.parse('https://store.steampowered.com/account/'),
+      ]);
+      await tap(tester, inDialog(find.text('Cancel')));
+
+      // itch.io API key dialog link.
+      await openDialog(tester, find.text('Connect').at(0));
+      expect(inDialog(find.text(t.extensions.itchApiKeyHelp)), findsOneWidget);
+      expect(inDialog(find.text(t.extensions.itchApiKeysLink)), findsOneWidget);
+      await tap(
+        tester,
+        inDialog(
+          find.byKey(
+            const ValueKey(
+              'credential-link-https://itch.io/user/settings/api-keys',
+            ),
+          ),
+        ),
+      );
+      expect(
+        server.openedUrls.last,
+        Uri.parse('https://itch.io/user/settings/api-keys'),
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+
+      // GOG OAuth open link button.
+      await openDialog(tester, find.text('Connect').at(1));
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-oauth-start'))),
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-oauth-open'))),
+      );
+      expect(
+        server.openedUrls.last,
+        Uri.parse('https://auth.gog.com/auth?client_id=test'),
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+    },
+  );
+
+  testWidgets(
+    'Steam Browse shows unsynced empty state, inline Sync refreshes, and re-clicking Browse reloads',
+    (tester) async {
+      final server = Harness()
+        ..includeStore = true
+        ..bundledSteam = true
+        ..unsyncedCatalog = true;
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      await tap(tester, find.text('Browse'));
+      expect(find.text(t.stores.notSyncedYet), findsOneWidget);
+      expect(find.byKey(const ValueKey('owned-games-sync')), findsOneWidget);
+      expect(find.text(t.stores.noPurchases), findsNothing);
+
+      final cachedCallsBefore = server.requests
+          .where((r) => r.body.contains('"operation":"cached"'))
+          .length;
+      await tap(tester, find.byKey(const ValueKey('owned-games-sync')));
+      expect(find.text('Game 1'), findsOneWidget);
+      expect(find.text(t.stores.notSyncedYet), findsNothing);
+
+      // Re-clicking Browse on the already-selected Steam account refetches.
+      await tap(tester, find.text('Browse'));
+      final cachedCallsAfter = server.requests
+          .where((r) => r.body.contains('"operation":"cached"'))
+          .length;
+      expect(cachedCallsAfter, greaterThan(cachedCallsBefore));
+    },
+  );
 }

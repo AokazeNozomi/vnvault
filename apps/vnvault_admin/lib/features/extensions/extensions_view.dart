@@ -6,6 +6,7 @@ import '../../core/translations.g.dart';
 import '../../ui/admin_chrome.dart';
 import '../../ui/admin_dialogs.dart';
 import '../../ui/error_reason.dart';
+import 'credential_guide.dart';
 import 'credential_text.dart';
 import 'extensions_controller.dart';
 import 'extensions_model.dart';
@@ -197,11 +198,13 @@ class _MetadataCredentialButton extends ConsumerWidget {
             .read(extensionsControllerProvider.notifier)
             .setCredential(extension, '');
       }
+      final guide = extensionCredentialGuide(extension);
       final value = await prompt(
         context,
         text.connectTitle(id: extension.id),
         extensionCredentialLabel(extension),
         description: description,
+        help: guide == null ? null : CredentialGuideCard(guide),
         secret: true,
       );
       if (value == null) return null;

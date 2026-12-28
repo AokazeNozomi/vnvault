@@ -163,4 +163,139 @@ void main() {
       expect(find.text('Update'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'bundled extension dialogs show instructions and open official HTTPS links',
+    (tester) async {
+      final server = Harness()
+        ..installed = false
+        ..includeMetadataExport = true
+        ..available = false
+        ..extraExtensions.addAll([
+          {
+            'id': 'metadata-vndb',
+            'name': 'VNDB',
+            'version': '1.1.0',
+            'repository': 'bundled',
+            'approval': 'a' * 64,
+            'revision': 'd' * 64,
+            'authHost': 'api.vndb.org',
+            'enabled': true,
+            'configured': false,
+            'kind': 'metadata',
+          },
+          {
+            'id': 'metadata-steamgriddb',
+            'name': 'SteamGridDB',
+            'version': '1.0.0',
+            'repository': 'bundled',
+            'approval': 'a' * 64,
+            'revision': 'd' * 64,
+            'authHost': 'www.steamgriddb.com',
+            'enabled': true,
+            'configured': false,
+            'kind': 'metadata',
+          },
+        ]);
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Extensions'));
+
+      // Bundled VNDB.
+      await openDialog(tester, find.text('Connect').first);
+      expect(inDialog(find.text(t.extensions.vndbCredentialHelp)), findsOneWidget);
+      expect(inDialog(find.text('https://vndb.org/u/tokens')), findsOneWidget);
+      await tap(
+        tester,
+        inDialog(
+          find.byKey(const ValueKey('credential-link-https://vndb.org/u/tokens')),
+        ),
+      );
+      expect(server.openedUrls.last, Uri.parse('https://vndb.org/u/tokens'));
+      await tap(tester, inDialog(find.text('Cancel')));
+
+      // Bundled SteamGridDB.
+      await openDialog(tester, find.text('Connect').last);
+      expect(
+        inDialog(find.text(t.extensions.steamGridDbCredentialLabel)),
+        findsOneWidget,
+      );
+      expect(
+        inDialog(find.text(t.extensions.steamGridDbCredentialHelp)),
+        findsOneWidget,
+      );
+      await tap(
+        tester,
+        inDialog(
+          find.byKey(
+            const ValueKey(
+              'credential-link-https://www.steamgriddb.com/profile/preferences/api',
+            ),
+          ),
+        ),
+      );
+      expect(
+        server.openedUrls.last,
+        Uri.parse('https://www.steamgriddb.com/profile/preferences/api'),
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+
+      // Bundled ErogameScape.
+      await openDialog(tester, find.text('Import metadata'));
+      expect(
+        inDialog(find.text(t.extensions.erogamescapeExportHelp)),
+        findsOneWidget,
+      );
+      await tap(
+        tester,
+        inDialog(
+          find.byKey(
+            const ValueKey(
+              'credential-link-https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_tablelist.php',
+            ),
+          ),
+        ),
+      );
+      expect(
+        server.openedUrls.last,
+        Uri.parse(
+          'https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_tablelist.php',
+        ),
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+    },
+  );
+
+  testWidgets(
+    'non-bundled extension with matching ID does not show bundled credential guide',
+    (tester) async {
+      final server = Harness()
+        ..installed = false
+        ..extraExtensions.add({
+          'id': 'metadata-vndb',
+          'name': 'Custom VNDB',
+          'version': '1.0.0',
+          'repository': 'https://third.example/index.json',
+          'approval': 'a' * 64,
+          'revision': 'd' * 64,
+          'authHost': 'api.vndb.org',
+          'enabled': true,
+          'configured': false,
+          'kind': 'metadata',
+        });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Extensions'));
+      await openDialog(tester, find.text('Connect'));
+      expect(inDialog(find.text(t.extensions.vndbCredentialHelp)), findsNothing);
+      expect(
+        inDialog(
+          find.byKey(const ValueKey('credential-link-https://vndb.org/u/tokens')),
+        ),
+        findsNothing,
+      );
+      expect(
+        inDialog(find.text(t.extensions.bearerCredentialLabel)),
+        findsOneWidget,
+      );
+    },
+  );
 }

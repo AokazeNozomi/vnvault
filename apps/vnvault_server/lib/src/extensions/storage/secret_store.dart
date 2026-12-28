@@ -112,20 +112,32 @@ class ExtensionSecretStore {
     'generation': randomBase64UrlToken(24, false),
   });
 
-  /// Reads and decrypts an AES-256-GCM envelope using [aad].
-  Future<String?> readSealed(File file, {required List<int> aad}) async {
+  /// Reads and decrypts an AES-256-GCM envelope using [aad], returning both
+  /// the decoded plaintext and raw concatenated ciphertext bytes.
+  Future<({String plaintext, List<int> sealed})?> readSealedWithBytes(
+    File file, {
+    required List<int> aad,
+  }) async {
     if (!await file.exists()) return null;
     if (secretKey == null) throw StateError('No secret key');
     final encrypted = jsonDecode(await file.readAsString()) as Json;
+    final sealed = base64Decode(encrypted['value'] as String);
     final box = SecretBox.fromConcatenation(
-      base64Decode(encrypted['value'] as String),
+      sealed,
       nonceLength: 12,
       macLength: 16,
     );
-    return utf8.decode(
-      await cipher.decrypt(box, secretKey: secretKey!, aad: aad),
+    return (
+      plaintext: utf8.decode(
+        await cipher.decrypt(box, secretKey: secretKey!, aad: aad),
+      ),
+      sealed: sealed,
     );
   }
+
+  /// Reads and decrypts an AES-256-GCM envelope using [aad].
+  Future<String?> readSealed(File file, {required List<int> aad}) async =>
+      (await readSealedWithBytes(file, aad: aad))?.plaintext;
 
   /// Encrypts [plaintext] with AES-256-GCM bound to [aad] and writes it
   /// atomically to [file], returning the raw concatenated ciphertext bytes.

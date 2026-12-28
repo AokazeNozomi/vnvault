@@ -1621,4 +1621,175 @@ void main() {
       expect(await manifestFile.readAsString(), manifestBefore);
     });
   });
+
+  test(
+    'StoreCatalogCache returns empty unsynced catalog for missing or stale caches while download stays fail-closed',
+    () async {
+      final extTemp = testFolder('vnv-cache-stale-');
+      final secretKey = SecretKey(List<int>.generate(32, (i) => i + 1));
+      final secrets = ExtensionSecretStore(root: extTemp, secretKey: secretKey);
+      final cache = StoreCatalogCache(secrets: secrets, standardOnly: true);
+      final data = <String, dynamic>{
+        'id': 'store-steam',
+        'kind': 'store',
+        'repository': 'bundled',
+        'authHost': 'api.steampowered.com',
+        'hosts': ['api.steampowered.com', 'store.steampowered.com'],
+        'enabled': true,
+        'approval': 'a' * 64,
+      };
+      await secrets.writeCredential(data, '76561198000000001:key1');
+
+      // 1. Missing .purchases file -> empty catalog on browse, StateError on download.
+      expect(
+        await cache.loadOrRefresh(
+          data,
+          false,
+          1,
+          run: (_, _) async => fail('Should not run sync'),
+        ),
+        {'items': <Json>[], 'more': false, 'syncedAt': '', 'snapshot': ''},
+      );
+      await expectLater(
+        cache.loadOrRefresh(
+          data,
+          false,
+          1,
+          requireProduct: '70',
+          run: (_, _) async => {},
+        ),
+        throwsStateError,
+      );
+
+      // Seed a valid snapshot under approval='a'*64 and standardOnly=true.
+      final seeded = await cache.loadOrRefresh(
+        data,
+        true,
+        1,
+        run: (_, _) async => {
+          'items': [
+            {'id': '70', 'title': 'Half-Life', 'isAdult': false},
+          ],
+          'more': false,
+        },
+      );
+      expect(seeded['items'], hasLength(1));
+      final cacheFile = secrets.purchasesFile('store-steam');
+      expect(await cacheFile.exists(), isTrue);
+
+      // 2a. Approval digest changed -> download stays fail-closed; browse clears and returns empty.
+      final upgraded = {...data, 'approval': 'b' * 64};
+      await expectLater(
+        cache.loadOrRefresh(
+          upgraded,
+          false,
+          1,
+          requireProduct: '70',
+          run: (_, _) async => {},
+        ),
+        throwsStateError,
+      );
+      expect(await cacheFile.exists(), isTrue);
+      expect(
+        await cache.loadOrRefresh(
+          upgraded,
+          false,
+          1,
+          run: (_, _) async => fail('Should not run sync'),
+        ),
+        {'items': <Json>[], 'more': false, 'syncedAt': '', 'snapshot': ''},
+      );
+      expect(await cacheFile.exists(), isFalse);
+
+      // 2b. Policy (standardOnly) changed -> download stays fail-closed; browse clears and returns empty.
+      await cache.loadOrRefresh(
+        data,
+        true,
+        1,
+        run: (_, _) async => {
+          'items': [
+            {'id': '70', 'title': 'Half-Life', 'isAdult': false},
+          ],
+          'more': false,
+        },
+      );
+      final unrestricted = StoreCatalogCache(
+        secrets: secrets,
+        standardOnly: false,
+      );
+      await expectLater(
+        unrestricted.loadOrRefresh(
+          data,
+          false,
+          1,
+          requireProduct: '70',
+          run: (_, _) async => {},
+        ),
+        throwsStateError,
+      );
+      expect(await cacheFile.exists(), isTrue);
+      expect(
+        await unrestricted.loadOrRefresh(
+          data,
+          false,
+          1,
+          run: (_, _) async => fail('Should not run sync'),
+        ),
+        {'items': <Json>[], 'more': false, 'syncedAt': '', 'snapshot': ''},
+      );
+      expect(await cacheFile.exists(), isFalse);
+
+      // 3. Extensions.install clears default and secondary .purchases on approval change.
+      final bundledDir = testFolder('vnv-bundled-upgrade-');
+      final sourcesDir = Directory(p.join(bundledDir.path, 'sources'));
+      await sourcesDir.create(recursive: true);
+      Future<void> writeBundled(String version, String source) async {
+        final srcFile = File(p.join(sourcesDir.path, 'store-steam.js'));
+        await srcFile.writeAsString(source);
+        final digest = sha256.convert(utf8.encode(source)).toString();
+        await File(p.join(bundledDir.path, 'index.json')).writeAsString(
+          jsonEncode({
+            'schema': 1,
+            'extensions': [
+              {
+                'id': 'store-steam',
+                'kind': 'store',
+                'name': 'Steam',
+                'version': version,
+                'hosts': ['api.steampowered.com', 'store.steampowered.com'],
+                'authHost': 'api.steampowered.com',
+                'isAdult': false,
+                'sha256': digest,
+              },
+            ],
+          }),
+        );
+      }
+
+      await writeBundled('1.0.0', '() => ({items:[],more:false})');
+      final installRoot = testFolder('vnv-install-upgrade-');
+      final installSecrets = ExtensionSecretStore(
+        root: installRoot,
+        secretKey: secretKey,
+      );
+      final manager = Extensions(
+        root: installRoot,
+        bundled: bundledDir,
+        worker: ExtensionWorker(''),
+        secretKey: secretKey,
+      );
+      await manager.install('bundled', 'store-steam');
+      final defaultCache = installSecrets.purchasesFile('store-steam');
+      final altCache = installSecrets.purchasesFile(
+        'store-steam',
+        accountId: 'alt',
+      );
+      await defaultCache.writeAsString('{"value":"stale-default"}');
+      await altCache.writeAsString('{"value":"stale-alt"}');
+      await writeBundled('1.0.1', '() => ({items:[],more:false,v:2})');
+      await manager.install('bundled', 'store-steam');
+      expect(await defaultCache.exists(), isFalse);
+      expect(await altCache.exists(), isFalse);
+    },
+  );
 }

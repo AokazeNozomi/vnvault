@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:vnvault_client/validation.dart';
 
 import '../domain/store_policy.dart';
@@ -29,6 +31,13 @@ class StoreCatalogCache {
 
   Future<bool> exists(String id, {String accountId = defaultStoreAccountId}) =>
       secrets.purchasesFile(id, accountId: accountId).exists();
+
+  Json _emptyCatalog() => <String, dynamic>{
+    'items': <Json>[],
+    'more': false,
+    'syncedAt': '',
+    'snapshot': '',
+  };
 
   // Bind each cache to a specific provider, account, package, and policy.
   // Never publish a partial sync or serve a snapshot for revoked credentials.
@@ -110,13 +119,44 @@ class StoreCatalogCache {
         aad: context,
       );
     } else {
-      final value = jsonDecode(await cache.readAsString()) as Json;
-      sealed = base64Decode(value['value'] as String);
-      final plaintext = await secrets.readSealed(cache, aad: context);
-      if (plaintext == null) {
-        throw StateError('Store unavailable');
+      final ({String plaintext, List<int> sealed})? loaded;
+      final Json decoded;
+      try {
+        loaded = await secrets.readSealedWithBytes(cache, aad: context);
+        if (loaded == null) {
+          if (requireProduct != null) {
+            throw StateError('Store unavailable');
+          }
+          return _emptyCatalog();
+        }
+        decoded = jsonDecode(loaded.plaintext) as Json;
+      } on SecretBoxAuthenticationError {
+        if (requireProduct != null) {
+          throw StateError('Store unavailable');
+        }
+        await clear(id, accountId: accountId);
+        return _emptyCatalog();
+      } on FormatException {
+        if (requireProduct != null) {
+          throw StateError('Store unavailable');
+        }
+        await clear(id, accountId: accountId);
+        return _emptyCatalog();
+      } on FileSystemException {
+        if (requireProduct != null) {
+          throw StateError('Store unavailable');
+        }
+        await clear(id, accountId: accountId);
+        return _emptyCatalog();
+      } on TypeError {
+        if (requireProduct != null) {
+          throw StateError('Store unavailable');
+        }
+        await clear(id, accountId: accountId);
+        return _emptyCatalog();
       }
-      catalog = jsonDecode(plaintext) as Json;
+      sealed = loaded.sealed;
+      catalog = decoded;
     }
     final rows = catalog['items'] as List<dynamic>;
     final selected = requireProduct == null

@@ -70,13 +70,32 @@ class StoreView extends ConsumerStatefulWidget {
 }
 
 class _StoreViewState extends ConsumerState<StoreView> {
+  final _ownedGamesKey = GlobalKey();
   _SelectedAccount? selected;
   int page = 1;
 
   void _selectAccount(String storeId, String accountId) {
+    final same =
+        selected != null &&
+        selected!.storeId == storeId &&
+        selected!.accountId == accountId;
     setState(() {
       selected = (storeId: storeId, accountId: accountId);
       page = 1;
+    });
+    if (same) {
+      ref.invalidate(storeProvider(storeId, accountId, 1));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _ownedGamesKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+      }
     });
   }
 
@@ -159,6 +178,9 @@ class _StoreViewState extends ConsumerState<StoreView> {
                 for (final store in stores)
                   _StoreAccountSection(
                     store: store,
+                    selectedAccountId: current?.storeId == store.id
+                        ? current?.accountId
+                        : null,
                     onAddAccount: () => _prepareAddAccount(store),
                     onSync: (accountId) => _sync(store.id, accountId),
                     onBrowse: (accountId) =>
@@ -170,10 +192,12 @@ class _StoreViewState extends ConsumerState<StoreView> {
             ),
             if (selectionValid)
               _OwnedGamesPane(
+                key: _ownedGamesKey,
                 store: selectedStore,
                 account: selectedAccount,
                 accountId: current.accountId,
                 page: page,
+                onSync: () => _sync(selectedStore.id, current.accountId),
                 onPageChanged: (nextPage) => setState(() => page = nextPage),
               ),
           ],
@@ -186,6 +210,7 @@ class _StoreViewState extends ConsumerState<StoreView> {
 class _StoreAccountSection extends StatelessWidget {
   const _StoreAccountSection({
     required this.store,
+    required this.selectedAccountId,
     required this.onAddAccount,
     required this.onSync,
     required this.onBrowse,
@@ -193,6 +218,7 @@ class _StoreAccountSection extends StatelessWidget {
   });
 
   final InstalledExtension store;
+  final String? selectedAccountId;
   final Future<Future<void> Function()?> Function() onAddAccount;
   final Future<void> Function(String accountId) onSync;
   final ValueChanged<String> onBrowse;
@@ -206,6 +232,7 @@ class _StoreAccountSection extends StatelessWidget {
     Iterable<String> existingAccountIds = const [],
   }) {
     final text = t.stores;
+    final active = selectedAccountId == accountId;
     return [
       StoreCredentialButton(
         store,
@@ -215,10 +242,16 @@ class _StoreAccountSection extends StatelessWidget {
       ),
       if (store.enabled && configured && !invalid) ...[
         ActionButton(text.sync, Icons.sync, () => onSync(accountId)),
-        OutlinedButton(
-          onPressed: () => onBrowse(accountId),
-          child: Text(text.browse),
-        ),
+        if (active)
+          FilledButton.tonal(
+            onPressed: () => onBrowse(accountId),
+            child: Text(text.browse),
+          )
+        else
+          OutlinedButton(
+            onPressed: () => onBrowse(accountId),
+            child: Text(text.browse),
+          ),
       ],
     ];
   }
@@ -288,10 +321,12 @@ class _StoreAccountSection extends StatelessWidget {
 
 class _OwnedGamesPane extends ConsumerWidget {
   const _OwnedGamesPane({
+    super.key,
     required this.store,
     required this.account,
     required this.accountId,
     required this.page,
+    required this.onSync,
     required this.onPageChanged,
   });
 
@@ -299,6 +334,7 @@ class _OwnedGamesPane extends ConsumerWidget {
   final StoreAccountEntry? account;
   final String accountId;
   final int page;
+  final Future<void> Function() onSync;
   final ValueChanged<int> onPageChanged;
 
   Future<void> _uploads(
@@ -429,7 +465,23 @@ class _OwnedGamesPane extends ConsumerWidget {
                       label: Text(text.mirror),
                     ),
                   ),
-                if (items.isEmpty) Text(text.noPurchases),
+                if (result.syncedAt.isEmpty &&
+                    result.snapshot.isEmpty &&
+                    items.isEmpty) ...[
+                  Text(text.notSyncedYet),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActionButton(
+                      text.sync,
+                      Icons.sync,
+                      onSync,
+                      key: const ValueKey('owned-games-sync'),
+                      primary: true,
+                    ),
+                  ),
+                ] else if (items.isEmpty)
+                  Text(text.noPurchases),
                 for (final product in items)
                   RecordRow(
                     product.title,
