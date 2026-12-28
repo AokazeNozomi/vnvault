@@ -111,6 +111,9 @@ class FakeLibraryConnection extends Fake implements LibraryConnection {
   @override
   final Uri origin;
 
+  @override
+  Uri get webOrigin => origin;
+
   final Client? _client;
   @override
   Client get client => _client ?? (throw UnimplementedError('client'));
@@ -121,9 +124,9 @@ class FakeLibraryConnection extends Fake implements LibraryConnection {
       _controlClient ?? _client ?? (throw UnimplementedError('controlClient'));
 
   final ArtworkClient? _artwork;
+  late final ArtworkClient _defaultArtwork = ArtworkClient(serverOrigin: origin);
   @override
-  ArtworkClient get artwork =>
-      _artwork ?? (throw UnimplementedError('artwork'));
+  ArtworkClient get artwork => _artwork ?? _defaultArtwork;
 
   final leases = <String>[];
 

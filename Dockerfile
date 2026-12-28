@@ -18,7 +18,6 @@ RUN test "$(dpkg --print-architecture)" = amd64 && \
 WORKDIR /src
 COPY pubspec.yaml pubspec.lock ./
 COPY apps/vnvault/pubspec.yaml apps/vnvault/
-COPY apps/vnvault_admin/pubspec.yaml apps/vnvault_admin/
 COPY apps/vnvault_server/pubspec.yaml apps/vnvault_server/
 COPY apps/vnvault_host/pubspec.yaml apps/vnvault_host/
 COPY apps/stream_probe/pubspec.yaml apps/stream_probe/
@@ -29,12 +28,14 @@ RUN flutter pub get --enforce-lockfile
 
 FROM sdk AS build
 COPY packages/vnvault_client/lib/ packages/vnvault_client/lib/
+COPY packages/selkies_dart/lib/ packages/selkies_dart/lib/
+COPY packages/gstreamer_flutter/lib/ packages/gstreamer_flutter/lib/
 COPY apps/vnvault_server/ apps/vnvault_server/
 WORKDIR /src/apps/vnvault_server
 RUN dart build cli --target=bin/main.dart -o dist
 WORKDIR /src
-COPY apps/vnvault_admin/ apps/vnvault_admin/
-WORKDIR /src/apps/vnvault_admin
+COPY apps/vnvault/ apps/vnvault/
+WORKDIR /src/apps/vnvault
 RUN flutter build web --release --no-pub --no-web-resources-cdn
 
 FROM compiler AS worker
@@ -62,7 +63,7 @@ LABEL org.opencontainers.image.source="https://github.com/AokazeNozomi/vnvault" 
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl libicu72 xdelta3 7zip innoextract python3 && rm -rf /var/lib/apt/lists/* && \
-    install -d -o 1000 -g 10000 -m 0700 /data /data/extensions /data/inbox /data/steam /scratch
+    install -d -o 1000 -g 10000 -m 0700 /data /data/artwork /data/extensions /data/inbox /data/steam /scratch
 WORKDIR /opt/vnvault
 COPY --from=worker /vnvault-qjs /usr/local/bin/vnvault-qjs
 COPY --from=depot-downloader /tmp/DepotDownloader /usr/local/bin/DepotDownloader
@@ -74,8 +75,9 @@ COPY extensions/sources/ ./extensions/sources/
 COPY apps/vnvault_server/migrations/ ./migrations/
 COPY apps/vnvault_server/config/ ./config/
 COPY --from=build /src/apps/vnvault_server/dist/bundle/ ./
-COPY --from=build /src/apps/vnvault_admin/build/web/ ./web/
+COPY --from=build /src/apps/vnvault/build/web/ ./web/
 ENV ADMIN_ROOT=/opt/vnvault/web LIBRARY_ROOT=/library \
+    ARTWORK_CACHE_DIR=/data/artwork \
     EXTENSION_WORKER=/usr/local/bin/vnvault-qjs \
     EXTENSION_BUNDLED=/opt/vnvault/extensions EXTENSION_ROOT=/data/extensions \
     DEPOT_DOWNLOADER_BIN=/usr/local/bin/DepotDownloader \

@@ -3,7 +3,9 @@ title: Read a library and download files
 description: Use a native Dart client with scoped API access and resume a verified file transfer.
 ---
 
-Create a key with only `library.read` and `library.download`. Keep it in the platform's secret store. Do not send browser cookies or an Origin header alongside a machine credential. Configure the RPC and web endpoints with the URLs exposed by your deployment.
+Create a key with only `library.read` and `library.download` (from **Settings → Server (Admin) → Devices & API Keys** or device pairing). Keep it in the platform's secret store. Do not send browser cookies or an Origin header alongside a machine credential. Configure the RPC and web endpoints with the URLs exposed by your deployment.
+
+Cached provider artwork is served on the web endpoint under `GET /api/v1/artwork/*` with the same authentication and content-policy rules.
 
 ## Select a build
 

@@ -1,6 +1,6 @@
 # Testing Philosophy
 
-VNVault favors a **vertical-slice, integration-first ("Testing Trophy")** approach across `apps/vnvault`, `apps/vnvault_admin`, `apps/vnvault_server`, `apps/vnvault_host`, `apps/stream_probe`, `packages/vnvault_client`, `packages/selkies_dart`, `packages/gstreamer_flutter`, and `extensions/dlsite_worker`.
+VNVault favors a **vertical-slice, integration-first ("Testing Trophy")** approach across `apps/vnvault`, `apps/vnvault_server`, `apps/vnvault_host`, `apps/stream_probe`, `packages/vnvault_client`, `packages/selkies_dart`, `packages/gstreamer_flutter`, and `extensions/dlsite_worker`.
 
 The goal is high-signal tests that catch real regressions at subsystem seams without slowing down refactors or feature work.
 
@@ -25,14 +25,14 @@ The goal is high-signal tests that catch real regressions at subsystem seams wit
 
 | Kind | Location | What belongs here |
 | --- | --- | --- |
-| **Multi-subsystem vertical slices (default)** | `apps/vnvault_server/test/`<br>`apps/vnvault_host/test/`<br>`apps/vnvault/test/`<br>`apps/vnvault_admin/test/` | End-to-end backend flows (extension install/review → QuickJS sandbox → transport → cache → store sync → secret `.session` rotation), host supervision flows, and launcher/admin feature flows over real Riverpod controllers and in-memory Drift databases. |
+| **Multi-subsystem vertical slices (default)** | `apps/vnvault_server/test/`<br>`apps/vnvault_host/test/`<br>`apps/vnvault/test/` | End-to-end backend flows (extension install/review → QuickJS sandbox → transport → cache → store sync → secret `.session` rotation), host supervision flows, and unified app feature flows over real Riverpod controllers and in-memory Drift databases. |
 | **Targeted narrow unit tests (exceptions only)** | `apps/vnvault_server/test/extension_security_test.dart`<br>`packages/vnvault_client/test/`<br>`packages/selkies_dart/test/`<br>`packages/gstreamer_flutter/test/`<br>`extensions/dlsite_worker/test_vnvault_dlsite.py` | Reserved strictly for: (a) adversarial security, SSRF, archive traversal, symlink, AAD binding, and content-policy checks, (b) low-level protocol/codec/binding invariants (WebRTC negotiation teardown, Selkies signaling, save ledger math, multi-part DLsite grouping), and (c) wire schema round-trips. |
 | **Static architecture & policy gates** | `apps/vnvault_server/test/test_policy_test.dart`<br>`tool/check_server.dart`<br>`docs/site/scripts/prepare.mjs` | Temp-folder containment, no hard-coded drive roots, no brittle full-screen feature goldens in app tests, OpenAPI/route parity, and extension index schema + digest validation. |
 | **Live & platform qualification** | `*_live_test.dart`, `tool/check_deployment.dart`, `tool/test-windows-package.ps1`, `tool/test-linux-package.sh`, `tool/test-linux-mount.sh`, `tool/test_playnite.ps1`, `tool/test-prefix.sh` | Opt-in or CI-specific checks for real TLS deployments, packaged desktop bundles, encrypted storage mounts, GStreamer hardware/software decoding, and live store credentials. |
 
 ## Guardrails against friction
 
-- **No full-screen feature goldens:** App tests in `apps/vnvault/test/` and `apps/vnvault_admin/test/` assert behavior, layout overflow freedom, localization, keyboard/controller navigation, and contrast—never OS- and font-version-dependent full-screen PNG snapshots.
+- **No full-screen feature goldens:** App tests in `apps/vnvault/test/` assert behavior, layout overflow freedom, localization, keyboard/controller navigation, and contrast—never OS- and font-version-dependent full-screen PNG snapshots.
 - **Package-local temp folders with LIFO teardown:** Call `testFolder()` (or `suiteFolder()`) before registering database or process `addTearDown` hooks so open handles close before folders are deleted. On Windows, deletion retries briefly on sharing violations.
 - **Parameterized synthetic builders:** Fixture builders (such as `fakeExtensionPackage` and `approvedPurchase` in `apps/vnvault_server/test/support/extension_fixtures.dart`) accept optional overrides with valid defaults so new optional fields never break unrelated tests.
 - **Typed assertions over prose:** Assert on typed failures, HTTP status codes, structured fields, digests, revision stability, and semantic labels rather than exact wording of informational messages.

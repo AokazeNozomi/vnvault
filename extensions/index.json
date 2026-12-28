@@ -52,13 +52,13 @@
       "id": "metadata-steamgriddb",
       "kind": "metadata",
       "name": "SteamGridDB",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "hosts": [
         "www.steamgriddb.com"
       ],
       "authHost": "www.steamgriddb.com",
       "isAdult": false,
-      "sha256": "5766838eb14e49ea09db218e1075e76fb5f702f361f8a278e117800820ad2a75"
+      "sha256": "55596be1708fdf05a7842b3a77273b2e51785aead7117c19c99f79d844ff2c2d"
     },
     {
       "id": "store-itch",

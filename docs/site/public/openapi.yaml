@@ -32,6 +32,9 @@ paths:
                 type: object
                 properties:
                   mode: { type: string, enum: [local, oidc, external] }
+                  providerName: { type: string, nullable: true }
+                  allowLocalFallback: { type: boolean }
+                  hasLocalAccount: { type: boolean }
                   setupRequired: { type: boolean }
                   authenticated: { type: boolean }
                   admin: { type: boolean }
@@ -41,19 +44,22 @@ paths:
   /auth/oidc/login:
     get:
       summary: Bind this browser and start OIDC
+      description: Optional allow-listed pairing query parameters (pair=1, handoff=1, deviceName, codeChallenge, userCode) are preserved across the callback redirect.
       operationId: beginOidc
       responses:
         '303': { description: Redirect to identity provider }
   /auth/oidc/callback:
     get:
       summary: Exchange the authorization code using the bound browser
+      description: Supply state and code on success, or error and state when the identity provider denies sign-in. Always consumes the pending state for the bound browser before redirecting.
       operationId: finishOidc
       parameters:
-        - { name: state, in: query, required: true, schema: { type: string } }
-        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: false, schema: { type: string }, description: 'Required to consume the pending sign-in state (with either code or error)' }
+        - { name: code, in: query, required: false, schema: { type: string }, description: 'Required when error is absent' }
+        - { name: error, in: query, required: false, schema: { type: string }, description: 'Optional identity provider error code; still requires a valid state parameter' }
       responses:
-        '303': { description: Set a session cookie and return to the application }
-        '401': { description: Missing or invalid OIDC binding }
+        '303': { description: 'On success set a session cookie and return to / (or preserved pairing query parameters). On error redirect to /?error=oidc_denied, /?error=oidc_forbidden, or /?error=oidc_failed.' }
+        '401': { description: 'Missing, invalid, expired, or replayed OIDC binding or state' }
   /auth/setup:
     post:
       summary: Create the initial local administrator
@@ -80,7 +86,8 @@ paths:
         default: { $ref: '#/components/responses/Rejected' }
   /auth/password:
     post:
-      summary: Replace the current local password
+      summary: Set or replace the local administrator password
+      description: Available in local mode and when OIDC_ALLOW_LOCAL_FALLBACK=true. Signed-in local accounts supply currentPassword and password; signed-in OIDC administrators supply username and password.
       operationId: password
       security: [{ session: [] }]
       requestBody:
@@ -89,9 +96,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [currentPassword, password]
+              required: [password]
               properties:
-                currentPassword: { type: string, format: password, writeOnly: true }
+                username: { type: string, description: 'Required for oidc: administrators setting a local fallback account' }
+                currentPassword: { type: string, format: password, writeOnly: true, description: 'Required for local: administrators changing their password' }
                 password: { type: string, format: password, writeOnly: true }
       responses:
         '200': { $ref: '#/components/responses/Session' }
@@ -171,6 +179,285 @@ paths:
       responses:
         '200': { description: Key revoked }
         default: { $ref: '#/components/responses/Rejected' }
+  /auth/device/start:
+    post:
+      summary: Start a PKCE S256 device pairing request
+      operationId: startDevicePairing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceName, codeChallenge]
+              properties:
+                deviceName: { type: string, minLength: 1, maxLength: 80 }
+                codeChallenge: { type: string, minLength: 43, maxLength: 43 }
+      responses:
+        '200':
+          description: Pending pairing request details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deviceCode: { type: string }
+                  userCode: { type: string }
+                  verificationUri: { type: string }
+                  expiresIn: { type: integer }
+                  interval: { type: integer }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/device/poll:
+    post:
+      summary: Poll or exchange a verified PKCE device pairing request
+      operationId: pollDevicePairing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [codeVerifier]
+              properties:
+                deviceCode: { type: string }
+                pairingCode: { type: string }
+                codeVerifier: { type: string, minLength: 43, maxLength: 128 }
+      responses:
+        '200':
+          description: Approved device credential minted on single-use consumption
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [approved] }
+                  token: { type: string }
+                  id: { type: string }
+                  user: { type: string }
+                  admin: { type: boolean }
+                  scopes: { type: array, items: { type: string } }
+        '202':
+          description: Pairing is still pending
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [pending] }
+        '403':
+          description: Pairing was denied (JSON body) or disallowed by the current auth policy (empty body)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [denied] }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/device/login:
+    post:
+      summary: Sign in from a native client using username and password when allowed
+      operationId: deviceLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, deviceName]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password, writeOnly: true }
+                deviceName: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        '200':
+          description: Issued device credential
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  id: { type: string }
+                  user: { type: string }
+                  admin: { type: boolean }
+                  scopes: { type: array, items: { type: string } }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/device/authorize:
+    post:
+      summary: Approve or deny a device pairing request or create a 60s handoff code
+      operationId: authorizeDevicePairing
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [userCode, approve]
+                  properties:
+                    userCode: { type: string }
+                    approve: { type: boolean }
+                    handoff: { type: boolean, enum: [false] }
+                - type: object
+                  required: [handoff, deviceName, codeChallenge]
+                  properties:
+                    handoff: { type: boolean, enum: [true] }
+                    deviceName: { type: string, minLength: 1, maxLength: 80 }
+                    codeChallenge: { type: string, minLength: 43, maxLength: 43 }
+      responses:
+        '200':
+          description: Pairing decision recorded or short handoff code issued
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [ok, status]
+                    properties:
+                      ok: { type: boolean }
+                      status: { type: string, enum: [approved, denied] }
+                  - type: object
+                    required: [pairingCode, expiresIn]
+                    properties:
+                      pairingCode: { type: string }
+                      expiresIn: { type: integer }
+        default: { $ref: '#/components/responses/Rejected' }
+  /auth/device/logout:
+    post:
+      summary: Revoke only the caller's own paired device credential
+      description: Accepts and ignores a JSON {} body; Content-Type application/json is required.
+      operationId: deviceLogout
+      security: [{ bearer: [] }, { apiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, example: {} }
+      responses:
+        '200':
+          description: Device credential revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        default: { $ref: '#/components/responses/Rejected' }
+  /api/v1/artwork/entry/{id}/{slot}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - name: slot
+        in: path
+        required: true
+        schema: { type: string, enum: [cover, hero] }
+      - name: If-None-Match
+        in: header
+        description: Quoted SHA-256 ETag from a previous response
+        schema: { type: string }
+    get:
+      summary: Retrieve policy-filtered library artwork
+      description: Requires library.read. Query parameters are forbidden.
+      operationId: getEntryArtwork
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200':
+          description: 'Validated image bytes (PNG, JPEG, or WebP)'
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '304':
+          description: Cached artwork matches If-None-Match
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { description: 'Query parameters or fragment forbidden' }
+        '401': { description: Authentication required }
+        '403': { description: Missing scope }
+        '404': { description: Artwork unavailable or blocked by content policy }
+        '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
+    head:
+      summary: Read library artwork headers
+      description: Requires library.read. Query parameters are forbidden.
+      operationId: inspectEntryArtwork
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200':
+          description: 'Metadata for validated image bytes (PNG, JPEG, or WebP)'
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '304':
+          description: Cached artwork matches If-None-Match
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { description: 'Query parameters or fragment forbidden' }
+        '401': { description: Authentication required }
+        '403': { description: Missing scope }
+        '404': { description: Artwork unavailable or blocked by content policy }
+        '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
+  /api/v1/artwork/steam/{appId}/{kind}:
+    parameters:
+      - name: appId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, enum: [capsule, header] }
+      - name: If-None-Match
+        in: header
+        description: Quoted SHA-256 ETag from a previous response
+        schema: { type: string }
+    get:
+      summary: Proxy Steam capsule or header artwork
+      description: Requires admin scope. Query parameters are forbidden.
+      operationId: getSteamArtwork
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200':
+          description: 'Validated image bytes (PNG, JPEG, or WebP)'
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '304':
+          description: Cached artwork matches If-None-Match
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { description: 'Query parameters or fragment forbidden' }
+        '401': { description: Authentication required }
+        '403': { description: Missing admin scope }
+        '404': { description: Artwork unavailable }
+        '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
+    head:
+      summary: Read Steam artwork headers
+      description: Requires admin scope. Query parameters are forbidden.
+      operationId: inspectSteamArtwork
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200':
+          description: 'Metadata for validated image bytes (PNG, JPEG, or WebP)'
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '304':
+          description: Cached artwork matches If-None-Match
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { description: 'Query parameters or fragment forbidden' }
+        '401': { description: Authentication required }
+        '403': { description: Missing admin scope }
+        '404': { description: Artwork unavailable }
+        '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
   /api/v1/files/{manifest}/{ordinal}:
     parameters:
       - name: manifest

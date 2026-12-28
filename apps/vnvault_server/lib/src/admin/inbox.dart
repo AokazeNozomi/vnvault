@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,7 +21,19 @@ class StoreInbox {
   final Directory library;
 
   static final _name = RegExp(r'^vnv-([0-9a-f]{32})-([0-9a-f]{64})$');
-  bool _checking = false;
+  Future<void> _lock = Future<void>.value();
+
+  Future<T> _withLock<T>(Future<T> Function() action) async {
+    final previous = _lock;
+    final release = Completer<void>();
+    _lock = release.future;
+    await previous;
+    try {
+      return await action();
+    } finally {
+      release.complete();
+    }
+  }
 
   Future<String> _root() async {
     if (!directory.isAbsolute ||
@@ -116,6 +129,16 @@ class StoreInbox {
     };
   }
 
+  /// Describe a single staged item by [id] and SHA-256 [digest], returning
+  /// `{id, sha256, bytes, modified, stamp}` without mutating the inbox.
+  Future<Map<String, Object>> describeItem(String id, String digest) async {
+    if (!jobIdPattern.hasMatch(id) || !isSha256Hex(digest)) {
+      throw const FormatException('Invalid inbox item');
+    }
+    final root = await _root();
+    return _describe(root, 'vnv-$id-$digest');
+  }
+
   Future<Map<String, Object>> list(int page) async {
     const perPage = 25;
     if (page < 1 || page > 100000) throw RangeError('Invalid page');
@@ -156,32 +179,26 @@ class StoreInbox {
     String digest,
     String stamp, {
     required bool remove,
-  }) async {
+  }) => _withLock(() async {
     // Serialize maintenance so removal cannot overlap a checksum read.
-    if (_checking) throw StateError('Inbox busy');
-    _checking = true;
-    try {
-      final root = await _root();
-      final name = 'vnv-$id-$digest';
-      if (!jobIdPattern.hasMatch(id) ||
-          !isSha256Hex(digest) ||
-          (await _describe(root, name))['stamp'] != stamp) {
-        throw StateError('Review this item again');
-      }
-      final file = File(path.join(root, name));
-      if (remove) {
-        await file.delete();
-        return true;
-      }
-      final actual = await sha256.bind(file.openRead()).single;
-      if ((await _describe(root, name))['stamp'] != stamp) {
-        throw StateError('Inbox item changed');
-      }
-      return actual.toString() == digest;
-    } finally {
-      _checking = false;
+    final root = await _root();
+    final name = 'vnv-$id-$digest';
+    if (!jobIdPattern.hasMatch(id) ||
+        !isSha256Hex(digest) ||
+        (await _describe(root, name))['stamp'] != stamp) {
+      throw StateError('Review this item again');
     }
-  }
+    final file = File(path.join(root, name));
+    if (remove) {
+      await file.delete();
+      return true;
+    }
+    final actual = await sha256.bind(file.openRead()).single;
+    if ((await _describe(root, name))['stamp'] != stamp) {
+      throw StateError('Inbox item changed');
+    }
+    return actual.toString() == digest;
+  });
 
   Future<({String destination, int files})> promote(
     String id,
@@ -190,24 +207,20 @@ class StoreInbox {
     required PromotionTarget target,
     String? sevenZipPath,
     String? innoExtractPath,
-  }) async {
-    if (_checking) throw StateError('Inbox busy');
-    _checking = true;
-    try {
-      final root = await _root();
-      return await promoteStagedArchive(
-        inboxRoot: root,
-        library: library,
-        id: id,
-        digest: digest,
-        stamp: stamp,
-        describe: _describe,
-        target: target,
-        sevenZipPath: sevenZipPath,
-        innoExtractPath: innoExtractPath,
-      );
-    } finally {
-      _checking = false;
-    }
-  }
+    bool Function(Map<String, File> stripped)? acceptExtracted,
+  }) => _withLock(() async {
+    final root = await _root();
+    return await promoteStagedArchive(
+      inboxRoot: root,
+      library: library,
+      id: id,
+      digest: digest,
+      stamp: stamp,
+      describe: _describe,
+      target: target,
+      sevenZipPath: sevenZipPath,
+      innoExtractPath: innoExtractPath,
+      acceptExtracted: acceptExtracted,
+    );
+  });
 }

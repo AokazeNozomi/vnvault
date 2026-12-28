@@ -40,7 +40,8 @@ Future<String> libraryDetails(Session session, int id) async {
     retryAfter: _retry,
   );
   final cover = await readCover(session, id);
-  return combineCover(raw, cover);
+  final hero = await readHero(session, id);
+  return combineCover(raw, cover, hero: hero);
 }
 
 /// Loads cached or live VNDB details for [vndbId], serializing only identical

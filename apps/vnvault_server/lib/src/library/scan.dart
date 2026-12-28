@@ -25,6 +25,72 @@ final _helper = RegExp(
   r'python(?:[0-9.]+)?w?|7z[ag]?|unrar|xdelta3|nwjc|ffmpeg)\.exe$',
 );
 
+bool _isIgnoredDirectoryName(String name) =>
+    _ignoredFolders.contains(name.toLowerCase());
+
+bool _isLaunchableExeName(String name) {
+  final lower = name.toLowerCase();
+  return isPortableName(name) &&
+      lower.endsWith('.exe') &&
+      !_helper.hasMatch(lower);
+}
+
+/// Returns true when at least one relative path resolves to a launchable
+/// executable under the same portability, ignored-folder, and helper rules as
+/// [scan].
+bool hasLaunchableRelativePaths(Iterable<String> relativePaths) {
+  for (final raw in relativePaths) {
+    final segments = raw.split('/');
+    if (segments.isEmpty) continue;
+    var valid = true;
+    for (var i = 0; i < segments.length; i++) {
+      final segment = segments[i];
+      if (!isPortableName(segment)) {
+        valid = false;
+        break;
+      }
+      if (i < segments.length - 1 && _isIgnoredDirectoryName(segment)) {
+        valid = false;
+        break;
+      }
+    }
+    if (!valid) continue;
+    if (_isLaunchableExeName(segments.last)) return true;
+  }
+  return false;
+}
+
+/// Returns true when [directory] contains at least one launchable executable,
+/// sharing the exact same ignored-folder, helper, and portability rules as
+/// [scan]. Never follows symbolic links and never executes files.
+bool hasLaunchableExecutable(Directory directory) {
+  if (FileSystemEntity.typeSync(directory.path, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    return false;
+  }
+  final root = directory.resolveSymbolicLinksSync();
+  final pending = [Directory(root)];
+  while (pending.isNotEmpty) {
+    final current = pending.removeLast();
+    final canonical = current.resolveSymbolicLinksSync();
+    if (canonical != root && !path.isWithin(root, canonical)) {
+      throw const FileSystemException('Library directory changed during scan');
+    }
+    for (final item in current.listSync(followLinks: false)) {
+      final name = path.basename(item.path);
+      if (!isPortableName(name)) {
+        continue;
+      }
+      if (item is Directory && !_isIgnoredDirectoryName(name)) {
+        pending.add(item);
+      } else if (item is File && _isLaunchableExeName(name)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /// Discover candidates without executing games, reading file contents or
 /// following links. Folder names are relative to an operator-selected root.
 Future<List<LibraryEntry>> scan(Directory directory) async {
@@ -40,15 +106,12 @@ Future<List<LibraryEntry>> scan(Directory directory) async {
     final candidates = <String>[];
     await for (final item in current.list(followLinks: false)) {
       final name = path.basename(item.path);
-      final lower = name.toLowerCase();
       if (!isPortableName(name)) {
         continue;
       }
-      if (item is Directory && !_ignoredFolders.contains(lower)) {
+      if (item is Directory && !_isIgnoredDirectoryName(name)) {
         pending.add(item);
-      } else if (item is File &&
-          lower.endsWith('.exe') &&
-          !_helper.hasMatch(lower)) {
+      } else if (item is File && _isLaunchableExeName(name)) {
         candidates.add(name);
       }
     }

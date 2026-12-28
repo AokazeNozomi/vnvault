@@ -9,6 +9,24 @@ import '../builds/patch.dart';
 import '../filesystem/build_paths.dart';
 import '../filesystem/safe_filesystem.dart';
 
+/// Thrown when an archive passes extraction and safety validation but is
+/// rejected by an optional `acceptExtracted` predicate (for example, when
+/// auto-importing a patch or non-game archive with no launchable executable).
+final class NonLaunchableArchiveException implements Exception {
+  const NonLaunchableArchiveException();
+
+  @override
+  String toString() =>
+      'NonLaunchableArchiveException: archive contains no launchable executable';
+}
+
+/// Thrown when a promotion target already exists in the library.
+/// Extends [StateError] so callers and tests expecting `StateError` remain
+/// compatible while auto-import can match it directly.
+final class DestinationExistsException extends StateError {
+  DestinationExistsException() : super('Destination already exists');
+}
+
 sealed class PromotionTarget {
   const PromotionTarget(this.targetName);
   final String targetName;
@@ -73,6 +91,7 @@ Future<({String destination, int files})> promoteStagedArchive({
   required PromotionTarget target,
   String? sevenZipPath,
   String? innoExtractPath,
+  bool Function(Map<String, File> stripped)? acceptExtracted,
 }) async {
   PatchWorkspace? workspace;
   Directory? assembled;
@@ -101,7 +120,7 @@ Future<({String destination, int files})> promoteStagedArchive({
     final ancestor = await verifiedAncestor(libraryRoot, parentRelative);
     if (await FileSystemEntity.type(targetPath, followLinks: false) !=
         FileSystemEntityType.notFound) {
-      throw StateError('Destination already exists');
+      throw DestinationExistsException();
     }
 
     final name = 'vnv-$id-$digest';
@@ -138,10 +157,14 @@ Future<({String destination, int files})> promoteStagedArchive({
     }
     validateNoCaseCollisions(sortedNames);
 
+    if (acceptExtracted != null && !acceptExtracted(stripped)) {
+      throw const NonLaunchableArchiveException();
+    }
+
     await ensureSafeDirectory(libraryRoot, parentRelative);
     if (await FileSystemEntity.type(targetPath, followLinks: false) !=
         FileSystemEntityType.notFound) {
-      throw StateError('Destination already exists');
+      throw DestinationExistsException();
     }
     assembled = await Directory(parentPath).createTemp('.vnvault-promote-');
     final assembledRoot = await assembled.resolveSymbolicLinks();
@@ -161,7 +184,7 @@ Future<({String destination, int files})> promoteStagedArchive({
     }
     if (await FileSystemEntity.type(targetPath, followLinks: false) !=
         FileSystemEntityType.notFound) {
-      throw StateError('Destination already exists');
+      throw DestinationExistsException();
     }
     await assembled.rename(targetPath);
     assembled = null;

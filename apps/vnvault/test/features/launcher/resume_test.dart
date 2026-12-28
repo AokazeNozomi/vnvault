@@ -122,7 +122,13 @@ void main() {
       await _mount(tester, session);
       expect(find.text('Resume'), findsOneWidget);
       expect(find.text('Desk'), findsOneWidget);
-      expect(find.text('Juniper'), findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: find.byType(ResumeStrip),
+          matching: find.text('Juniper'),
+        ),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(minutes: 2));
       expect(session.play.reads, 1);
       await tester.tap(find.text('Resume'));
@@ -151,9 +157,19 @@ void main() {
       ];
       await _mount(tester, session);
       expect(find.text('Resume'), findsNothing);
-      expect(find.text('Juniper'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ResumeStrip),
+          matching: find.text('Juniper'),
+        ),
+        findsNothing,
+      );
       session.play.data = [_host('Ready', 'suspended')];
-      await tester.tap(find.byTooltip('Refresh'));
+      await tester.fling(
+        find.byType(RefreshIndicator),
+        const Offset(0, 300),
+        1000,
+      );
       await tester.pumpAndSettle();
       expect(find.text('Resume'), findsOneWidget);
       expect(session.play.reads, 2);

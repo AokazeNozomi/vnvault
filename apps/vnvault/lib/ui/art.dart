@@ -1,13 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/platform.dart';
-
-const ink = Color(0xff0c1121);
-const mist = Color(0xffb9c3dd);
-const accent = Color(0xff9ce6d2);
+import '../core/theme.dart';
 
 bool get useFallbackGlass => isDesktop;
 
@@ -29,118 +24,97 @@ class RouteGlass extends StatelessWidget {
       useFallbackGlass ? GlassLayer(fake: true, child: child) : child;
 }
 
-/// Vector scenery for the welcome screen and uncatalogued titles.
-class Dusk extends CustomPainter {
-  const Dusk({this.seed = 0});
+/// Neutral matte `2:3` game box cover with zero overlay badges or text on top
+/// of loaded artwork. Falls back to a calm typographic box cover when artwork
+/// is missing or fails to decode.
+class GameBoxCover extends StatelessWidget {
+  const GameBoxCover({
+    required this.title,
+    this.image,
+    this.seed = 0,
+    this.borderRadius = 10,
+    super.key,
+  });
+
+  final String title;
+  final ImageProvider? image;
   final int seed;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rng = math.Random(seed);
-    final w = size.width, h = size.height;
-    final hue = seed == 0 ? 222.0 : 185.0 + rng.nextInt(115);
-    Color tone(double offset, double lightness) =>
-        HSLColor.fromAHSL(1, (hue + offset) % 360, .47, lightness).toColor();
-    final rect = Offset.zero & size;
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            tone(0, .13),
-            tone(4, .44),
-            tone(80, .69),
-            tone(110, .81),
-            tone(6, .4),
-            tone(0, .14),
-          ],
-          stops: const [0, .35, .58, .666, .67, 1],
-        ).createShader(rect),
-    );
-    final moon = Offset(w * (.58 + .23 * rng.nextDouble()), h * .34);
-    final radius = math.min(w, h) * .087;
-    final glow = Rect.fromCircle(center: moon, radius: radius * 3.8);
-    canvas.drawCircle(
-      moon,
-      radius * 3.8,
-      Paint()
-        ..shader = const RadialGradient(
-          colors: [Color(0x8affd8ab), Color(0x00fff1c6)],
-        ).createShader(glow),
-    );
-    canvas.drawCircle(moon, radius, Paint()..color = const Color(0xffffedcf));
-    for (var i = 0; i < 115; i++) {
-      canvas.drawCircle(
-        Offset(w * rng.nextDouble(), h * .48 * rng.nextDouble()),
-        rng.nextDouble() * 1.2,
-        Paint()..color = Colors.white.withValues(alpha: rng.nextDouble() * .75),
-      );
-    }
-    for (var layer = 0; layer < 4; layer++) {
-      final phase = rng.nextDouble() * 5;
-      final path = Path()..moveTo(0, h * .67);
-      for (var i = 0; i <= 180; i++) {
-        final x = i / 180;
-        final y =
-            .54 +
-            layer * .039 +
-            .047 * math.sin(x * 9 + phase) +
-            .025 * math.cos(x * 18 + phase) +
-            .012 * math.sin(x * 52 + phase) +
-            rng.nextDouble() * .008;
-        path.lineTo(x * w, h * math.min(.668, y));
-      }
-      path.lineTo(w, h * .67);
-      path.close();
-      canvas.drawPath(
-        path,
-        Paint()..color = tone(16 - layer * 3, .40 - layer * .086),
-      );
-    }
-    for (var i = 0; i < 120; i++) {
-      final y = rng.nextDouble();
-      final x = moon.dx + radius * (rng.nextDouble() - .5) * (2 + 6 * y);
-      canvas.drawLine(
-        Offset(x, h * (.67 + .33 * y)),
-        Offset(x + radius * rng.nextDouble() * .65, h * (.67 + .33 * y)),
-        Paint()
-          ..strokeWidth = 1.4
-          ..color = const Color(0xffffdfaf).withValues(alpha: (1 - y) * .5),
-      );
-    }
-  }
+  final double borderRadius;
 
   @override
-  bool shouldRepaint(Dusk oldDelegate) => oldDelegate.seed != seed;
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final radius = BorderRadius.circular(borderRadius);
+    return AspectRatio(
+      aspectRatio: 2 / 3,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: colors.hairline),
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: image != null
+              ? Image(
+                  image: image!,
+                  fit: BoxFit.cover,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) =>
+                      _TypographicCover(title: title, seed: seed),
+                )
+              : _TypographicCover(title: title, seed: seed),
+        ),
+      ),
+    );
+  }
 }
 
-class Cover extends StatelessWidget {
-  const Cover({required this.id, required this.image, super.key});
-  final int id;
-  final ImageProvider? image;
+class _TypographicCover extends StatelessWidget {
+  const _TypographicCover({required this.title, required this.seed});
+
+  final String title;
+  final int seed;
+
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      CustomPaint(painter: Dusk(seed: id)),
-      if (image != null)
-        Image(
-          image: image!,
-          fit: BoxFit.cover,
-          excludeFromSemantics: true,
-          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // Very subtle monochrome/neutral tonal variance by title hash.
+    final shift = (seed.abs() % 5) * 0.014;
+    final top = isDark
+        ? Color.lerp(colors.elevated, const Color(0xFF2B2B33), shift + 0.2)!
+        : Color.lerp(colors.elevated, const Color(0xFFDCDCE2), shift + 0.15)!;
+    final bottom = isDark
+        ? Color.lerp(colors.surface, const Color(0xFF101014), 0.35)!
+        : Color.lerp(colors.surface, const Color(0xFFE6E6EC), 0.65)!;
+    final label = title.trim();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [top, bottom],
         ),
-      const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.transparent, Color(0x24000000), Color(0xfc070b18)],
-            stops: [0, .46, 1],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Center(
+          child: Text(
+            label.isEmpty ? 'VNVault' : label,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.ink.withValues(alpha: 0.78),
+              fontSize: 13.5,
+              height: 1.25,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
+            ),
           ),
         ),
       ),
-    ],
-  );
+    );
+  }
 }

@@ -179,7 +179,7 @@ Future<void> main() async {
       return response;
     }
 
-    for (final code in ['wrong-nonce', 'no-group', 'valid']) {
+    for (final code in ['access-denied', 'wrong-nonce', 'no-group', 'valid']) {
       final start = await get('/auth/oidc/login', 303);
       await start.drain<void>();
       final binding = start.cookies.single;
@@ -195,8 +195,33 @@ Future<void> main() async {
       );
       nonce = params['nonce']!;
       challenge = params['code_challenge']!;
-      final path = '/auth/oidc/callback?state=${params['state']}&code=$code';
       final before = exchanges;
+      if (code == 'access-denied') {
+        final errorPath =
+            '/auth/oidc/callback?error=access_denied&state=${params['state']}';
+        await (await get(
+          '/auth/oidc/callback?error=access_denied',
+          401,
+          cookie: binding,
+        )).drain<void>();
+        await (await get(errorPath, 401)).drain<void>();
+        await (await get(
+          errorPath,
+          401,
+          cookie: Cookie(binding.name, 'wrong'),
+        )).drain<void>();
+        final denied = await get(errorPath, 303, cookie: binding);
+        final deniedLocation = Uri.parse(denied.headers.value('location')!);
+        await denied.drain<void>();
+        _require(
+          deniedLocation.queryParameters['error'] == 'oidc_denied',
+          'Expected oidc_denied redirect, got $deniedLocation',
+        );
+        await (await get(errorPath, 401, cookie: binding)).drain<void>();
+        _require(exchanges == before, 'Token endpoint called on OIDC error');
+        continue;
+      }
+      final path = '/auth/oidc/callback?state=${params['state']}&code=$code';
       await (await get(path, 401)).drain<void>();
       await (await get(
         path,
@@ -204,9 +229,25 @@ Future<void> main() async {
         cookie: Cookie(binding.name, 'wrong'),
       )).drain<void>();
       _require(exchanges == before, 'Code exchanged without binding');
-      final expected = code == 'valid' ? 303 : (code == 'no-group' ? 403 : 401);
-      final callback = await get(path, expected, cookie: binding);
+      final callback = await get(path, 303, cookie: binding);
+      final callbackLocation = Uri.parse(callback.headers.value('location')!);
       await callback.drain<void>();
+      if (code == 'no-group') {
+        _require(
+          callbackLocation.queryParameters['error'] == 'oidc_forbidden',
+          'Expected oidc_forbidden redirect, got $callbackLocation',
+        );
+      } else if (code == 'wrong-nonce') {
+        _require(
+          callbackLocation.queryParameters['error'] == 'oidc_failed',
+          'Expected oidc_failed redirect, got $callbackLocation',
+        );
+      } else {
+        _require(
+          callbackLocation.path == '/' && callbackLocation.query.isEmpty,
+          'Expected root redirect, got $callbackLocation',
+        );
+      }
       await (await get(path, 401, cookie: binding)).drain<void>();
       _require(exchanges == before + 1, 'State was reused');
       if (code == 'valid') {
@@ -218,6 +259,12 @@ Future<void> main() async {
           await status.transform(utf8.decoder).join(),
         ) as Map<String, dynamic>;
         _require(json['admin'] == true, 'Missing OIDC group grant');
+        _require(json['providerName'] == 'SSO', 'Missing providerName');
+        _require(
+          json['allowLocalFallback'] == false,
+          'Unexpected allowLocalFallback',
+        );
+        _require(json['hasLocalAccount'] == false, 'Unexpected hasLocalAccount');
         Future<Map<String, dynamic>> post(
           String route,
           Map<String, Object?> data,

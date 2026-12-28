@@ -166,6 +166,14 @@ class Endpoints extends _is.EndpointDispatch {
       name: 'library',
       endpoint: endpoints['library']!,
       methodConnectors: {
+        'capabilities': _is.MethodConnector(
+          name: 'capabilities',
+          params: {},
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['library'] as _in7rjfvw.LibraryEndpoint).capabilities(
+                session,
+              ),
+        ),
         'profile': _is.MethodConnector(
           name: 'profile',
           params: {},

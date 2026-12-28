@@ -8,6 +8,56 @@
 
 part of 'preferences.dart';
 
+class ThemePreferenceMapper extends EnumMapper<ThemePreference> {
+  ThemePreferenceMapper._();
+
+  static ThemePreferenceMapper? _instance;
+  static ThemePreferenceMapper ensureInitialized() {
+    if (_instance == null) {
+      MapperContainer.globals.use(_instance = ThemePreferenceMapper._());
+    }
+    return _instance!;
+  }
+
+  static ThemePreference fromValue(dynamic value) {
+    ensureInitialized();
+    return MapperContainer.globals.fromValue(value);
+  }
+
+  @override
+  ThemePreference decode(dynamic value) {
+    switch (value) {
+      case r'dark':
+        return ThemePreference.dark;
+      case r'light':
+        return ThemePreference.light;
+      case r'system':
+        return ThemePreference.system;
+      default:
+        throw MapperException.unknownEnumValue(value);
+    }
+  }
+
+  @override
+  dynamic encode(ThemePreference self) {
+    switch (self) {
+      case ThemePreference.dark:
+        return r'dark';
+      case ThemePreference.light:
+        return r'light';
+      case ThemePreference.system:
+        return r'system';
+    }
+  }
+}
+
+extension ThemePreferenceMapperExtension on ThemePreference {
+  String toValue() {
+    ThemePreferenceMapper.ensureInitialized();
+    return MapperContainer.globals.toValue<ThemePreference>(this) as String;
+  }
+}
+
 class PreferencesMapper extends ClassMapperBase<Preferences> {
   PreferencesMapper._();
 
@@ -15,6 +65,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
   static PreferencesMapper ensureInitialized() {
     if (_instance == null) {
       MapperContainer.globals.use(_instance = PreferencesMapper._());
+      ThemePreferenceMapper.ensureInitialized();
     }
     return _instance!;
   }
@@ -141,6 +192,13 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
     opt: true,
     def: true,
   );
+  static ThemePreference _$theme(Preferences v) => v.theme;
+  static const Field<Preferences, ThemePreference> _f$theme = Field(
+    'theme',
+    _$theme,
+    opt: true,
+    def: ThemePreference.dark,
+  );
 
   @override
   final MappableFields<Preferences> fields = const {
@@ -161,6 +219,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
     #gamescope: _f$gamescope,
     #protonPath: _f$protonPath,
     #sync: _f$sync,
+    #theme: _f$theme,
   };
 
   static Preferences _instantiate(DecodingData data) {
@@ -182,6 +241,7 @@ class PreferencesMapper extends ClassMapperBase<Preferences> {
       gamescope: data.dec(_f$gamescope),
       protonPath: data.dec(_f$protonPath),
       sync: data.dec(_f$sync),
+      theme: data.dec(_f$theme),
     );
   }
 
@@ -263,6 +323,7 @@ abstract class PreferencesCopyWith<$R, $In extends Preferences, $Out>
     bool? gamescope,
     String? protonPath,
     bool? sync,
+    ThemePreference? theme,
   });
   PreferencesCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(Then<$Out2, $R2> t);
 }
@@ -294,6 +355,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
     bool? gamescope,
     String? protonPath,
     bool? sync,
+    ThemePreference? theme,
   }) => $apply(
     FieldCopyWithData({
       if (grid != null) #grid: grid,
@@ -313,6 +375,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
       if (gamescope != null) #gamescope: gamescope,
       if (protonPath != null) #protonPath: protonPath,
       if (sync != null) #sync: sync,
+      if (theme != null) #theme: theme,
     }),
   );
   @override
@@ -334,6 +397,7 @@ class _PreferencesCopyWithImpl<$R, $Out>
     gamescope: data.get(#gamescope, or: $value.gamescope),
     protonPath: data.get(#protonPath, or: $value.protonPath),
     sync: data.get(#sync, or: $value.sync),
+    theme: data.get(#theme, or: $value.theme),
   );
 
   @override

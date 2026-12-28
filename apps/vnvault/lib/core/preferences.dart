@@ -2,6 +2,9 @@ import 'package:dart_mappable/dart_mappable.dart';
 
 part 'preferences.mapper.dart';
 
+@MappableEnum()
+enum ThemePreference { dark, light, system }
+
 @MappableClass()
 class Preferences with PreferencesMappable {
   const Preferences({
@@ -22,6 +25,7 @@ class Preferences with PreferencesMappable {
     this.gamescope = false,
     this.protonPath = '',
     this.sync = true,
+    this.theme = ThemePreference.dark,
   });
   final bool grid,
       solid,
@@ -38,4 +42,5 @@ class Preferences with PreferencesMappable {
       sync;
   final int spoiler, sexual, violence;
   final String protonPath;
+  final ThemePreference theme;
 }

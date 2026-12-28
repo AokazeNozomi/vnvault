@@ -1,3 +1,1 @@
-import 'dart:io';
-
-bool get isDesktop => Platform.isWindows || Platform.isLinux;
+export 'platform_io.dart' if (dart.library.js_interop) 'platform_stub.dart';

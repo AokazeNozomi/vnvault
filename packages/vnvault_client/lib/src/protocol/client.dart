@@ -81,6 +81,10 @@ class EndpointLibrary extends _isc.EndpointRef {
   @override
   String get name => 'library';
 
+  /// Reports active authentication mode, policy, and caller permissions.
+  _ida.Future<String> capabilities() =>
+      caller.callServerEndpoint<String>('library', 'capabilities', {});
+
   /// An opaque local cache key for the same owner used by save sync.
   /// Credentials can rotate without changing a player's local installation.
   _ida.Future<String> profile() =>

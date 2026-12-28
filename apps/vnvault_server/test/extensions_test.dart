@@ -473,8 +473,18 @@ void main() {
         http.route = (uri, _) async {
           expect(uri.host, 'www.steamgriddb.com');
           expect(http.auth, 'Bearer art-token');
-          expect(uri.path, '/api/v2/grids/game/9');
           expect(uri.queryParameters['nsfw'], 'false');
+          if (uri.path == '/api/v2/heroes/game/9') {
+            return jsonEncode({
+              'data': [
+                {'nsfw': false, 'url': 'hero-allowed', 'thumb': 'hero-thumb'},
+              ],
+            });
+          }
+          expect(uri.path, '/api/v2/grids/game/9');
+          if (uri.queryParameters['dimensions'] == '600x900') {
+            return jsonEncode({'data': <Object>[]});
+          }
           return jsonEncode({
             'data': [
               {'nsfw': true, 'url': 'blocked'},
@@ -486,6 +496,8 @@ void main() {
         final details = await manager.invoke(provider, 'details', {'id': '9'});
         expect(details['artwork'], hasLength(1));
         expect((details['image'] as Json)['url'], 'allowed');
+        expect(details['heroes'], hasLength(1));
+        expect((details['hero'] as Json)['url'], 'hero-allowed');
       },
       skip: !linux || !bundled,
     );

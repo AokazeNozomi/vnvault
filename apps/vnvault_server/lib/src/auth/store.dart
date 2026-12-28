@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart' show Argon2id, SecretKey;
 import 'package:serverpod/serverpod.dart';
 
 import '../filesystem/random_token.dart';
+import 'device_pairing.dart';
 import 'http_auth.dart';
 import 'oidc.dart';
 
@@ -42,10 +43,16 @@ Set<String> identityScopes(
   Set<String> allowed,
   Set<String> admins,
 ) {
-  if (allowed.isNotEmpty && allowed.intersection(groups).isEmpty) {
+  final normalizedGroups = groups.map((g) => g.toLowerCase()).toSet();
+  final normalizedAllowed = allowed.map((g) => g.toLowerCase()).toSet();
+  final normalizedAdmins = admins.map((g) => g.toLowerCase()).toSet();
+  if (normalizedAllowed.isNotEmpty &&
+      normalizedAllowed.intersection(normalizedGroups).isEmpty) {
     throw const AuthReject(403);
   }
-  return admins.intersection(groups).isEmpty ? _readerScopes : adminScopes;
+  return normalizedAdmins.intersection(normalizedGroups).isEmpty
+      ? _readerScopes
+      : adminScopes;
 }
 
 Future<String> _passwordDigest(String password, String salt) async {
@@ -75,7 +82,7 @@ Future<String> _password(String password, String salt) async {
 
 typedef AuthRow = Map<String, dynamic>;
 
-class AuthStore implements OidcStateStore {
+class AuthStore implements OidcStateStore, DevicePairingStore {
   AuthStore(this.session, this.policyId);
   final Session session;
   final String policyId;
@@ -105,9 +112,28 @@ class AuthStore implements OidcStateStore {
       created_at timestamptz NOT NULL DEFAULT now(), expires timestamptz)''');
     await query('''CREATE TABLE IF NOT EXISTS vv_signin(
       state_hash text PRIMARY KEY, binding_hash text NOT NULL, nonce text NOT NULL,
-      verifier text NOT NULL, expires timestamptz NOT NULL)''');
+      verifier text NOT NULL, return_query text, expires timestamptz NOT NULL)''');
+    await query('ALTER TABLE vv_signin ADD COLUMN IF NOT EXISTS return_query text');
+    await query('''CREATE TABLE IF NOT EXISTS vv_device_pairing(
+      device_code_hash text PRIMARY KEY,
+      user_code text UNIQUE NOT NULL,
+      code_challenge text NOT NULL,
+      device_name text NOT NULL,
+      handoff boolean NOT NULL DEFAULT false,
+      status text NOT NULL CHECK(status IN ('pending','approved','denied')),
+      policy_id text NOT NULL DEFAULT '',
+      approved_owner text,
+      approved_scopes text,
+      approved_mode text,
+      approved_session_id text,
+      expires timestamptz NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now())''');
+    await query(
+      "ALTER TABLE vv_device_pairing ADD COLUMN IF NOT EXISTS policy_id text NOT NULL DEFAULT ''",
+    );
     await query('DELETE FROM vv_signin WHERE expires<=now()');
     await query('DELETE FROM vv_access WHERE expires<=now()');
+    await query('DELETE FROM vv_device_pairing WHERE expires<=now()');
   }
 
   Future<AuthRow?> admin() async =>
@@ -176,6 +202,39 @@ class AuthStore implements OidcStateStore {
     return hash;
   }
 
+  Future<void> setLocalPassword(String name, String password) async {
+    if (!RegExp(r'^[a-zA-Z0-9_.-]{1,64}$').hasMatch(name) ||
+        password.length < 12 ||
+        password.length > 256) {
+      throw const AuthReject(400);
+    }
+    final salt = randomBase64UrlToken();
+    final hash = await _password(password, salt);
+    await session.db.transaction((transaction) async {
+      final existing = (await query(
+        'SELECT username FROM vv_local_admin FOR UPDATE',
+        {},
+        transaction,
+      )).firstOrNull;
+      if (existing != null) {
+        final previousOwner = 'local:${existing['username']}';
+        await query('DELETE FROM vv_access WHERE owner=@owner', {
+          'owner': previousOwner,
+        }, transaction);
+      }
+      await query(
+        '''INSERT INTO vv_local_admin(singleton,username,salt,password_hash)
+        VALUES(true,@user,@salt,@hash)
+        ON CONFLICT(singleton) DO UPDATE SET
+          username=EXCLUDED.username,
+          salt=EXCLUDED.salt,
+          password_hash=EXCLUDED.password_hash''',
+        {'user': name, 'salt': salt, 'hash': hash},
+        transaction,
+      );
+    });
+  }
+
   Future<({String id, String token})> issue(
     String owner,
     String mode,
@@ -183,31 +242,41 @@ class AuthStore implements OidcStateStore {
     String? name,
     String? verifiedHash,
     String? parentSession,
+    bool skipParentSession = false,
+    Transaction? transaction,
   }) async {
     final id = randomBase64UrlToken();
     final token = randomBase64UrlToken();
-    await query('DELETE FROM vv_access WHERE expires<=now()');
-    await session.db.transaction((transaction) async {
+    if (transaction == null) {
+      await query('DELETE FROM vv_access WHERE expires<=now()');
+    } else {
+      await query('DELETE FROM vv_access WHERE expires<=now()', {}, transaction);
+    }
+    Future<void> run(Transaction tx) async {
       // Serialize issuance with password changes and session revocation.
       // A verification that began before rotation cannot mint new keys later.
-      if (mode == 'local') {
+      final usesLocalAdmin =
+          mode == 'local' || owner.startsWith('local:') || verifiedHash != null;
+      if (usesLocalAdmin) {
         // Lock the admin before the session. Otherwise rotation can take
         // its DELETE snapshot while a new named key is still uncommitted.
+        final lockByHash = verifiedHash != null;
         final current = await query(
-          name == null
+          lockByHash
               ? 'SELECT singleton FROM vv_local_admin WHERE password_hash=@hash FOR SHARE'
               : 'SELECT singleton FROM vv_local_admin FOR SHARE',
-          {if (name == null) 'hash': verifiedHash!},
-          transaction,
+          {if (lockByHash) 'hash': verifiedHash},
+          tx,
         );
         if (current.isEmpty) throw const AuthReject(401);
       }
-      if (name != null && mode != 'external') {
+      if (name != null && mode != 'external' && !skipParentSession) {
+        if (parentSession == null) throw const AuthReject(401);
         final active = await query(
           '''SELECT id FROM vv_access WHERE owner=@owner AND id=@id
           AND mode=@mode AND expires>now() FOR SHARE''',
-          {'owner': owner, 'id': parentSession!, 'mode': policyId},
-          transaction,
+          {'owner': owner, 'id': parentSession, 'mode': policyId},
+          tx,
         );
         if (active.isEmpty) throw const AuthReject(401);
       }
@@ -224,9 +293,15 @@ class AuthStore implements OidcStateStore {
           'scopes': scopes.join(','),
           'browser': name == null,
         },
-        transaction,
+        tx,
       );
-    });
+    }
+
+    if (transaction != null) {
+      await run(transaction);
+    } else {
+      await session.db.transaction(run);
+    }
     return (id: id, token: token);
   }
 
@@ -289,13 +364,220 @@ class AuthStore implements OidcStateStore {
     });
   }
 
+  Future<bool> revokeSelf(String id, String policyId) async {
+    final rows = await query(
+      '''DELETE FROM vv_access
+      WHERE id=@id AND mode=@mode AND expires IS NULL
+      RETURNING id''',
+      {'id': id, 'mode': policyId},
+    );
+    return rows.isNotEmpty;
+  }
+
+  @override
+  Future<bool> insertPairing({
+    required String deviceCodeHash,
+    required String userCode,
+    required String codeChallenge,
+    required String deviceName,
+    required bool handoff,
+    required String status,
+    required int ttlSeconds,
+    String? approvedOwner,
+    Set<String>? approvedScopes,
+    String? approvedMode,
+    String? approvedSessionId,
+  }) async {
+    return session.db.transaction((transaction) async {
+      await query(
+        'LOCK TABLE vv_device_pairing IN EXCLUSIVE MODE',
+        {},
+        transaction,
+      );
+      await query(
+        'DELETE FROM vv_device_pairing WHERE expires<=now()',
+        {},
+        transaction,
+      );
+      final countRow = (await query(
+        'SELECT count(*) AS total FROM vv_device_pairing',
+        {},
+        transaction,
+      )).single;
+      final total = countRow['total'] as int;
+      if (total >= devicePairingMaxPending) {
+        throw const AuthReject(429);
+      }
+      final rows = await query(
+        '''INSERT INTO vv_device_pairing(
+          device_code_hash,user_code,code_challenge,device_name,handoff,status,
+          policy_id,approved_owner,approved_scopes,approved_mode,
+          approved_session_id,expires)
+        VALUES(
+          @deviceCodeHash,@userCode,@codeChallenge,@deviceName,@handoff,@status,
+          @policyId,@approvedOwner,@approvedScopes,@approvedMode,
+          @approvedSessionId,now()+make_interval(secs => @ttl))
+        ON CONFLICT(user_code) DO NOTHING
+        RETURNING device_code_hash''',
+        {
+          'deviceCodeHash': deviceCodeHash,
+          'userCode': userCode,
+          'codeChallenge': codeChallenge,
+          'deviceName': deviceName,
+          'handoff': handoff,
+          'status': status,
+          'policyId': policyId,
+          'approvedOwner': approvedOwner,
+          'approvedScopes': approvedScopes?.join(','),
+          'approvedMode': approvedMode,
+          'approvedSessionId': approvedSessionId,
+          'ttl': ttlSeconds,
+        },
+        transaction,
+      );
+      return rows.isNotEmpty;
+    });
+  }
+
+  @override
+  Future<bool> decidePairing({
+    required String userCode,
+    required bool approve,
+    required String owner,
+    required Set<String> scopes,
+    required String mode,
+    String? sessionId,
+  }) async {
+    final rows = await query(
+      '''UPDATE vv_device_pairing
+      SET status=@status,
+          approved_owner=@owner,
+          approved_scopes=@scopes,
+          approved_mode=@mode,
+          approved_session_id=@sessionId
+      WHERE user_code=@userCode
+        AND policy_id=@policyId
+        AND status='pending'
+        AND handoff=false
+        AND expires>now()
+      RETURNING device_code_hash''',
+      {
+        'status': approve ? 'approved' : 'denied',
+        'owner': approve ? owner : null,
+        'scopes': approve ? scopes.join(',') : null,
+        'mode': approve ? mode : null,
+        'sessionId': approve ? sessionId : null,
+        'userCode': userCode,
+        'policyId': policyId,
+      },
+    );
+    return rows.isNotEmpty;
+  }
+
+  @override
+  Future<Map<String, Object?>> pollPairing({
+    String? deviceCodeHash,
+    String? pairingCode,
+    required String codeVerifier,
+    required String currentMode,
+    required bool allowLocalFallback,
+  }) async {
+    final (result, rejectStatus) = await session.db.transaction<
+      (Map<String, Object?>?, int?)
+    >((transaction) async {
+      final rows = deviceCodeHash != null
+          ? await query(
+              '''SELECT * FROM vv_device_pairing
+              WHERE device_code_hash=@hash AND policy_id=@policyId
+                AND handoff=false AND expires>now()
+              FOR UPDATE''',
+              {'hash': deviceCodeHash, 'policyId': policyId},
+              transaction,
+            )
+          : await query(
+              '''SELECT * FROM vv_device_pairing
+              WHERE user_code=@code AND policy_id=@policyId
+                AND handoff=true AND expires>now()
+              FOR UPDATE''',
+              {'code': pairingCode!, 'policyId': policyId},
+              transaction,
+            );
+      final row = rows.firstOrNull;
+      if (row == null) throw const AuthReject(404);
+      if (!verifyPkce(codeVerifier, row['code_challenge'] as String)) {
+        throw const AuthReject(401);
+      }
+      final status = row['status'] as String;
+      final pk = row['device_code_hash'] as String;
+      if (status == 'pending') {
+        return ({'status': 'pending'}, null);
+      }
+      if (status == 'denied') {
+        await query(
+          'DELETE FROM vv_device_pairing WHERE device_code_hash=@pk AND policy_id=@policyId',
+          {'pk': pk, 'policyId': policyId},
+          transaction,
+        );
+        return ({'status': 'denied'}, null);
+      }
+      final deleted = (await query(
+        '''DELETE FROM vv_device_pairing
+        WHERE device_code_hash=@pk AND policy_id=@policyId
+          AND status='approved' AND expires>now()
+        RETURNING device_name,approved_owner,approved_scopes,approved_mode,approved_session_id''',
+        {'pk': pk, 'policyId': policyId},
+        transaction,
+      )).firstOrNull;
+      if (deleted == null) throw const AuthReject(404);
+      final approvedOwner = deleted['approved_owner'] as String?;
+      final approvedScopesRaw = deleted['approved_scopes'] as String?;
+      final approvedMode = deleted['approved_mode'] as String?;
+      final approvedSessionId = deleted['approved_session_id'] as String?;
+      if (approvedOwner == null ||
+          approvedScopesRaw == null ||
+          approvedMode == null) {
+        throw const AuthReject(401);
+      }
+      if (currentMode == 'oidc' &&
+          !allowLocalFallback &&
+          approvedOwner.startsWith('local:')) {
+        // Return normally so the DELETE commits and permanently clears the
+        // disallowed approval instead of rolling back on AuthReject.
+        return (null, 403);
+      }
+      final scopes = authCsv(approvedScopesRaw);
+      final issued = await issue(
+        approvedOwner,
+        currentMode,
+        scopes,
+        name: deleted['device_name'] as String,
+        parentSession: approvedMode == 'external' ? null : approvedSessionId,
+        transaction: transaction,
+      );
+      return (
+        {
+          'status': 'approved',
+          'token': issued.token,
+          'id': issued.id,
+          'user': approvedOwner,
+          'admin': scopes.contains('admin'),
+          'scopes': scopes.toList(),
+        },
+        null,
+      );
+    });
+    if (rejectStatus != null) throw AuthReject(rejectStatus);
+    return result!;
+  }
+
   @override
   Future<void> saveState(
     String state,
     String browser,
     String verifier,
-    String nonce,
-  ) async {
+    String nonce, {
+    String? returnQuery,
+  }) async {
     await session.db.transaction((transaction) async {
       await query('LOCK TABLE vv_signin IN EXCLUSIVE MODE', {}, transaction);
       await query(
@@ -304,14 +586,15 @@ class AuthStore implements OidcStateStore {
         transaction,
       );
       final rows = await query(
-        '''INSERT INTO vv_signin(state_hash,binding_hash,verifier,nonce,expires)
-        SELECT @state,@browser,@verifier,@nonce,now()+interval '5 minutes'
+        '''INSERT INTO vv_signin(state_hash,binding_hash,verifier,nonce,return_query,expires)
+        SELECT @state,@browser,@verifier,@nonce,@returnQuery,now()+interval '5 minutes'
         WHERE (SELECT count(*) FROM vv_signin)<1000 RETURNING state_hash''',
         {
           'state': authDigest('$policyId:$state').toString(),
           'browser': authDigest(browser).toString(),
           'verifier': verifier,
           'nonce': nonce,
+          'returnQuery': returnQuery,
         },
         transaction,
       );
@@ -323,7 +606,7 @@ class AuthStore implements OidcStateStore {
   Future<AuthRow> takeState(String state, String browser) async {
     final rows = await query(
       '''DELETE FROM vv_signin WHERE state_hash=@state AND binding_hash=@browser
-      AND expires>now() RETURNING nonce,verifier''',
+      AND expires>now() RETURNING nonce,verifier,return_query''',
       {
         'state': authDigest('$policyId:$state').toString(),
         'browser': authDigest(browser).toString(),

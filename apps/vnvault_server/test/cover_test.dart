@@ -23,6 +23,18 @@ class _Images extends ProviderTransport {
   }
 }
 
+class _HeroImages extends ProviderTransport {
+  _HeroImages(this.limits);
+  final List<int> limits;
+  List<int> bytes = [7, 8, 9];
+
+  @override
+  Future<List<int>> artwork(Uri uri, {required int limit}) async {
+    limits.add(limit);
+    return bytes;
+  }
+}
+
 void main() {
   test(
     'a bad first image leaves later choices available, without approval',
@@ -126,20 +138,117 @@ void main() {
       'sexual': 0,
       'violence': 1,
     };
+    const approvedHero = {
+      'version': 'h1',
+      'bytes': 'AQID',
+      'sexual': 0,
+      'violence': 0,
+    };
     for (final title in ['Original', 'Refreshed']) {
       final data = jsonEncode({
         'title': title,
         'reviewedCover': {'bytes': 'other'},
+        'reviewedHero': {'bytes': 'spoofed'},
       });
       expect(jsonDecode(combineCover(data, approved)), {
         'title': title,
         'reviewedCover': approved,
       });
+      expect(jsonDecode(combineCover(data, approved, hero: approvedHero)), {
+        'title': title,
+        'reviewedCover': approved,
+        'reviewedHero': approvedHero,
+      });
       expect(jsonDecode(combineCover(data, null)), {'title': title});
+      expect(jsonDecode(combineCover(data, null, hero: approvedHero)), {
+        'title': title,
+        'reviewedHero': approvedHero,
+      });
     }
     expect(jsonDecode(combineCover('{}', approved)), {
       'reviewedCover': approved,
     });
+    expect(jsonDecode(combineCover('{}', null, hero: approvedHero)), {
+      'reviewedHero': approvedHero,
+    });
+  });
+
+  test('ArtworkSlot.hero uses /hero_thumb/, 1 MiB limit, heroes list, and separate cache keys', () async {
+    expect(ArtworkSlot.cover.pathPrefix, '/thumb/');
+    expect(ArtworkSlot.cover.maxBytes, 512 * 1024);
+    expect(ArtworkSlot.cover.responseKey, 'artwork');
+    expect(ArtworkSlot.hero.pathPrefix, '/hero_thumb/');
+    expect(ArtworkSlot.hero.maxBytes, 1024 * 1024);
+    expect(ArtworkSlot.hero.responseKey, 'heroes');
+    expect(
+      coverCacheKey(42, standardOnly: true, slot: ArtworkSlot.cover),
+      'cover:standard:42',
+    );
+    expect(
+      coverCacheKey(42, standardOnly: true, slot: ArtworkSlot.hero),
+      'hero:standard:42',
+    );
+    expect(
+      coverCacheKey(42, standardOnly: false, slot: ArtworkSlot.hero),
+      'hero:unrestricted:42',
+    );
+
+    final heroLimits = <int>[];
+    final heroTransport = _HeroImages(heroLimits);
+    final heroReview = CoverReview(
+      transport: heroTransport,
+      standardOnly: true,
+      lookup: (id) async => {
+        'id': id,
+        'artwork': [
+          {'sexual': 0, 'thumbnail': 'https://cdn2.steamgriddb.com/thumb/c.png'},
+        ],
+        'heroes': [
+          {
+            'sexual': 0,
+            'thumbnail': 'https://cdn2.steamgriddb.com/hero_thumb/h.png',
+          },
+          {
+            'sexual': 0,
+            'thumbnail': 'https://cdn2.steamgriddb.com/thumb/wrong.png',
+          },
+        ],
+      },
+    );
+    final heroPreview = await heroReview.preview(
+      1,
+      '11',
+      0,
+      slot: ArtworkSlot.hero,
+    );
+    expect(heroLimits, [1024 * 1024]);
+    expect(heroPreview['bytes'], 'BwgJ');
+    // Cover approval cannot reuse a hero digest.
+    final coverPreview = await heroReview.preview(
+      1,
+      '11',
+      0,
+      slot: ArtworkSlot.cover,
+    );
+    expect(
+      () => heroReview.approve(coverPreview, {
+        'digest': heroPreview['digest'],
+        'sexual': 0,
+        'violence': 0,
+      }),
+      throwsStateError,
+    );
+    // Reject wrong prefix for hero slot.
+    await expectLater(
+      heroReview.preview(1, '11', 1, slot: ArtworkSlot.hero),
+      throwsFormatException,
+    );
+    // Enforce 1 MiB limit on hero slot.
+    heroTransport.bytes = List.filled(ArtworkSlot.hero.maxBytes + 1, 1);
+    await expectLater(
+      heroReview.preview(1, '11', 0, slot: ArtworkSlot.hero),
+      throwsStateError,
+    );
   });
 
   test(

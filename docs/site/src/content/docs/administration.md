@@ -3,7 +3,7 @@ title: Administration API
 description: Review extensions and artwork, manage downloads and control hosted games.
 ---
 
-Use a browser session with administrator privileges or a dedicated key with the `admin` scope. Keep machine credentials separate from browser cookies. The [HTTP reference](/http/) covers setup and key management. The [Dart client](/dart/) exposes one operation for structured administrative changes.
+Use a browser session with administrator privileges or a dedicated key with the `admin` scope. In the unified VNVault app (including the web build served at the instance origin), these controls live under **Settings → Server (Admin)**. Keep machine credentials separate from browser cookies. The [HTTP reference](/http/) covers setup and key management. The [Dart client](/dart/) exposes one operation for structured administrative changes.
 
 ```dart
 import 'dart:convert';

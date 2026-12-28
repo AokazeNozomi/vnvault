@@ -6,18 +6,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault/core/preferences.dart';
+import 'package:vnvault/core/session_providers.dart';
 import 'package:vnvault/features/connections/artwork_client.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/library/cover_picker_dialog.dart';
 import 'package:vnvault/features/library/details_view.dart';
 import 'package:vnvault/features/library/library_controller.dart';
 import 'package:vnvault/features/library/library_model.dart';
+import 'package:vnvault/features/library/vndb_match_dialog.dart';
 import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/settings/settings_view.dart';
 import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 
+import '../../support/admin_console_harness.dart';
 import '../../support/fakes.dart';
 
 class _Catalog extends Library {
@@ -77,6 +81,14 @@ Future<_Artwork> _open(
   );
   for (final path in images) {
     await art.prepare(path);
+  }
+  // Prepare proxy artwork paths silently when the test isn't asserting the
+  // cover rating matrix (where `metadata['image']` is explicitly set).
+  if (metadata['image'] == null) {
+    for (final id in [1, for (final r in related) r.id]) {
+      await art.prepare('/api/v1/artwork/entry/$id/cover');
+      await art.prepare('/api/v1/artwork/entry/$id/hero');
+    }
   }
   final book = Novel(1, 'Tide Letters', 'Tide', false, metadata);
   final database = FakeLibraryDatabase();
@@ -210,7 +222,6 @@ void main() {
         ],
       );
       for (final text in [
-        'Tide Letters',
         '潮の便り',
         'Shio no Tayori',
         'Lighthouse Letters · Cape Mail · Beacon Post',
@@ -222,6 +233,9 @@ void main() {
       ]) {
         expect(find.text(text), findsOneWidget);
       }
+      // Header renders 'Tide Letters'; GameBoxCover fallback also displays the title
+      // because unhydrated metadata without image/reviewedCover returns null.
+      expect(find.text('Tide Letters'), findsNWidgets(2));
       await _show(tester, 'Releases & patches');
       expect(find.text('2020-03-04 · Kite, Cove Studio'), findsOneWidget);
       expect(find.text('2022-05-06 · Moss'), findsOneWidget);
@@ -247,7 +261,7 @@ void main() {
       );
       await tester.tap(find.text('Later'));
       await tester.pumpAndSettle();
-      expect(find.text('Local sequel'), findsOneWidget);
+      expect(find.text('Local sequel'), findsWidgets);
       await tester.tap(find.text('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Related titles'), findsOneWidget);
@@ -370,10 +384,34 @@ void main() {
     (2, 0, ['/safe', '/east']),
     (0, 1, ['/safe', '/west']),
     (1, 1, ['/safe', '/east', '/west']),
-    (2, 1, ['/safe', '/east', '/west', '/cover']),
+    (
+      2,
+      1,
+      [
+        '/safe',
+        '/east',
+        '/west',
+        '/api/v1/artwork/entry/1/cover',
+      ],
+    ),
     (0, 2, ['/safe', '/west']),
-    (1, 2, ['/safe', '/east', '/west', '/reader-thumb']),
-    (2, 2, ['/safe', '/east', '/west', '/cover', '/reader-thumb', '/both']),
+    (
+      1,
+      2,
+      ['/safe', '/east', '/west', '/reader-thumb'],
+    ),
+    (
+      2,
+      2,
+      [
+        '/safe',
+        '/east',
+        '/west',
+        '/api/v1/artwork/entry/1/cover',
+        '/reader-thumb',
+        '/both',
+      ],
+    ),
   ]) {
     testWidgets('Artwork limits $sexual / $violence filter before loading', (
       tester,
@@ -428,4 +466,135 @@ void main() {
       }
     });
   }
+
+  testWidgets(
+    'Unhydrated metadata and malformed reviewedHero ratings never request proxy cover or hero',
+    (tester) async {
+      final invalidHeroes = <Object?>[
+        null,
+        {'sexual': null, 'violence': 0},
+        {'sexual': -1, 'violence': 0},
+        {'sexual': double.nan, 'violence': 0},
+        {'sexual': 'bad', 'violence': 0},
+        {'sexual': 2, 'violence': 0},
+      ];
+      for (final hero in invalidHeroes) {
+        final art = _Artwork();
+        final connection = FakeLibraryConnection(
+          online: true,
+          preferences: const Preferences(solid: true, sexual: 0, violence: 0),
+          origin: Uri.parse('https://library.invalid'),
+          artwork: art,
+        );
+        final book = Novel(1, 'Tide Letters', 'Tide', false, {
+          'id': 'v1',
+          'reviewedHero': ?hero,
+        });
+        final database = FakeLibraryDatabase();
+        await tester.pumpWidget(
+          TranslationProvider(
+            child: ProviderScope(
+              key: UniqueKey(),
+              overrides: [
+                connectionProvider.overrideWithValue(connection),
+                gameRuntimeProvider.overrideWithValue(GameRuntime()),
+                preferencesStoreProvider.overrideWithValue(database),
+                saveMappingStoreProvider.overrideWithValue(database),
+                libraryProvider.overrideWith(() => _Catalog([book])),
+                transfersControllerProvider.overrideWithBuild(
+                  (ref, controller) =>
+                      (queue: const [], active: null, progress: null),
+                ),
+              ],
+              child: MaterialApp(
+                theme: ThemeData.dark(),
+                builder: (_, child) => GlassTheme(
+                  data: const GlassThemeData(),
+                  child: InheritedGlassSurfaceStyle(
+                    surfaceStyle: GlassSurfaceStyle.solid,
+                    child: child!,
+                  ),
+                ),
+                home: DetailsView(novel: book),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(art.requested, isEmpty, reason: 'hero=$hero');
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'Cancelling VndbMatchDialog during Change Cover does not open CoverPickerDialog',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+
+      final server = ConsoleHarness(isWeb: true, isAdmin: true);
+      final book = Novel(1, 'Tide Letters', 'Tide', false, {
+        'id': 'v1',
+        'reviewedCover': {
+          'game': '555',
+          'version': 'v1',
+          'sexual': 0,
+          'violence': 0,
+        },
+      });
+      final art = _Artwork();
+      await art.prepare('/api/v1/artwork/entry/1/cover');
+      final connection = FakeLibraryConnection(
+        online: true,
+        client: server.client,
+        origin: Uri.parse('https://library.invalid'),
+        artwork: art,
+      );
+      final database = FakeLibraryDatabase();
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: ProviderScope(
+            overrides: [
+              isAdminProvider.overrideWithValue(true),
+              connectionProvider.overrideWithValue(connection),
+              gameRuntimeProvider.overrideWithValue(GameRuntime()),
+              preferencesStoreProvider.overrideWithValue(database),
+              saveMappingStoreProvider.overrideWithValue(database),
+              libraryProvider.overrideWith(() => _Catalog([book])),
+              transfersControllerProvider.overrideWithBuild(
+                (ref, controller) =>
+                    (queue: const [], active: null, progress: null),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.dark(),
+              builder: (_, child) => GlassTheme(
+                data: const GlassThemeData(),
+                child: InheritedGlassSurfaceStyle(
+                  surfaceStyle: GlassSurfaceStyle.solid,
+                  child: child!,
+                ),
+              ),
+              home: DetailsView(novel: book),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Change Cover'));
+      await tester.pumpAndSettle();
+      expect(find.byType(VndbMatchDialog), findsOneWidget);
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CoverPickerDialog), findsNothing);
+      expect(
+        server.operations.where((op) => op.$1 == 'previewCover'),
+        isEmpty,
+      );
+    },
+  );
 }

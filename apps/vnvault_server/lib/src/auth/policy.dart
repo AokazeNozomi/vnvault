@@ -89,10 +89,11 @@ final class RequestLimits {
     bool login = false,
     bool files = false,
     bool saves = false,
+    bool artwork = false,
     int? minute,
   }) {
     final now = minute ?? DateTime.now().millisecondsSinceEpoch ~/ 60000;
-    final key = '$login/$files/$saves/${rateBucket(address)}';
+    final key = '$login/$files/$saves/$artwork/${rateBucket(address)}';
     final last = _buckets.remove(key);
     final count = last != null && last.minute == now ? last.count + 1 : 1;
     if (_buckets.length >= capacity) _buckets.remove(_buckets.keys.first);
@@ -104,6 +105,8 @@ final class RequestLimits {
         ? 60000
         : saves
         ? 12000
+        : artwork
+        ? 6000
         : 1800;
     return count <= limit;
   }

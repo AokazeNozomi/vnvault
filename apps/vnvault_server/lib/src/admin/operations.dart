@@ -12,10 +12,17 @@ import '../library/cover.dart';
 import '../library/metadata.dart';
 import '../library/scan.dart';
 import '../play/broker.dart';
+import 'auto_importer.dart';
 import 'commands.dart';
 import 'downloads.dart';
+import 'hidden_store_items.dart';
 import 'inbox.dart';
 import 'promoter.dart';
+import 'staged_item_store.dart';
+
+typedef SessionFactory = Future<T> Function<T>(
+  Future<T> Function(Session session) action,
+);
 
 /// Serializes library scans without a microtask gap between releasing an
 /// in-flight scan and waking callers waiting to run a follow-up scan.
@@ -90,6 +97,10 @@ class AdminService {
     updateEntryTitle,
     BuildCatalog Function(Directory root)? buildCatalogForRoot,
     Future<Map<String, int>> Function(Directory root)? storageFn,
+    this._withSession,
+    StagedItemRepository Function(Session session)? stagedStoreFor,
+    HiddenStoreItemsRepository Function(Session session)? hiddenStoreFor,
+    AutoImporter? autoImporter,
   }) : _coverService = coverService ?? CoverService(),
        _importLibrary = importLibraryFn ?? importLibrary,
        _importMatches = importMatchesFn ?? importMatches,
@@ -111,27 +122,45 @@ class AdminService {
              columnValues: (row) => [row.title(title)],
            )),
        _buildCatalogForRoot = buildCatalogForRoot ?? BuildCatalog.forRoot,
-       _storage = storageFn ?? _defaultStorage {
+       _storage = storageFn ?? _defaultStorage,
+       _hasCustomStagedStore = stagedStoreFor != null,
+       _stagedStoreFor = stagedStoreFor ?? PostgresStagedItemStore.new,
+       _hiddenStoreFor = hiddenStoreFor ?? PostgresHiddenStoreItemsStore.new,
+       _explicitAutoImporter = autoImporter {
     _downloads =
         downloads ??
-        DownloadQueue((purchase, id, cancelled) {
-          final currentInbox = _inbox;
-          if (currentInbox == null) {
-            throw StateError('Configure STORE_INBOX');
-          }
-          return currentInbox.stage(
-            id,
-            cancelled,
-            (stage) => _extensions.download(
-              purchase.store,
-              purchase.product,
-              stage,
-              accountId: purchase.account,
-              snapshot: purchase.snapshot,
-              cancelled: cancelled,
-            ),
-          );
-        });
+        DownloadQueue(
+          (purchase, id, cancelled) {
+            final currentInbox = _inbox;
+            if (currentInbox == null) {
+              throw StateError('Configure STORE_INBOX');
+            }
+            return currentInbox.stage(
+              id,
+              cancelled,
+              (stage) => _extensions.download(
+                purchase.store,
+                purchase.product,
+                stage,
+                accountId: purchase.account,
+                snapshot: purchase.snapshot,
+                cancelled: cancelled,
+              ),
+            );
+          },
+          onStaged: (job, receipt) {
+            final importer = _resolvedAutoImporter;
+            if (importer == null) return;
+            unawaited(
+              importer.handleStaged(
+                job.purchase,
+                job.id,
+                receipt,
+                title: job.title,
+              ),
+            );
+          },
+        );
   }
 
   static AdminService? _instance;
@@ -190,11 +219,60 @@ class AdminService {
   _updateEntryTitle;
   final BuildCatalog Function(Directory root) _buildCatalogForRoot;
   final Future<Map<String, int>> Function(Directory root) _storage;
+  SessionFactory? _withSession;
+  final bool _hasCustomStagedStore;
+  final StagedItemRepository Function(Session session) _stagedStoreFor;
+  final HiddenStoreItemsRepository Function(Session session) _hiddenStoreFor;
+  final AutoImporter? _explicitAutoImporter;
+  AutoImporter? _cachedAutoImporter;
+  bool _initialized = false;
 
   final _jobs = <Map<String, Object>>[];
   final _active = <String>{};
   final _scans = ScanCoordinator();
   int _number = 0;
+
+  void attachSessionFactory(SessionFactory factory) {
+    _withSession = factory;
+    _cachedAutoImporter = null;
+  }
+
+  Future<void> initialize() async {
+    final withSession = _withSession;
+    if (withSession == null) return;
+    await withSession((session) async {
+      await _stagedStoreFor(session).initialize();
+      await _hiddenStoreFor(session).initialize();
+    });
+    _initialized = true;
+  }
+
+  AutoImporter? get _resolvedAutoImporter {
+    final explicit = _explicitAutoImporter;
+    if (explicit != null) return explicit;
+    final cached = _cachedAutoImporter;
+    if (cached != null) return cached;
+    final inbox = _inbox;
+    final libraryRoot = _libraryRoot;
+    final withSession = _withSession;
+    if (inbox == null || libraryRoot == null || withSession == null) {
+      return null;
+    }
+    return _cachedAutoImporter = AutoImporter(
+      inbox: inbox,
+      libraryRoot: libraryRoot,
+      scans: _scans,
+      withSession: withSession,
+      importLibraryFn: _importLibrary,
+      stagedStoreFor: _stagedStoreFor,
+      prewarmBuild: (session, destination) async {
+        final entry = await _findEntryByFolder(session, destination);
+        if (entry != null && entry.id != null) {
+          await _buildCatalogForRoot(libraryRoot).prepare(entry, '');
+        }
+      },
+    );
+  }
 
   Directory _requireLibraryRoot() {
     final root = _libraryRoot;
@@ -241,10 +319,7 @@ class AdminService {
       switch (command) {
         OverviewCommand() => _overview(),
         InboxCommand(:final page) => _withInbox(
-          (inbox) async => {
-            ...await inbox.list(page),
-            ...await _storage(inbox.directory),
-          },
+          (inbox) => _listInbox(session, inbox, page),
           unconfigured: {'configured': false},
         ),
         DownloadCommand(
@@ -252,23 +327,60 @@ class AdminService {
           :final productId,
           :final snapshot,
           :final account,
+          :final title,
         ) =>
           _withInbox(
-            (_) => _stageSingleDownload(id, productId, snapshot, account),
+            (_) => _stageSingleDownload(
+              id,
+              productId,
+              snapshot,
+              account,
+              title: title,
+            ),
           ),
         QueueDownloadsCommand(
           :final id,
           :final productIds,
           :final snapshot,
           :final account,
+          :final titles,
         ) =>
           _withInbox(
             (_) async => {
               'count': _downloads
-                  .enqueue(id, productIds, snapshot, account: account)
+                  .enqueue(
+                    id,
+                    productIds,
+                    snapshot,
+                    account: account,
+                    titles: titles,
+                  )
                   .length,
             },
           ),
+        ListHiddenStoreItemsCommand(:final store, :final account) => () async {
+          final items = await _hiddenStoreFor(session).list(
+            store: store,
+            account: account,
+          );
+          return jsonEncode({
+            'items': [for (final item in items) item.toJson()],
+          });
+        }(),
+        HideStoreItemCommand(:final store, :final account, :final productId) =>
+          () async {
+            await _hiddenStoreFor(session).hide(store, account, productId);
+            return jsonEncode({'ok': true});
+          }(),
+        UnhideStoreItemCommand(
+          :final store,
+          :final account,
+          :final productId,
+        ) =>
+          () async {
+            await _hiddenStoreFor(session).unhide(store, account, productId);
+            return jsonEncode({'ok': true});
+          }(),
         CancelDownloadCommand(:final id) => _withInbox((_) async {
           _downloads.cancel(id);
           return {};
@@ -278,11 +390,13 @@ class AdminService {
         ),
         VerifyStagedCommand(:final id, :final sha256, :final stamp) =>
           _withInbox(
-            (inbox) => _checkStaged(inbox, id, sha256, stamp, remove: false),
+            (inbox) =>
+                _checkStaged(session, inbox, id, sha256, stamp, remove: false),
           ),
         RemoveStagedCommand(:final id, :final sha256, :final stamp) =>
           _withInbox(
-            (inbox) => _checkStaged(inbox, id, sha256, stamp, remove: true),
+            (inbox) =>
+                _checkStaged(session, inbox, id, sha256, stamp, remove: true),
           ),
         CredentialApprovedCommand() => _setCredential(command),
         ConfigureApprovedCommand() => _configureExtension(command),
@@ -326,17 +440,18 @@ class AdminService {
           () => _promoteStaged(session, command, _requireLibraryRoot()),
         ),
         PreviewCoverCommand() => _runTrackedJob(
-          'previewCover:${command.id}',
+          'previewCover:${command.slot.name}:${command.id}',
           command.action,
           () => _coverService.preview(
             session,
             id: command.id,
             game: command.game,
             index: command.index,
+            slot: command.slot,
           ),
         ),
         SaveCoverCommand() => _runTrackedJob(
-          'saveCover:${command.id}',
+          'saveCover:${command.slot.name}:${command.id}',
           command.action,
           () => _coverService.save(
             session,
@@ -347,15 +462,17 @@ class AdminService {
             sexual: command.sexual,
             violence: command.violence,
             version: command.version,
+            slot: command.slot,
           ),
         ),
         RemoveCoverCommand() => _runTrackedJob(
-          'removeCover:${command.id}',
+          'removeCover:${command.slot.name}:${command.id}',
           command.action,
           () => _coverService.remove(
             session,
             id: command.id,
             version: command.version,
+            slot: command.slot,
           ),
         ),
         PatchesCommand() => _runTrackedJob(
@@ -457,6 +574,9 @@ class AdminService {
         (a, b) =>
             (b['submittedAt'] as String).compareTo(a['submittedAt'] as String),
       );
+    final attentionCount = _inbox == null
+        ? 0
+        : ((await _inbox.list(1))['count']! as int);
     return jsonEncode({
       'jobs': jobs,
       'hosts': hosts,
@@ -471,6 +591,8 @@ class AdminService {
               'state': host['state'],
             },
       ],
+      'attentionCount': attentionCount,
+      'downloadCount': _downloads.activeCount,
       'storage': await _storage(root),
     });
   }
@@ -504,7 +626,8 @@ class AdminService {
   ) async {
     final inbox = _inbox;
     if (inbox == null) throw StateError('Configure STORE_INBOX');
-    if (_downloads.active(command.id)) {
+    if (_downloads.active(command.id) ||
+        _resolvedAutoImporter?.isActive(command.id) == true) {
       throw StateError('Download still active');
     }
     final PromotionTarget resolvedTarget = switch (command.target) {
@@ -530,6 +653,7 @@ class AdminService {
     final indexed = isGame
         ? await _scans.runAfterCurrent(() => _importLibrary(session, root))
         : null;
+    await _tryDeleteStagedRecord(session, command.id);
     if (isGame) {
       try {
         final entry = await _findEntryByFolder(session, promoted.destination);
@@ -564,14 +688,68 @@ class AdminService {
     return jsonEncode(await action(inbox));
   }
 
+  Future<Map<String, Object>> _listInbox(
+    Session session,
+    StoreInbox inbox,
+    int page,
+  ) async {
+    final listing = await inbox.list(page);
+    final storage = await _storage(inbox.directory);
+    final rawItems = listing['items'];
+    if (rawItems is List<Map<String, Object>> &&
+        rawItems.isNotEmpty &&
+        (_hasCustomStagedStore || _initialized || _withSession != null)) {
+      final ids = [for (final row in rawItems) row['id']! as String];
+      final records = await _stagedStoreFor(session).findByJobIds(ids);
+      if (records.isNotEmpty) {
+        final enriched = <Map<String, Object>>[
+          for (final row in rawItems)
+            () {
+              final record = records[row['id']! as String];
+              if (record == null) return row;
+              return {
+                ...row,
+                'title': record.title,
+                'store': record.store,
+                'account': record.account,
+                'productId': record.productId,
+                if (record.attentionReason != null)
+                  'attentionReason': record.attentionReason!,
+              };
+            }(),
+        ];
+        return {...listing, 'items': enriched, ...storage};
+      }
+    }
+    return {...listing, ...storage};
+  }
+
+  Future<void> _tryDeleteStagedRecord(Session session, String jobId) async {
+    if (!_hasCustomStagedStore && !_initialized && _withSession == null) {
+      return;
+    }
+    try {
+      await _stagedStoreFor(session).delete(jobId);
+    } on Object {
+      // Best-effort metadata cleanup after manual remove or promote.
+    }
+  }
+
   Future<Map<String, Object>> _stageSingleDownload(
     String id,
     String productId,
     String snapshot,
-    String account,
-  ) async {
+    String account, {
+    String? title,
+  }) async {
     final job = _downloads
-        .enqueue(id, [productId], snapshot, account: account)
+        .enqueue(
+          id,
+          [productId],
+          snapshot,
+          account: account,
+          titles: title == null ? const {} : {productId: title},
+        )
         .single;
     final receipt = await job.done;
     if (receipt == null) {
@@ -583,14 +761,20 @@ class AdminService {
   }
 
   Future<Map<String, Object>> _checkStaged(
+    Session session,
     StoreInbox inbox,
     String id,
     String sha256,
     String stamp, {
     required bool remove,
   }) async {
-    if (_downloads.active(id)) throw StateError('Download still active');
+    if (_downloads.active(id) || _resolvedAutoImporter?.isActive(id) == true) {
+      throw StateError('Download still active');
+    }
     final ok = await inbox.check(id, sha256, stamp, remove: remove);
+    if (remove && ok) {
+      await _tryDeleteStagedRecord(session, id);
+    }
     return {'ok': ok};
   }
 }

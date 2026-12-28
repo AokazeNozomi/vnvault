@@ -37,9 +37,7 @@ void main() {
         final testDir = Directory(p.join(pkg.path, 'test'));
         if (!testDir.existsSync()) continue;
         final isApp =
-            parentName == 'apps' &&
-            (p.basename(pkg.path) == 'vnvault' ||
-                p.basename(pkg.path) == 'vnvault_admin');
+            parentName == 'apps' && p.basename(pkg.path) == 'vnvault';
         for (final entity in testDir.listSync(recursive: true)) {
           if (entity is! File || !entity.path.endsWith('.dart')) continue;
           final relative = p

@@ -11,6 +11,10 @@ import 'store.dart';
 bool _isFilesPath(String requestPath) =>
     requestPath == '/api/v1/files' || requestPath.startsWith('/api/v1/files/');
 
+bool _isArtworkPath(String requestPath) =>
+    requestPath == '/api/v1/artwork' ||
+    requestPath.startsWith('/api/v1/artwork/');
+
 final class LibraryAccess {
   LibraryAccess._(
     this.origin,
@@ -53,6 +57,14 @@ final class LibraryAccess {
     'x-frame-options': ['DENY'],
     'content-security-policy': ["default-src 'none'; frame-ancestors 'none'"],
   });
+
+  bool get allowLocalFallback =>
+      mode == 'local' || (oidc?.allowLocalFallback ?? false);
+  String? get providerName => oidc?.providerName;
+
+  /// Active instance registered during [initialize], exposed for endpoints
+  /// that report runtime auth capabilities without changing constructors.
+  static LibraryAccess? current;
 
   bool _ready = false;
   bool get isReady => _ready;
@@ -155,6 +167,7 @@ final class LibraryAccess {
         enableLogging: false,
       );
     }
+    current = this;
     _ready = true;
   }
 
@@ -205,7 +218,17 @@ final class LibraryAccess {
     if (token != null) {
       final machine = check(token);
       if (machine != null || !browserEnabled) return machine;
-      return AuthStore(session, policyId).lookup(token, browser: false);
+      final info = await AuthStore(
+        session,
+        policyId,
+      ).lookup(token, browser: false);
+      if (info != null &&
+          mode == 'oidc' &&
+          !allowLocalFallback &&
+          info.userIdentifier.startsWith('local:')) {
+        return null;
+      }
+      return info;
     }
     if (!browserEnabled) return null;
     if (mode == 'external') {
@@ -232,17 +255,31 @@ final class LibraryAccess {
     }
     final cookie = authCookie(request, sessionCookieName);
     if (cookie == null) return null;
-    return AuthStore(session, policyId).lookup(cookie, browser: true);
+    final info = await AuthStore(
+      session,
+      policyId,
+    ).lookup(cookie, browser: true);
+    if (info != null &&
+        mode == 'oidc' &&
+        !allowLocalFallback &&
+        info.userIdentifier.startsWith('local:')) {
+      return null;
+    }
+    return info;
   }
 
   Handler _protect(Handler next, {required bool rpc}) => (request) async {
     final response = await _dispatch(next, request, rpc);
     if (response is! Response) return response;
     final files = !rpc && _isFilesPath(request.url.path);
+    final artwork = !rpc && _isArtworkPath(request.url.path);
+    final artworkCacheControl = artwork
+        ? response.headers['cache-control']
+        : null;
     final headers = response.headers.toMap()
       ..addAll(rpcHeaders.toMap())
       ..['content-security-policy'] = [
-        if (files)
+        if (files || artwork)
           "sandbox; default-src 'none'; frame-ancestors 'none'"
         else if (rpc || request.url.path.startsWith('/auth/'))
           "default-src 'none'; frame-ancestors 'none'"
@@ -252,6 +289,9 @@ final class LibraryAccess {
               "img-src 'self' data: blob:; object-src 'none'; "
               "base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
       ];
+    if (artworkCacheControl != null && artworkCacheControl.isNotEmpty) {
+      headers['cache-control'] = artworkCacheControl.toList();
+    }
     return response.copyWith(headers: Headers.fromMap(headers));
   };
 
@@ -260,7 +300,8 @@ final class LibraryAccess {
       final path = request.url.path;
       final auth = !rpc && path.startsWith('/auth/');
       final files = !rpc && _isFilesPath(path);
-      if (!rpc && !auth && !files) return await next(request);
+      final artwork = !rpc && _isArtworkPath(path);
+      if (!rpc && !auth && !files && !artwork) return await next(request);
       if (!_ready) return Response(503);
       if (auth && !browserEnabled) return Response(404);
       final peer = request.connectionInfo.remote.address.toString();
@@ -282,6 +323,7 @@ final class LibraryAccess {
           !_limits.take(
             address,
             files: files,
+            artwork: artwork,
             saves: rpc && path == '/save/sync',
             login:
                 auth &&
@@ -290,6 +332,8 @@ final class LibraryAccess {
                   '/auth/password',
                   '/auth/setup',
                   '/auth/oidc/login',
+                  '/auth/device/login',
+                  '/auth/device/start',
                 }.contains(path),
           )) {
         final wait = 60 - DateTime.now().second;
@@ -309,8 +353,18 @@ final class LibraryAccess {
         return Response(403);
       }
       if (source != null && source != origin.origin) return Response(403);
+      final nativeDeviceAuth =
+          auth &&
+          writes &&
+          machine == null &&
+          const {
+            '/auth/device/start',
+            '/auth/device/poll',
+            '/auth/device/login',
+          }.contains(path);
       if (writes &&
           machine == null &&
+          !nativeDeviceAuth &&
           (auth || hasCookies || mode == 'external')) {
         final from = referer == null ? null : Uri.tryParse(referer);
         if (source == null &&

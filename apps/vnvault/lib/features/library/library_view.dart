@@ -1,32 +1,95 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/validation.dart' show defaultStoreAccountId;
 
+import '../../core/local_workspace_database.dart';
+import '../../core/platform.dart';
 import '../../core/preferences.dart';
+import '../../core/session_providers.dart';
+import '../../core/shelf_entry.dart';
+import '../../core/theme.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/art.dart';
-import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
 import '../settings/settings_controller.dart';
+import '../stores/stores_controller.dart';
+import '../stores/stores_model.dart';
+import 'add_game_dialog.dart';
 import 'artwork_controls_view.dart';
 import 'details_view.dart';
 import 'library_controller.dart';
 import 'library_model.dart';
+import 'local_game_files.dart';
+
+/// Identifies which source slice the Library shelf is currently displaying.
+sealed class ShelfSource {
+  const ShelfSource();
+
+  String get id;
+}
+
+final class AllGamesSource extends ShelfSource {
+  const AllGamesSource();
+
+  @override
+  String get id => 'all';
+}
+
+final class InstalledSource extends ShelfSource {
+  const InstalledSource();
+
+  @override
+  String get id => 'installed';
+}
+
+final class ServerSource extends ShelfSource {
+  const ServerSource();
+
+  @override
+  String get id => 'server';
+}
+
+final class StoreSource extends ShelfSource {
+  const StoreSource({required this.storeId, required this.name});
+
+  final String storeId;
+  final String name;
+
+  @override
+  String get id => 'store:$storeId';
+
+  @override
+  bool operator ==(Object other) =>
+      other is StoreSource && other.storeId == storeId && other.name == name;
+
+  @override
+  int get hashCode => Object.hash(storeId, name);
+}
 
 class LibraryView extends ConsumerStatefulWidget {
   const LibraryView({
-    required this.installed,
+    this.installed = false,
+    this.source,
+    this.sourceStrip,
+    this.scrollToTopRevision = 0,
     this.topBanner,
     this.onOpenSteam,
     this.detailsBuilder,
     super.key,
   });
+
   final bool installed;
+  final ShelfSource? source;
+  final Widget? sourceStrip;
+  final int scrollToTopRevision;
   final Widget Function(BuildContext context, List<Novel> novels, int revision)?
   topBanner;
   final VoidCallback? onOpenSteam;
   final Widget Function(BuildContext context, Novel novel)? detailsBuilder;
+
   @override
   ConsumerState<LibraryView> createState() => _LibraryViewState();
 }
@@ -37,38 +100,75 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
   final _firstResult = FocusNode();
   final _scroll = ScrollController();
   int _hostRevision = 0;
-  List<Novel>? _cachedNovels;
-  String? _cachedQuery;
-  bool? _cachedInstalled;
-  ({int spoiler, bool content, bool technical, bool sensitive})?
-  _cachedFilterKey;
-  List<Novel> _cachedEntries = const [];
+  String? _selectedAccount;
+  bool _showHidden = false;
+  StreamSubscription<List<LocalGame>>? _localSub;
+  LocalWorkspaceDatabase? _boundLocalDb;
+  List<LocalGame> _localGames = const [];
 
-  List<Novel> _filteredEntries(
-    List<Novel>? novels,
-    Preferences prefs,
-    ({int spoiler, bool content, bool technical, bool sensitive}) filterKey,
-  ) {
-    final query = _search.text;
-    if (identical(_cachedNovels, novels) &&
-        _cachedQuery == query &&
-        _cachedInstalled == widget.installed &&
-        _cachedFilterKey == filterKey) {
-      return _cachedEntries;
+  ShelfSource get _activeSource =>
+      widget.source ??
+      (widget.installed ? const InstalledSource() : const AllGamesSource());
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeLoadStore();
+  }
+
+  @override
+  void didUpdateWidget(LibraryView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _selectedAccount = null;
+      _showHidden = false;
+      _maybeLoadStore();
     }
-    _cachedNovels = novels;
-    _cachedQuery = query;
-    _cachedInstalled = widget.installed;
-    _cachedFilterKey = filterKey;
-    return _cachedEntries = Novel.forShelf(
-      novels?.where(
-            (n) => (!widget.installed || n.installed) && n.matches(query, prefs),
-          ) ??
-          const <Novel>[],
+    if (oldWidget.scrollToTopRevision != widget.scrollToTopRevision &&
+        _scroll.hasClients) {
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _maybeLoadStore() {
+    final source = _activeSource;
+    if (source is! StoreSource) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final hasServer = ref.read(hasServerConnectionProvider);
+      final isAdmin = ref.read(isAdminProvider);
+      if (hasServer && isAdmin) {
+        unawaited(
+          ref.read(storesControllerProvider.notifier).selectStore(source.storeId),
+        );
+      }
+    });
+  }
+
+  void _bindLocalDb(LocalWorkspaceDatabase? db) {
+    if (identical(_boundLocalDb, db)) return;
+    unawaited(_localSub?.cancel());
+    _localSub = null;
+    _boundLocalDb = db;
+    _localGames = const [];
+    if (db == null) return;
+    _localSub = db.watchGames().listen(
+      (rows) {
+        if (mounted) setState(() => _localGames = rows);
+      },
+      onError: (Object _) {
+        // Ignore teardown errors when closing workspace database.
+      },
     );
   }
+
   @override
   void dispose() {
+    unawaited(_localSub?.cancel());
     _search.dispose();
     _searchFocus.dispose();
     _firstResult.dispose();
@@ -85,7 +185,6 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
     if (_firstResult.context != null) {
       _firstResult.requestFocus();
     } else if (_scroll.hasClients) {
-      // A scrolled shelf may have disposed the first tile.
       _searchFocus.focusInDirection(TraversalDirection.down);
     } else if (_search.text.isEmpty) {
       _searchFocus.focusInDirection(TraversalDirection.up);
@@ -97,14 +196,185 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
   void _clear() {
     _search.clear();
     _filter();
-    // The first tile may not exist until the empty search rebuilds.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.isCurrentOf(context) == true) _results();
     });
   }
 
+  Future<void> _pullRefresh() async {
+    final source = _activeSource;
+    final hasServer = ref.read(hasServerConnectionProvider);
+    if (!hasServer) return;
+    if (source is StoreSource) {
+      await ref
+          .read(storesControllerProvider.notifier)
+          .refresh(source.storeId, sync: true, account: _selectedAccount);
+      return;
+    }
+    setState(() => _hostRevision++);
+    await ref.read(libraryProvider.notifier).refresh(metadataRefresh: true);
+  }
+
+  bool _matchesQuery(String title, String subtitle, String query) {
+    final terms = query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty);
+    if (terms.isEmpty) return true;
+    final hay = '$title $subtitle'.toLowerCase();
+    return terms.every(
+      (term) => term.startsWith('-') && term.length > 1
+          ? !hay.contains(term.substring(1))
+          : hay.contains(term),
+    );
+  }
+
+  List<_ShelfDisplayItem> _composeItems({
+    required ShelfSource source,
+    required List<Novel> serverNovels,
+    required StoreCatalogSlice? storeSlice,
+    required LinkedStore? linkedStore,
+    required Preferences prefs,
+    required String query,
+    required LibraryConnection? server,
+    required bool isAdmin,
+    required bool grid,
+  }) {
+    final online = server?.online == true;
+    final items = <_ShelfDisplayItem>[];
+
+    final localById = <int, LocalGame>{
+      for (final game in _localGames) game.id: game,
+    };
+
+    if (source is AllGamesSource || source is InstalledSource) {
+      for (final game in _localGames) {
+        if (!_matchesQuery(game.title, 'Installed', query)) continue;
+        final entry = LocalShelfEntry(
+          id: game.id,
+          title: game.title,
+          folderPath: game.folderPath,
+          executablePath: game.executablePath,
+          coverPath: game.coverPath,
+          steamAppId: game.steamAppId,
+          addedAt: game.addedAt,
+          lastPlayedAt: game.lastPlayedAt,
+        );
+        items.add(
+          _ShelfDisplayItem(
+            entry: entry,
+            subtitle: context.t.installed,
+            image: localFileImage(game.coverPath),
+            localGame: localById[game.id],
+          ),
+        );
+      }
+    }
+
+    if (source is AllGamesSource ||
+        source is InstalledSource ||
+        source is ServerSource) {
+      final filteredNovels = Novel.forShelf(
+        serverNovels.where(
+          (n) =>
+              (source is! InstalledSource || n.installed) &&
+              n.matches(query, prefs),
+        ),
+      );
+      for (final novel in filteredNovels) {
+        final entry = ServerShelfEntry(
+          entryId: novel.id,
+          title: novel.title,
+          folder: novel.folder,
+          installed: novel.installed,
+          metadata: novel.metadata,
+        );
+        items.add(
+          _ShelfDisplayItem(
+            entry: entry,
+            subtitle: novel.developer.isNotEmpty
+                ? novel.developer
+                : novel.installed
+                ? context.t.installed
+                : context.t.server,
+            image: server == null
+                ? null
+                : resolveNovelCover(
+                    novel,
+                    prefs,
+                    online: online,
+                    proxyOrigin: server.webOrigin,
+                    resolveRemote: (url) => server.artwork.image(url),
+                    small: grid,
+                  ),
+            novel: novel,
+          ),
+        );
+      }
+    }
+
+    if (source is StoreSource && storeSlice != null) {
+      final accountLabels = {
+        for (final acc in linkedStore?.accounts ?? const <StoreAccountInfo>[])
+          acc.id: acc.displayName,
+      };
+      for (final entry in storeSlice.items) {
+        if (_selectedAccount != null && entry.accountId != _selectedAccount) {
+          continue;
+        }
+        if (entry.hidden && !_showHidden) continue;
+        final storeLabel = linkedStore?.name ?? source.name;
+        final accountSuffix =
+            (linkedStore?.accounts.length ?? 0) > 1 &&
+                entry.accountId != defaultStoreAccountId
+            ? ' · ${accountLabels[entry.accountId] ?? entry.accountId}'
+            : '';
+        final subtitle = entry.hidden
+            ? '${context.t.hidden} · $storeLabel'
+            : '$storeLabel$accountSuffix';
+        if (!_matchesQuery(entry.title, subtitle, query)) continue;
+        ImageProvider? image;
+        if (isAdmin && online && server != null && entry.coverUrl != null) {
+          final uri = Uri.tryParse(entry.coverUrl!);
+          if (uri != null) image = server.artwork.image(uri);
+        }
+        items.add(
+          _ShelfDisplayItem(
+            entry: entry,
+            subtitle: subtitle,
+            image: image,
+          ),
+        );
+      }
+    }
+
+    return items;
+  }
+
+  String _heading(BuildContext context, ShelfSource source) => switch (source) {
+    AllGamesSource() => context.t.allGames,
+    InstalledSource() => context.t.installed,
+    ServerSource() => context.t.server,
+    StoreSource(:final name) => name,
+  };
+
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final t = context.t;
+    final source = _activeSource;
+    final isPrivate = ref.watch(isPrivateVaultProvider);
+    final localDb = isPrivate
+        ? null
+        : ref.watch(optionalLocalWorkspaceDatabaseProvider);
+    _bindLocalDb(localDb);
+
+    final hasServer = ref.watch(hasServerConnectionProvider);
+    final isAdmin = ref.watch(isAdminProvider);
+    final server = hasServer ? ref.watch(connectionProvider) : null;
+    final online = server?.online == true;
+
     final selectedPrefs = ref.watch(
       settingsProvider.select(
         (p) => (
@@ -129,22 +399,59 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
       technical: selectedPrefs.technical,
       sensitive: selectedPrefs.sensitive,
     );
-    final filterKey = (
-      spoiler: selectedPrefs.spoiler,
-      content: selectedPrefs.content,
-      technical: selectedPrefs.technical,
-      sensitive: selectedPrefs.sensitive,
-    );
     final grid = selectedPrefs.grid;
-    final server = ref.watch(connectionProvider);
-    final online = server.online;
-    final value = ref.watch(libraryProvider);
-    final catalog = value.asData?.value;
-    final entries = _filteredEntries(catalog?.novels, prefs, filterKey);
-    final t = context.t;
+
+    final libraryAsync = hasServer ? ref.watch(libraryProvider) : null;
+    final catalog = libraryAsync?.asData?.value;
+    final storesState = hasServer && isAdmin && source is StoreSource
+        ? ref.watch(storesControllerProvider)
+        : null;
+    final linkedStore = source is StoreSource
+        ? storesState?.stores
+              .where((s) => s.id == source.storeId)
+              .firstOrNull
+        : null;
+    final storeSlice = source is StoreSource
+        ? storesState?.catalogFor(source.storeId)
+        : null;
+
+    final items = _composeItems(
+      source: source,
+      serverNovels: catalog?.novels ?? const [],
+      storeSlice: storeSlice,
+      linkedStore: linkedStore,
+      prefs: prefs,
+      query: _search.text,
+      server: server,
+      isAdmin: isAdmin,
+      grid: grid,
+    );
+
+    final showProgress =
+        catalog?.refreshing == true ||
+        storeSlice?.loading == true ||
+        storeSlice?.syncing == true;
+    final showStoreFilterBar =
+        source is StoreSource &&
+        storeSlice != null &&
+        ((linkedStore?.accounts.length ?? 0) > 1 ||
+            storeSlice.hiddenCount > 0 ||
+            _showHidden);
+
     void changeLayout() => ref
         .read(settingsProvider.notifier)
         .update((current) => current.copyWith(grid: !current.grid));
+
+    Widget openItem(_ShelfDisplayItem item) => switch (item.entry) {
+      LocalShelfEntry() => DetailsView.local(game: item.localGame!),
+      ServerShelfEntry() =>
+        widget.detailsBuilder?.call(context, item.novel!) ??
+            DetailsView(novel: item.novel!),
+      StoreShelfEntry() => DetailsView.store(
+        entry: item.entry as StoreShelfEntry,
+      ),
+    };
+
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
@@ -160,62 +467,66 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (widget.sourceStrip != null) ...[
+            widget.sourceStrip!,
+            const SizedBox(height: 10),
+          ],
           Row(
             children: [
               Expanded(
-                child: Text(
-                  widget.installed ? t.installed : t.library,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -1,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _heading(context, source),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              color: colors.ink,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.5,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      '${items.length}',
+                      style: TextStyle(color: colors.muted, fontSize: 15),
+                    ),
+                  ],
+                ),
+              ),
+              if (source is InstalledSource && widget.onOpenSteam != null) ...[
+                IconButton(
+                  tooltip: t.openSteam,
+                  onPressed: widget.onOpenSteam,
+                  icon: Icon(
+                    Icons.videogame_asset_rounded,
+                    color: colors.muted,
+                    size: 20,
                   ),
                 ),
-              ),
-              if (catalog != null)
-                Text(
-                  '${entries.length}',
-                  style: const TextStyle(color: mist, fontSize: 17),
-                ),
-              const SizedBox(width: 10),
-              if (widget.installed && widget.onOpenSteam != null) ...[
-                FocusableGlassButton(
-                  tooltip: context.t.openSteam,
-                  height: 40,
-                  width: 40,
-                  shape: const LiquidOval(),
-                  icon: const Icon(Icons.videogame_asset_rounded),
-                  onPressed: widget.onOpenSteam,
-                ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
               ],
-              FocusableGlassButton(
-                tooltip: grid ? context.t.carousel : context.t.gridView,
-                height: 40,
-                width: 40,
-                shape: const LiquidOval(),
+              if (isDesktop && !isPrivate && localDb != null) ...[
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      AddGameDialog.show(context, database: localDb),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(t.addGame),
+                ),
+                const SizedBox(width: 6),
+              ],
+              IconButton(
+                tooltip: grid ? t.carousel : t.gridView,
+                onPressed: changeLayout,
                 icon: Icon(
                   grid ? Icons.view_carousel_rounded : Icons.grid_view_rounded,
+                  color: colors.muted,
+                  size: 20,
                 ),
-                onPressed: changeLayout,
-              ),
-              const SizedBox(width: 8),
-              FocusableGlassButton(
-                tooltip: t.refresh,
-                height: 40,
-                width: 40,
-                shape: const LiquidOval(),
-                enabled: catalog?.refreshing != true,
-                onPressed: catalog?.refreshing == true
-                    ? null
-                    : () {
-                        setState(() => _hostRevision++);
-                        ref
-                            .read(libraryProvider.notifier)
-                            .refresh(metadataRefresh: true);
-                      },
-                icon: const Icon(Icons.refresh_rounded),
               ),
             ],
           ),
@@ -224,8 +535,6 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             valueListenable: _search,
             builder: (context, value, field) => CallbackShortcuts(
               bindings: {
-                // Committing an IME candidate can change just the composing
-                // range. Keep the arrows and Enter available until then.
                 if (value.composing.isCollapsed) ...{
                   const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
                       _searchFocus.focusInDirection(TraversalDirection.up),
@@ -238,250 +547,386 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
               },
               child: field!,
             ),
-            child: GlassSearchBar(
+            child: TextField(
               focusNode: _searchFocus,
               controller: _search,
-              placeholder: t.search,
               onChanged: (_) => _filter(),
               onSubmitted: (_) => _results(),
+              decoration: InputDecoration(
+                hintText: t.search,
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  color: colors.muted,
+                  size: 20,
+                ),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                suffixIcon: _search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: t.cancel,
+                        onPressed: _clear,
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: colors.muted,
+                          size: 18,
+                        ),
+                      ),
+              ),
             ),
           ),
-          const SizedBox(height: 12),
-          if (online && !widget.installed && widget.topBanner != null)
+          if (showStoreFilterBar) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  if ((linkedStore?.accounts.length ?? 0) > 1) ...[
+                    FilterChip(
+                      label: Text(t.allAccounts),
+                      selected: _selectedAccount == null,
+                      showCheckmark: false,
+                      onSelected: (_) =>
+                          setState(() => _selectedAccount = null),
+                    ),
+                    const SizedBox(width: 6),
+                    for (final acc in linkedStore!.accounts) ...[
+                      FilterChip(
+                        label: Text(acc.displayName),
+                        selected: _selectedAccount == acc.id,
+                        showCheckmark: false,
+                        onSelected: (_) =>
+                            setState(() => _selectedAccount = acc.id),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                  if (storeSlice.hiddenCount > 0 || _showHidden)
+                    FilterChip(
+                      label: Text(t.showHidden),
+                      selected: _showHidden,
+                      showCheckmark: false,
+                      onSelected: (selected) =>
+                          setState(() => _showHidden = selected),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (online &&
+              source is! StoreSource &&
+              source is! InstalledSource &&
+              widget.topBanner != null)
             widget.topBanner!(
               context,
               catalog?.novels ?? const [],
               _hostRevision,
             ),
-          if (catalog?.stale == true)
+          if (source is! StoreSource && catalog?.stale == true && hasServer)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                online ? context.t.refreshFailed : context.t.offlineLibrary,
-                style: const TextStyle(color: mist),
+                online ? t.refreshFailed : t.offlineLibrary,
+                style: TextStyle(color: colors.muted, fontSize: 13),
+              ),
+            ),
+          if (source is StoreSource && storeSlice?.error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                t.storeSyncFailed,
+                style: TextStyle(color: colors.statusError, fontSize: 13),
               ),
             ),
           SizedBox(
             height: 2,
-            child: catalog?.refreshing == true
-                ? const LinearProgressIndicator()
-                : null,
+            child: showProgress ? const LinearProgressIndicator() : null,
           ),
           Expanded(
-            child: value.hasError
-                ? Center(
-                    child: TextButton(
-                      autofocus: true,
-                      onPressed: () => ref.invalidate(libraryProvider),
-                      child: Text(t.retry),
-                    ),
-                  )
-                : catalog == null
-                ? const Center(child: CircularProgressIndicator())
-                : entries.isEmpty
-                ? Focus(
-                    // Keep library shortcuts working without occupying a
-                    // tile's initial focus when the first sync completes.
-                    autofocus: true,
-                    skipTraversal: true,
-                    child: Center(
-                      child: Text(
-                        catalog.refreshing
-                            ? context.t.syncingLibrary
-                            : _search.text.isNotEmpty
-                            ? context.t.noMatches
-                            : widget.installed
-                            ? context.t.nothingInstalled
-                            : context.t.emptyLibrary,
-                        style: const TextStyle(color: mist),
-                      ),
-                    ),
-                  )
-                : LayoutBuilder(
-                    builder: (context, box) {
-                      Widget card(BuildContext context, int i) {
-                        final novel = entries[i];
-                        return _Tile(
-                          key: ValueKey(novel.id),
-                          novel: novel,
-                          solid: prefs.solid,
-                          focusNode: i == 0 ? _firstResult : null,
-                          image: resolveNovelCover(
-                            novel,
-                            prefs,
-                            online: online,
-                            resolveRemote: (url) => server.artwork.image(url),
-                            small: grid,
-                          ),
-                          onPressed: () async {
-                            await Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (context) =>
-                                    widget.detailsBuilder?.call(
-                                      context,
-                                      novel,
-                                    ) ??
-                                    DetailsView(novel: novel),
-                              ),
-                            );
-                            if (mounted && online && !widget.installed) {
-                              setState(() => _hostRevision++);
-                            }
-                          },
-                        );
-                      }
-
-                      if (grid) {
-                        return GridView.builder(
-                          key: const PageStorageKey('grid'),
-                          controller: _scroll,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 228,
-                                childAspectRatio: .69,
-                                crossAxisSpacing: 12,
-                                mainAxisSpacing: 12,
-                              ),
-                          itemCount: entries.length,
-                          itemBuilder: card,
-                        );
-                      }
-                      return Center(
-                        child: SizedBox(
-                          height: box.maxHeight.clamp(0, 520).toDouble(),
-                          child: ListView.separated(
-                            key: const PageStorageKey('carousel'),
-                            controller: _scroll,
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            itemCount: entries.length,
-                            itemBuilder: (context, i) => AspectRatio(
-                              aspectRatio: .68,
-                              child: card(context, i),
-                            ),
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 14),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+            child: RefreshIndicator(
+              onRefresh: _pullRefresh,
+              child: _buildShelfBody(
+                context,
+                source: source,
+                items: items,
+                grid: grid,
+                hasServer: hasServer,
+                libraryAsync: libraryAsync,
+                catalog: catalog,
+                storeSlice: storeSlice,
+                openItem: openItem,
+                online: online,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
-}
 
-class _Tile extends StatefulWidget {
-  const _Tile({
-    super.key,
-    required this.novel,
-    required this.solid,
-    required this.focusNode,
-    required this.image,
-    required this.onPressed,
-  });
-  final Novel novel;
-  final bool solid;
-  final FocusNode? focusNode;
-  final ImageProvider? image;
-  final VoidCallback onPressed;
-  @override
-  State<_Tile> createState() => _TileState();
-}
+  Widget _buildShelfBody(
+    BuildContext context, {
+    required ShelfSource source,
+    required List<_ShelfDisplayItem> items,
+    required bool grid,
+    required bool hasServer,
+    required AsyncValue<Catalog>? libraryAsync,
+    required Catalog? catalog,
+    required StoreCatalogSlice? storeSlice,
+    required Widget Function(_ShelfDisplayItem item) openItem,
+    required bool online,
+  }) {
+    final colors = AppColors.of(context);
+    final t = context.t;
 
-class _TileState extends State<_Tile> {
-  bool _focus = false;
-  @override
-  Widget build(BuildContext context) {
-    final n = widget.novel;
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: _focus ? accent : Colors.white12,
-          width: _focus ? 3 : 1,
-        ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Cover(id: n.id, image: widget.image),
-            if (n.installed)
-              Positioned(
-                top: 12,
-                right: 12,
-                child: Tooltip(
-                  message: context.t.downloaded,
-                  child: const CircleAvatar(
-                    backgroundColor: ink,
-                    radius: 14,
-                    child: Icon(Icons.check, size: 18, color: accent),
-                  ),
-                ),
-              ),
-            Positioned(
-              left: 8,
-              right: 8,
-              bottom: 8,
-              child: GlassContainer(
-                // Keep tile captions shader-free to avoid nesting refractive
-                // glass layers across scrolling library shelves.
-                surfaceStyle: GlassSurfaceStyle.solid,
-                shape: const LiquidRoundedSuperellipse(borderRadius: 14),
-                tintColor: widget.solid
-                    ? const Color(0xEC0A0F1E)
-                    : const Color(0xB80E162B),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      n.title,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                    if (n.developer.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        n.developer,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: mist, fontSize: 13),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+    if (source is! StoreSource &&
+        hasServer &&
+        libraryAsync?.hasError == true &&
+        items.isEmpty) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 80),
+          Center(
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => ref.invalidate(libraryProvider),
+              child: Text(t.retry),
             ),
-            Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                focusNode: widget.focusNode,
-                autofocus: widget.focusNode != null,
-                onTap: widget.onPressed,
-                onFocusChange: (focus) {
-                  if (mounted) setState(() => _focus = focus);
-                },
+          ),
+        ],
+      );
+    }
+
+    if (source is! StoreSource &&
+        hasServer &&
+        catalog == null &&
+        items.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (source is StoreSource &&
+        (storeSlice == null || storeSlice.loading) &&
+        items.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (items.isEmpty) {
+      final message = catalog?.refreshing == true || storeSlice?.syncing == true
+          ? t.syncingLibrary
+          : _search.text.isNotEmpty
+          ? t.noMatches
+          : source is StoreSource
+          ? t.storeEmpty
+          : source is InstalledSource
+          ? t.nothingInstalled
+          : t.emptyLibrary;
+      return Focus(
+        autofocus: true,
+        skipTraversal: true,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 80),
+            Center(
+              child: Text(
+                message,
+                style: TextStyle(color: colors.muted, fontSize: 14),
               ),
             ),
           ],
         ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        Widget buildCard(BuildContext context, int i) {
+          final item = items[i];
+          return _ShelfCard(
+            key: ValueKey(item.entry.key),
+            item: item,
+            focusNode: i == 0 ? _firstResult : null,
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => openItem(item)),
+              );
+              if (mounted && online && source is! StoreSource) {
+                setState(() => _hostRevision++);
+              }
+            },
+          );
+        }
+
+        if (grid) {
+          const spacing = 16.0;
+          const mainSpacing = 22.0;
+          const maxExtent = 192.0;
+          final availableWidth = box.maxWidth.clamp(120.0, 4096.0);
+          final columns = (availableWidth / (maxExtent + spacing)).ceil().clamp(
+            2,
+            10,
+          );
+          final tileWidth =
+              (availableWidth - spacing * (columns - 1)) / columns;
+          final mainAxisExtent = tileWidth * 1.5 + 78.0;
+          return GridView.builder(
+            key: PageStorageKey('shelf-grid-${source.id}'),
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(top: 10, bottom: 96),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: spacing,
+              mainAxisSpacing: mainSpacing,
+              mainAxisExtent: mainAxisExtent,
+            ),
+            itemCount: items.length,
+            itemBuilder: buildCard,
+          );
+        }
+
+        final height = box.maxHeight.clamp(220.0, 460.0);
+        final cardWidth = ((height - 78.0) * (2 / 3)).clamp(120.0, 260.0);
+        return Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            height: height,
+            child: ListView.separated(
+              key: PageStorageKey('shelf-carousel-${source.id}'),
+              controller: _scroll,
+              scrollDirection: Axis.horizontal,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(top: 10, bottom: 20),
+              itemCount: items.length,
+              itemBuilder: (context, i) => SizedBox(
+                width: cardWidth,
+                child: buildCard(context, i),
+              ),
+              separatorBuilder: (_, _) => const SizedBox(width: 16),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+final class _ShelfDisplayItem {
+  const _ShelfDisplayItem({
+    required this.entry,
+    required this.subtitle,
+    this.image,
+    this.novel,
+    this.localGame,
+  });
+
+  final ShelfEntry entry;
+  final String subtitle;
+  final ImageProvider? image;
+  final Novel? novel;
+  final LocalGame? localGame;
+}
+
+class _ShelfCard extends StatefulWidget {
+  const _ShelfCard({
+    super.key,
+    required this.item,
+    required this.focusNode,
+    required this.onPressed,
+  });
+
+  final _ShelfDisplayItem item;
+  final FocusNode? focusNode;
+  final VoidCallback onPressed;
+
+  @override
+  State<_ShelfCard> createState() => _ShelfCardState();
+}
+
+class _ShelfCardState extends State<_ShelfCard> {
+  bool _focused = false;
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final item = widget.item;
+    final entry = item.entry;
+    final dotColor = entry.isInstalled ? colors.statusReady : colors.muted;
+
+    return InkWell(
+      focusNode: widget.focusNode,
+      autofocus: widget.focusNode != null,
+      borderRadius: BorderRadius.circular(10),
+      onTap: widget.onPressed,
+      onHover: (hovered) {
+        if (mounted && _hovered != hovered) setState(() => _hovered = hovered);
+      },
+      onFocusChange: (focused) {
+        if (mounted && _focused != focused) setState(() => _focused = focused);
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: _focused
+                  ? Border.all(color: colors.ink, width: 2)
+                  : _hovered
+                  ? Border.all(color: colors.ink.withValues(alpha: 0.35))
+                  : null,
+            ),
+            child: GameBoxCover(
+              title: entry.displayTitle,
+              seed: entry.key.hashCode,
+              image: item.image,
+              borderRadius: 10,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            entry.displayTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colors.ink,
+              fontSize: 13.5,
+              height: 1.22,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.15,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  item.subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: colors.muted, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

@@ -219,18 +219,32 @@ class ProviderTransport {
         return Uri.parse(location);
       });
 
+  static const _allowedArtworkMimeTypes = {
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+  };
+
+  /// Validates the HTTP status and MIME type of an upstream artwork response.
+  /// Non-200 status errors are reported as [UpstreamHttpException] first so
+  /// callers (such as Steam capsule fallback) can handle 404 distinctly.
+  static void checkArtworkResponse(int statusCode, String? mimeType) {
+    if (statusCode != HttpStatus.ok) {
+      throw UpstreamHttpException(statusCode);
+    }
+    if (!_allowedArtworkMimeTypes.contains(mimeType)) {
+      throw StateError('Invalid artwork response');
+    }
+  }
+
   /// Fetch a small artwork rendition using the same vetted TLS connection as
   /// provider requests. Artwork servers never receive an API credential.
   Future<List<int>> artwork(Uri uri, {required int limit}) =>
       _request(uri, null, null, const Duration(seconds: 20), (response) async {
-        if (response.statusCode != HttpStatus.ok ||
-            !{
-              'image/jpeg',
-              'image/png',
-              'image/webp',
-            }.contains(response.headers.contentType?.mimeType)) {
-          throw StateError('Invalid artwork response');
-        }
+        checkArtworkResponse(
+          response.statusCode,
+          response.headers.contentType?.mimeType,
+        );
         final bytes = <int>[];
         await for (final chunk in _bounded(response, limit)) {
           bytes.addAll(chunk);

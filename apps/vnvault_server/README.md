@@ -27,7 +27,11 @@ This checks the CLI workflow. Game-specific compatibility still needs a separate
 | `DB_HOST`, `DB_PASSWORD` | PostgreSQL host and password. The development database and user are both named `vnvault`, on port 5432. |
 | `API_KEY`, `API_KEY_SCOPES` | Optional machine credential with comma-separated scopes. Defaults to `library.read`. Prefer named, revocable user keys for devices. |
 | `AUTH_MODE`, `PUBLIC_BASE_URL` | Use `local`, `oidc` or `external`. Supply the exact public origin for browser access. |
-| `ADMIN_ROOT` | Absolute directory containing the Flutter web build. |
+| `OIDC_PROVIDER_NAME` | Optional display label for the SSO sign-in button (max 64 characters; defaults to `SSO`). |
+| `OIDC_SCOPES` | Optional space-separated OIDC scopes (`openid` is always included; defaults to `openid profile groups`). |
+| `OIDC_ALLOW_LOCAL_FALLBACK` | Set to `true` to keep local username and password sign-in available alongside OIDC. |
+| `ARTWORK_CACHE_DIR` | Optional absolute directory for the bounded artwork cache served under `/api/v1/artwork/*`. When unset, defaults to an `artwork` sibling directory beside `BUILD_DIGEST_CACHE`, or in-memory caching. |
+| `ADMIN_ROOT` | Absolute directory containing the unified `apps/vnvault` Flutter Web build. |
 | `VNV_HOSTS`, `HOST_AGENT_KEY` | Optional [dedicated display registration](../vnvault_host/README.md). |
 
 For a development environment with these variables set, run `dart run bin/main.dart --apply-migrations` from this directory. Use the migration flag for initial setup and pending schema changes. Treat database access and the API as private to the development network. The smoke test uses unencrypted loopback HTTP and isolated database traffic.
@@ -38,7 +42,7 @@ The generated `play.control(host, id, action)` RPC accepts `start` for an idle h
 
 - **GET** `/healthz` on port 8082 returns plain text `ok` when the web process is listening. It does not signal scan completion.
 - **POST** `/library/list` on the internal RPC port 8080 returns up to 100 entries ordered by folder. The proxy publishes it as `/api/rpc/library/list`. Use `client.library.list(offset: 0)` with a `ClientAuthKeyProvider`. Browser sessions use same-origin cookies. Keep token requests separate from browser cookies and Origin headers.
-- Authentication and file downloads use port 8082. File requests identify a build digest and ordinal. See the [documentation site](../../docs/site/) for HTTP and generated RPC references.
+- Authentication, file downloads (`/api/v1/files/*`), and cached artwork (`/api/v1/artwork/*`) use port 8082. File requests identify a build digest and ordinal. See the [documentation site](../../docs/site/) for HTTP and generated RPC references.
 
 ## Import rules and limits
 

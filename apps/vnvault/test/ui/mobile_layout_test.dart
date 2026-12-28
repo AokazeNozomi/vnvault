@@ -1,15 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault/ui/glass_controls.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
+import 'package:vnvault/ui/glass_controls.dart';
 
 import '../support/test_folder.dart';
 
 void main() {
   for (final size in [const Size(402, 874), const Size(1376, 1032)]) {
     testWidgets(
-      'offline search, rotation, disconnect and settings persistence at $size',
+      'local-first search, rotation and settings persistence at $size',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
@@ -42,45 +42,38 @@ void main() {
           await tester.pump(const Duration(milliseconds: 450));
         }
 
-        const address = 'https://example.invalid';
-        await waitFor(find.text('Open offline'));
-        await tester.enterText(find.byType(TextField).first, address);
-        for (var visit = 0; visit < 2; visit++) {
-          await press(find.text('Open offline'));
-          await waitFor(find.text('Your library is empty.'));
-          await tester.enterText(find.byType(TextField), 'test search');
+        await waitFor(find.text('Your library is empty.'));
+        expect(find.text('Open offline'), findsNothing);
+        await tester.enterText(find.byType(TextField), 'test search');
+        await tester.pump();
+        for (final rotated in [Size(size.height, size.width), size]) {
+          tester.view.physicalSize = rotated;
           await tester.pump();
-          for (final rotated in [Size(size.height, size.width), size]) {
-            tester.view.physicalSize = rotated;
-            await tester.pump();
-            await tester.pump(const Duration(milliseconds: 450));
-            expect(find.text('No matches'), findsOneWidget);
-            expect(
-              tester.widget<TextField>(find.byType(TextField)).controller?.text,
-              'test search',
-            );
-            expect(tester.takeException(), isNull);
-          }
-          await press(find.byTooltip('Settings'));
-          await waitFor(find.text('example.invalid'));
-          const revision = String.fromEnvironment('VNV_REVISION');
-          if (RegExp(r'^[0-9a-f]{40}$').hasMatch(revision)) {
-            final build = find.text('VNVault · ${revision.substring(0, 12)}');
-            expect(build.hitTestable(), findsOneWidget);
-            expect(find.byTooltip(revision), findsOneWidget);
-          } else {
-            expect(find.textContaining('VNVault · '), findsNothing);
-          }
-          if (visit == 0) await press(find.text('Reduce transparency'));
-          final toggle = find.widgetWithText(
-            FocusableGlassSwitchRow,
-            'Reduce transparency',
+          await tester.pump(const Duration(milliseconds: 450));
+          expect(find.text('No matches'), findsOneWidget);
+          expect(
+            tester.widget<TextField>(find.byType(TextField)).controller?.text,
+            'test search',
           );
-          expect(tester.widget<FocusableGlassSwitchRow>(toggle).value, isTrue);
-          await press(find.text('Disconnect'));
-          await waitFor(find.text('Open offline'));
-          await waitFor(find.text('$address/'));
+          expect(tester.takeException(), isNull);
         }
+        await press(find.text('Settings').first);
+        await waitFor(find.text('Not connected to a server'));
+        const revision = String.fromEnvironment('VNV_REVISION');
+        if (RegExp(r'^[0-9a-f]{40}$').hasMatch(revision)) {
+          final build = find.text('VNVault · ${revision.substring(0, 12)}');
+          expect(build.hitTestable(), findsOneWidget);
+          expect(find.byTooltip(revision), findsOneWidget);
+        } else {
+          expect(find.textContaining('VNVault · '), findsNothing);
+        }
+        await press(find.text('Reduce transparency'));
+        final toggle = find.widgetWithText(
+          FocusableGlassSwitchRow,
+          'Reduce transparency',
+        );
+        expect(tester.widget<FocusableGlassSwitchRow>(toggle).value, isTrue);
+        expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
       },

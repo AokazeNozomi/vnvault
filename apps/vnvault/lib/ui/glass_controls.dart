@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'art.dart';
+import '../core/theme.dart';
 
 const _activateShortcuts = <ShortcutActivator, Intent>{
   SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
@@ -61,16 +61,8 @@ class _FocusableGlassShellState extends State<_FocusableGlassShell> {
   );
 }
 
-/// Darken light accents so white labels inside [GlassButtonStyle.prominent]
-/// maintain readable contrast against the tinted capsule.
-Color _prominentTintFor(Color base) {
-  if (base.computeLuminance() <= 0.30) return base;
-  final hsl = HSLColor.fromColor(base);
-  return hsl.withLightness(hsl.lightness.clamp(0.18, 0.28)).toColor();
-}
-
 /// Focusable, gamepad-ready wrapper around [GlassButton] with a visible
-/// [accent] focus ring.
+/// neutral focus ring driven by [AppColors].
 class FocusableGlassButton extends StatelessWidget {
   const FocusableGlassButton({
     super.key,
@@ -80,7 +72,7 @@ class FocusableGlassButton extends StatelessWidget {
     this.style = GlassButtonStyle.filled,
     this.height = 44,
     this.width,
-    this.shape = const LiquidRoundedSuperellipse(borderRadius: 22),
+    this.shape = const LiquidRoundedSuperellipse(borderRadius: 10),
     this.surfaceStyle,
     this.enabled = true,
     this.autofocus = false,
@@ -101,18 +93,19 @@ class FocusableGlassButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final interactive = enabled && onPressed != null;
     final iconOnly = label == null && icon != null;
     final effectiveWidth = width ?? (iconOnly ? height : null);
     final effectivePadding = iconOnly ? EdgeInsets.zero : null;
     final effectiveTint = style == GlassButtonStyle.prominent
-        ? _prominentTintFor(GlassTheme.of(context).accentColor)
+        ? colors.primaryBg
+        : style == GlassButtonStyle.filled
+        ? colors.elevated
         : null;
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final iconFg = style == GlassButtonStyle.prominent
-        ? Colors.white
-        : (isDark ? Colors.white : const Color(0xFF111318));
+        ? colors.primaryFg
+        : colors.ink;
     final button = iconOnly
         ? GlassButton.custom(
             onTap: interactive ? onPressed : null,
@@ -161,7 +154,7 @@ class FocusableGlassButton extends StatelessWidget {
           decoration: ShapeDecoration(
             shape: shape.copyWith(
               side: focused
-                  ? const BorderSide(color: accent, width: 2.5)
+                  ? BorderSide(color: colors.ink, width: 2)
                   : BorderSide.none,
             ),
           ),
@@ -216,7 +209,7 @@ class FocusableGlassSwitchRow extends StatelessWidget {
         onTap: interactive ? toggle : null,
         child: DecoratedBox(
           position: DecorationPosition.foreground,
-          decoration: _rowFocusDecoration(focused),
+          decoration: _rowFocusDecoration(context, focused),
           child: GlassListTile(
             title: title,
             padding: _padding,
@@ -291,7 +284,7 @@ class FocusableGlassSegmentedRow extends StatelessWidget {
       },
       builder: (context, focused) => DecoratedBox(
         position: DecorationPosition.foreground,
-        decoration: _rowFocusDecoration(focused),
+        decoration: _rowFocusDecoration(context, focused),
         child: LayoutBuilder(
           builder: (context, constraints) {
             if (constraints.maxWidth < 460) {
@@ -325,10 +318,13 @@ class FocusableGlassSegmentedRow extends StatelessWidget {
   }
 }
 
-BoxDecoration _rowFocusDecoration(bool focused) => BoxDecoration(
-  color: focused ? accent.withValues(alpha: 0.10) : null,
-  border: focused ? Border.all(color: accent, width: 2) : null,
-);
+BoxDecoration _rowFocusDecoration(BuildContext context, bool focused) {
+  final colors = AppColors.of(context);
+  return BoxDecoration(
+    color: focused ? colors.ink.withValues(alpha: 0.08) : null,
+    border: focused ? Border.all(color: colors.ink, width: 1.5) : null,
+  );
+}
 
 class _CycleSegmentIntent extends Intent {
   const _CycleSegmentIntent(this.delta);

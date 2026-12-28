@@ -56,9 +56,12 @@ void main() {
         ),
       ),
     );
-    // Both handlers belong to the same rendered frame.
+    // Both handlers belong to the same rendered frame when visible.
+    final webRtc = find.text('Use WebRTC instead of WebSockets');
     await tester.tap(find.text('Reduce transparency'));
-    await tester.tap(find.text('Use WebRTC instead of WebSockets'));
+    await tester.ensureVisible(webRtc);
+    await tester.pumpAndSettle();
+    await tester.tap(webRtc);
     await tester.pumpAndSettle();
     final rate = find.text('Request 60 fps instead of 30');
     await tester.ensureVisible(rate);

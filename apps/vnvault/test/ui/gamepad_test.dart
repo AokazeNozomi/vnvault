@@ -8,8 +8,9 @@ import 'package:gstreamer_flutter/selkies_player.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:selkies_dart/selkies_dart.dart' show SelkiesControls;
-import 'package:vnvault/app/home.dart';
+import 'package:vnvault/app/app_shell.dart';
 import 'package:vnvault/core/preferences.dart';
+import 'package:vnvault/core/theme.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
@@ -102,7 +103,7 @@ Future<void> _mount(
         child: GamepadNavigation(
           child: MaterialApp(
             shortcuts: VNVault.shortcuts,
-            theme: ThemeData.dark(),
+            theme: buildAppTheme(Brightness.dark),
             builder: (_, child) => GlassTheme(
               data: const GlassThemeData(),
               child: InheritedGlassSurfaceStyle(
@@ -112,7 +113,7 @@ Future<void> _mount(
                 child: child!,
               ),
             ),
-            home: Home(onDisconnect: () async {}),
+            home: AppShell(onDisconnect: () async {}),
           ),
         ),
       ),
@@ -196,6 +197,7 @@ void main() {
         expect(tester.testTextInput.isVisible, isFalse);
         await pad.tap('y');
         expect(session.database.saved, hasLength(1));
+        await pad.tap('rightShoulder');
         await pad.tap('rightShoulder');
         await pad.tap('rightShoulder');
         expect(find.text('No pending downloads'), findsOneWidget);
@@ -323,6 +325,7 @@ void main() {
       await _press(tester, _Key.gameButtonB);
       expect(tester.testTextInput.isVisible, isFalse);
       await _press(tester, _Key.gameButtonRight1);
+      await _press(tester, _Key.gameButtonRight1);
       expect(find.text('No pending downloads'), findsOneWidget);
       await _press(tester, _Key.gameButtonRight1);
       expect(find.text('Reduce transparency'), findsOneWidget);
@@ -341,10 +344,28 @@ void main() {
     (tester) async {
       final session = _Session();
       await _mount(tester, session);
+      bool settingsFocused() {
+        final focused = FocusManager.instance.primaryFocus?.context;
+        if (focused == null) return false;
+        return find
+            .descendant(
+              of: find.byElementPredicate((e) => e == focused),
+              matching: find.text('Settings'),
+            )
+            .evaluate()
+            .isNotEmpty;
+      }
+
       await _press(tester, _Key.arrowLeft);
-      for (var step = 0; step < 3; step++) {
+      // Spatial focus enters the sidebar on the row nearest the first card;
+      // step until the Settings row is focused, then activate it.
+      for (var step = 0; step < 6 && !settingsFocused(); step++) {
         await _press(tester, _Key.arrowDown);
       }
+      for (var step = 0; step < 6 && !settingsFocused(); step++) {
+        await _press(tester, _Key.arrowUp);
+      }
+      expect(settingsFocused(), isTrue);
       await _press(tester, _Key.enter);
       expect(find.text('Reduce transparency'), findsOneWidget);
       await _press(tester, _Key.arrowDown);

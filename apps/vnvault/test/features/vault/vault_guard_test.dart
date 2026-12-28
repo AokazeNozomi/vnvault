@@ -93,7 +93,7 @@ void main() {
     await sendCtrlShiftShortcut(tester, LogicalKeyboardKey.f12);
     await tester.pumpAndSettle();
     expect(controller.cleanupRequired, isTrue);
-    expect(find.text('Open a library'), findsNothing);
+    expect(find.text('All Games'), findsNothing);
     expect(
       find.textContaining('Files may still be accessible'),
       findsOneWidget,
@@ -111,7 +111,7 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(controller.cleanupRequired, isFalse);
-    expect(find.text('Open a library'), findsOneWidget);
+    expect(find.text('All Games'), findsWidgets);
     expect(find.text('Retry'), findsNothing);
     expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
     await tester.pumpWidget(const SizedBox());

@@ -1,0 +1,541 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:serverpod/serverpod.dart' show Session;
+import 'package:test/test.dart';
+import 'package:vnvault_client/validation.dart';
+import 'package:vnvault_server/src/admin/auto_importer.dart';
+import 'package:vnvault_server/src/admin/commands.dart';
+import 'package:vnvault_server/src/admin/downloads.dart';
+import 'package:vnvault_server/src/admin/inbox.dart';
+import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/admin/staged_item_store.dart';
+import 'package:vnvault_server/src/extensions/extensions.dart';
+import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
+import 'package:vnvault_server/src/library/scan.dart';
+import 'package:vnvault_server/src/play/broker.dart';
+
+import 'support/test_folder.dart';
+
+class _FakeSession implements Session {
+  @override
+  Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
+}
+
+class _InMemoryStagedItemStore implements StagedItemRepository {
+  _InMemoryStagedItemStore({this.onUpsert});
+
+  final Future<void> Function(StagedItemRecord record)? onUpsert;
+  final rows = <String, StagedItemRecord>{};
+  final deleted = <String>[];
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> upsert(StagedItemRecord record) async {
+    await onUpsert?.call(record);
+    rows[record.jobId] = record;
+  }
+
+  @override
+  Future<Map<String, StagedItemRecord>> findByJobIds(
+    Iterable<String> jobIds,
+  ) async => {
+    for (final id in jobIds) id: ?rows[id],
+  };
+
+  @override
+  Future<void> setAttentionReason(String jobId, String? reason) async {
+    final existing = rows[jobId];
+    if (existing == null) return;
+    rows[jobId] = reason == null
+        ? existing.copyWith(clearAttentionReason: true)
+        : existing.copyWith(attentionReason: reason);
+  }
+
+  @override
+  Future<void> delete(String jobId) async {
+    deleted.add(jobId);
+    rows.remove(jobId);
+  }
+
+  @override
+  Future<int> countAttention() async =>
+      rows.values.where((row) => row.attentionReason != null).length;
+}
+
+List<int> _makeZip(Map<String, String> entries) {
+  final archive = Archive();
+  for (final entry in entries.entries) {
+    archive.addFile(ArchiveFile.string(entry.key, entry.value));
+  }
+  return ZipEncoder().encode(archive);
+}
+
+void main() {
+  final snapshot = 'a' * 64;
+
+  group('hasLaunchableRelativePaths & hasLaunchableExecutable', () {
+    test('excludes helpers and ignored folders while accepting valid game executables', () async {
+      expect(
+        hasLaunchableRelativePaths([
+          'Unins000.exe',
+          'setup.exe',
+          'patcher.exe',
+          'UnityCrashHandler64.exe',
+          'redist/vcredist_x64.exe',
+          '_commonredist/dxsetup.exe',
+          'node_modules/tool/runner.exe',
+          'plugins/helper.exe',
+          'saves/game.exe',
+          'readme.txt',
+        ]),
+        isFalse,
+      );
+      expect(hasLaunchableRelativePaths(['game.exe']), isTrue);
+      expect(hasLaunchableRelativePaths(['bin/Story.EXE']), isTrue);
+      expect(hasLaunchableRelativePaths(['Patchwork/Patchwork.exe']), isTrue);
+      expect(hasLaunchableRelativePaths(['../escape.exe']), isFalse);
+      expect(hasLaunchableRelativePaths(['COM1/game.exe']), isFalse);
+
+      final helperOnlyDir = testFolder('vnvault-launch-helper-');
+      await File('${helperOnlyDir.path}/setup.exe').create(recursive: true);
+      await File('${helperOnlyDir.path}/redist/dxsetup.exe')
+          .create(recursive: true);
+      await File('${helperOnlyDir.path}/plugins/worker.exe')
+          .create(recursive: true);
+      await File('${helperOnlyDir.path}/readme.txt').create(recursive: true);
+      expect(hasLaunchableExecutable(helperOnlyDir), isFalse);
+
+      final gameDir = testFolder('vnvault-launch-game-');
+      await File('${gameDir.path}/bin/play.exe').create(recursive: true);
+      expect(hasLaunchableExecutable(gameDir), isTrue);
+
+      final rootExeDir = testFolder('vnvault-launch-root-');
+      await File('${rootExeDir.path}/game.exe').create(recursive: true);
+      expect(hasLaunchableExecutable(rootExeDir), isTrue);
+
+      final missingDir = Directory('${gameDir.path}/does-not-exist');
+      expect(hasLaunchableExecutable(missingDir), isFalse);
+    });
+  });
+
+  group('sanitizePromotionFolderName', () {
+    test('strips forbidden chars, dots/spaces, avoids Windows reserved names and truncates safely', () {
+      expect(
+        sanitizePromotionFolderName(
+          '  Foo: <Bar> / "Baz" | Q? * \x00  ',
+          fallback: 'fallback',
+        ),
+        'Foo Bar Baz Q',
+      );
+      expect(sanitizePromotionFolderName('...My Game... ', fallback: 'fb'), 'My Game');
+      expect(sanitizePromotionFolderName('CON', fallback: 'fb'), 'CON_game');
+      expect(sanitizePromotionFolderName('lpt9.txt', fallback: 'fb'), 'lpt9_game.txt');
+      expect(sanitizePromotionFolderName('nul', fallback: 'fb'), 'nul_game');
+      expect(sanitizePromotionFolderName('...', fallback: 'Backup Title'), 'Backup Title');
+      expect(sanitizePromotionFolderName(':::', fallback: '///'), 'game');
+
+      final longName = sanitizePromotionFolderName('A' * 200, fallback: 'fb');
+      expect(longName.length, lessThanOrEqualTo(120));
+      expect(isPortableName(longName, maxLength: 120), isTrue);
+
+      // Surrogate pair boundary check (emoji is 2 UTF-16 code units).
+      final emojiName = sanitizePromotionFolderName('🎮' * 80, fallback: 'fb');
+      expect(emojiName.length, lessThanOrEqualTo(120));
+      expect(isPortableName(emojiName, maxLength: 120), isTrue);
+    });
+  });
+
+  group('StoreInbox async lock queue', () {
+    test('serializes concurrent check calls instead of failing with Inbox busy', () async {
+      final root = Directory(
+        await testFolder('vnvault-inbox-lock-').resolveSymbolicLinks(),
+      );
+      final library = await Directory('${root.path}/library').create();
+      final inboxDir = await Directory('${root.path}/inbox').create();
+      final inbox = StoreInbox(inboxDir, library);
+      final bytes = _makeZip({'game.exe': 'ok'});
+      final digest = sha256.convert(bytes).toString();
+      final jobId = '1' * 32;
+      await inbox.stage(jobId, () => false, (stage) async {
+        final sub = await stage.createTemp('store-');
+        return File('${sub.path}/$digest').writeAsBytes(bytes);
+      });
+      final described = await inbox.describeItem(jobId, digest);
+      final stamp = described['stamp']! as String;
+
+      final results = await Future.wait([
+        inbox.check(jobId, digest, stamp, remove: false),
+        inbox.check(jobId, digest, stamp, remove: false),
+        inbox.check(jobId, digest, stamp, remove: false),
+      ]);
+      expect(results, [true, true, true]);
+    });
+  });
+
+  group('AutoImporter', () {
+    late Directory root;
+    late Directory library;
+    late Directory inboxDir;
+    late StoreInbox inbox;
+    late _InMemoryStagedItemStore store;
+    late ScanCoordinator scans;
+
+    setUp(() async {
+      final temp = testFolder('vnvault-auto-import-');
+      root = Directory(await temp.resolveSymbolicLinks());
+      library = await Directory('${root.path}/library').create();
+      inboxDir = await Directory('${root.path}/inbox').create();
+      inbox = StoreInbox(inboxDir, library);
+      store = _InMemoryStagedItemStore();
+      scans = ScanCoordinator();
+    });
+
+    Future<Receipt> stageArchive(String jobId, List<int> bytes) =>
+        inbox.stage(jobId, () => false, (stage) async {
+          final sub = await stage.createTemp('store-');
+          final digest = sha256.convert(bytes).toString();
+          return File('${sub.path}/$digest').writeAsBytes(bytes);
+        });
+
+    Future<T> fakeWithSession<T>(Future<T> Function(Session session) action) =>
+        action(_FakeSession());
+
+    Purchase samplePurchase(String product) => (
+      store: 'store-gog',
+      account: 'default',
+      product: product,
+      snapshot: snapshot,
+    );
+
+    test('happy path promotes, imports, then deletes staged file and record only after importLibrary completes', () async {
+      final jobId = 'a' * 32;
+      final receipt = await stageArchive(
+        jobId,
+        _makeZip({'Wrapped/game.exe': 'MZ-game', 'Wrapped/data.bin': 'payload'}),
+      );
+      final stagedPath = '${inboxDir.path}/vnv-$jobId-${receipt.digest}';
+      var stagedExistedDuringImport = false;
+      var recordExistedDuringImport = false;
+      var importCalls = 0;
+      String? prewarmed;
+
+      final importer = AutoImporter(
+        inbox: inbox,
+        libraryRoot: library,
+        scans: scans,
+        withSession: fakeWithSession,
+        stagedStoreFor: (_) => store,
+        importLibraryFn: (_, _) async {
+          importCalls++;
+          stagedExistedDuringImport = File(stagedPath).existsSync();
+          recordExistedDuringImport = store.rows.containsKey(jobId);
+          return 1;
+        },
+        prewarmBuild: (_, destination) async {
+          prewarmed = destination;
+        },
+      );
+
+      await importer.handleStaged(
+        samplePurchase('12345'),
+        jobId,
+        receipt,
+        title: 'My: Great/Game',
+      );
+
+      expect(importCalls, 1);
+      expect(stagedExistedDuringImport, isTrue);
+      expect(recordExistedDuringImport, isTrue);
+      expect(
+        await File('${library.path}/managed/My Great Game/game.exe')
+            .readAsString(),
+        'MZ-game',
+      );
+      expect(File(stagedPath).existsSync(), isFalse);
+      expect(store.rows, isEmpty);
+      expect(store.deleted, [jobId]);
+      expect(prewarmed, 'managed/My Great Game');
+    });
+
+    test('patch/non-game archive leaves staged file intact and sets patchOrNonGame', () async {
+      final jobId = 'b' * 32;
+      final receipt = await stageArchive(
+        jobId,
+        _makeZip({
+          'readme.txt': 'patch notes',
+          'setup.exe': 'installer',
+          'data/script.bin': 'patch',
+        }),
+      );
+      final stagedPath = '${inboxDir.path}/vnv-$jobId-${receipt.digest}';
+      var importCalls = 0;
+
+      final importer = AutoImporter(
+        inbox: inbox,
+        libraryRoot: library,
+        scans: scans,
+        withSession: fakeWithSession,
+        stagedStoreFor: (_) => store,
+        importLibraryFn: (_, _) async {
+          importCalls++;
+          return 0;
+        },
+      );
+
+      await importer.handleStaged(
+        samplePurchase('999'),
+        jobId,
+        receipt,
+        title: 'English Patch',
+      );
+
+      expect(importCalls, 0);
+      expect(File(stagedPath).existsSync(), isTrue);
+      expect(Directory('${library.path}/managed').existsSync(), isFalse);
+      expect(store.rows[jobId]?.attentionReason, 'patchOrNonGame');
+      expect(store.deleted, isEmpty);
+    });
+
+    test('existing destination leaves staged file intact and sets destinationExists', () async {
+      final jobId = 'c' * 32;
+      final existing = Directory('${library.path}/managed/Existing Game')
+        ..createSync(recursive: true);
+      final keep = await File('${existing.path}/keep.txt').writeAsString('stay');
+      final receipt = await stageArchive(
+        jobId,
+        _makeZip({'game.exe': 'MZ-new'}),
+      );
+      final stagedPath = '${inboxDir.path}/vnv-$jobId-${receipt.digest}';
+
+      final importer = AutoImporter(
+        inbox: inbox,
+        libraryRoot: library,
+        scans: scans,
+        withSession: fakeWithSession,
+        stagedStoreFor: (_) => store,
+        importLibraryFn: (_, _) async => 1,
+      );
+
+      await importer.handleStaged(
+        samplePurchase('555'),
+        jobId,
+        receipt,
+        title: 'Existing Game',
+      );
+
+      expect(await keep.readAsString(), 'stay');
+      expect(File(stagedPath).existsSync(), isTrue);
+      expect(store.rows[jobId]?.attentionReason, 'destinationExists');
+      expect(store.deleted, isEmpty);
+    });
+
+    test('importLibrary failure leaves staged file intact and sets importFailed', () async {
+      final jobId = 'd' * 32;
+      final receipt = await stageArchive(
+        jobId,
+        _makeZip({'game.exe': 'MZ-game'}),
+      );
+      final stagedPath = '${inboxDir.path}/vnv-$jobId-${receipt.digest}';
+
+      final importer = AutoImporter(
+        inbox: inbox,
+        libraryRoot: library,
+        scans: scans,
+        withSession: fakeWithSession,
+        stagedStoreFor: (_) => store,
+        importLibraryFn: (_, _) async => throw StateError('db offline'),
+      );
+
+      await importer.handleStaged(
+        samplePurchase('777'),
+        jobId,
+        receipt,
+        title: 'Broken Import',
+      );
+
+      expect(File(stagedPath).existsSync(), isTrue);
+      expect(store.rows[jobId]?.attentionReason, 'importFailed');
+      expect(store.deleted, isEmpty);
+    });
+
+    test('DownloadQueue passes title and invokes onStaged after completion', () async {
+      final digest = sha256.convert(utf8.encode('ok')).toString();
+      final receipt = (digest: digest, bytes: 2);
+      final callbacks = <(String, String?, Receipt)>[];
+      final queue = DownloadQueue(
+        (_, _, _) async => receipt,
+        onStaged: (job, result) {
+          callbacks.add((job.id, job.title, result));
+        },
+      );
+      final jobs = queue.enqueue(
+        'store-gog',
+        ['111', '222'],
+        snapshot,
+        titles: const {'111': 'First Title'},
+      );
+      await Future.wait(jobs.map((job) => job.done));
+      expect(callbacks, [
+        (jobs[0].id, 'First Title', receipt),
+        (jobs[1].id, null, receipt),
+      ]);
+      final jsonList = queue.jobs.toList();
+      final firstJson = jsonList.singleWhere((row) => row['id'] == jobs[0].id);
+      expect(firstJson['store'], 'store-gog');
+      expect(firstJson['account'], 'default');
+      expect(firstJson['productId'], '111');
+      expect(firstJson['title'], 'First Title');
+    });
+
+    test('removeStaged and promoteStaged reject while AutoImporter.handleStaged is paused in upsert or importLibrary', () async {
+      final jobId = 'e' * 32;
+      final receipt = await stageArchive(
+        jobId,
+        _makeZip({'game.exe': 'MZ-game'}),
+      );
+      final described = await inbox.describeItem(jobId, receipt.digest);
+      final stamp = described['stamp']! as String;
+
+      final upsertEntered = Completer<void>();
+      final releaseUpsert = Completer<void>();
+      final importEntered = Completer<void>();
+      final releaseImport = Completer<void>();
+
+      final gatedStore = _InMemoryStagedItemStore(
+        onUpsert: (_) async {
+          upsertEntered.complete();
+          await releaseUpsert.future;
+        },
+      );
+      final importer = AutoImporter(
+        inbox: inbox,
+        libraryRoot: library,
+        scans: scans,
+        withSession: fakeWithSession,
+        stagedStoreFor: (_) => gatedStore,
+        importLibraryFn: (_, _) async {
+          importEntered.complete();
+          await releaseImport.future;
+          throw StateError('stop after import pause');
+        },
+      );
+      final service = AdminService(
+        libraryRoot: library,
+        inbox: inbox,
+        extensions: Extensions(
+          root: await Directory('${root.path}/ext').create(),
+          bundled: await Directory('${root.path}/bundled').create(),
+          worker: ExtensionWorker(''),
+        ),
+        broker: HostBroker('[]'),
+        storageFn: (_) async => {'bytes': 100, 'freeBytes': 50},
+        autoImporter: importer,
+        stagedStoreFor: (_) => gatedStore,
+      );
+
+      final running = importer.handleStaged(
+        samplePurchase('888'),
+        jobId,
+        receipt,
+        title: 'Race Game',
+      );
+      await upsertEntered.future;
+      expect(importer.isActive(jobId), isTrue);
+
+      await expectLater(
+        service.executeCommand(
+          _FakeSession(),
+          RemoveStagedCommand(id: jobId, sha256: receipt.digest, stamp: stamp),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Download still active',
+          ),
+        ),
+      );
+      await expectLater(
+        service.executeCommand(
+          _FakeSession(),
+          PromoteStagedCommand(
+            id: jobId,
+            sha256: receipt.digest,
+            stamp: stamp,
+            target: const PendingGamePromotion('Race Game'),
+          ),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Download still active',
+          ),
+        ),
+      );
+
+      // Duplicate concurrent handleStaged for the same jobId is ignored.
+      await importer.handleStaged(
+        samplePurchase('888'),
+        jobId,
+        receipt,
+        title: 'Race Game',
+      );
+
+      releaseUpsert.complete();
+      await importEntered.future;
+      expect(importer.isActive(jobId), isTrue);
+
+      await expectLater(
+        service.executeCommand(
+          _FakeSession(),
+          RemoveStagedCommand(id: jobId, sha256: receipt.digest, stamp: stamp),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Download still active',
+          ),
+        ),
+      );
+      await expectLater(
+        service.executeCommand(
+          _FakeSession(),
+          PromoteStagedCommand(
+            id: jobId,
+            sha256: receipt.digest,
+            stamp: stamp,
+            target: const PendingGamePromotion('Race Game'),
+          ),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Download still active',
+          ),
+        ),
+      );
+
+      releaseImport.complete();
+      await running;
+      expect(importer.isActive(jobId), isFalse);
+
+      // Once AutoImporter finishes (leaving the item staged), manual remove works.
+      final removed = jsonDecode(
+        await service.executeCommand(
+          _FakeSession(),
+          RemoveStagedCommand(id: jobId, sha256: receipt.digest, stamp: stamp),
+        ),
+      ) as Map<String, dynamic>;
+      expect(removed['ok'], isTrue);
+    });
+  });
+}

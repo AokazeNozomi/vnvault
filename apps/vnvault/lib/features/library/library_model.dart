@@ -60,21 +60,33 @@ bool permitted(Fields item, Preferences prefs) {
   };
 }
 
-bool _allowedImage(Fields value, Preferences prefs) {
-  final sex = value['sexual'], violence = value['violence'];
-  if (value['votecount'] == 0 ||
-      sex is! num ||
-      violence is! num ||
-      !sex.isFinite ||
-      !violence.isFinite ||
-      sex < 0 ||
-      violence < 0 ||
-      sex > prefs.sexual ||
-      violence > prefs.violence) {
-    return false;
+/// Fails closed unless both `sexual` and `violence` ratings are finite,
+/// non-negative numbers within [prefs]. When [requireVotes] is true, also
+/// requires a finite positive `votecount` (raw VNDB imagery). Reviewed covers
+/// omit `votecount` after moderator sign-off.
+bool isAllowedArtworkRating(
+  Fields value,
+  Preferences prefs, {
+  bool requireVotes = false,
+}) {
+  final sex = value['sexual'];
+  final violence = value['violence'];
+  if (requireVotes) {
+    final votes = value['votecount'];
+    if (votes is! num || !votes.isFinite || votes <= 0) return false;
   }
-  return true;
+  return sex is num &&
+      violence is num &&
+      sex.isFinite &&
+      violence.isFinite &&
+      sex >= 0 &&
+      violence >= 0 &&
+      sex <= prefs.sexual &&
+      violence <= prefs.violence;
 }
+
+bool _allowedImage(Fields value, Preferences prefs) =>
+    value['votecount'] != 0 && isAllowedArtworkRating(value, prefs);
 
 Uri? artwork(Object? value, Preferences prefs, {bool small = false}) {
   if (value is! Fields || !_allowedImage(value, prefs)) return null;

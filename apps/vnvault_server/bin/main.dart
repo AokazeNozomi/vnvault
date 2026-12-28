@@ -9,6 +9,8 @@ import 'package:vnvault_server/src/builds/catalog.dart';
 import 'package:vnvault_server/src/builds/files.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/generated/serverpod.dart';
+import 'package:vnvault_server/src/library/artwork_cache.dart';
+import 'package:vnvault_server/src/library/artwork_route.dart';
 import 'package:vnvault_server/src/library/scan.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
@@ -79,6 +81,13 @@ Future<void> main(List<String> args) async {
     BuildFiles(root: root, authorize: access.authorize),
     '/api/v1/files',
   );
+  pod.webServer.addRoute(
+    ArtworkRoute(
+      authorize: access.authorize,
+      cache: ArtworkCache.fromEnvironment(Platform.environment),
+    ),
+    '/api/v1/artwork',
+  );
   final web = Platform.environment['ADMIN_ROOT'];
   if (web != null) {
     if (!Directory(web).isAbsolute || !await File('$web/index.html').exists()) {
@@ -101,6 +110,10 @@ Future<void> main(List<String> args) async {
   Timer? storeSyncTimer;
   await pod.start(runInGuardedZone: false);
   try {
+    AdminService.instance.attachSessionFactory(
+      <T>(action) => pod.withSession(action, enableLogging: false),
+    );
+    await AdminService.instance.initialize();
     await access.initialize(pod);
     final count = await pod.withSession(
       (session) => importLibrary(session, root),

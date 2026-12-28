@@ -1,5 +1,6 @@
-import 'package:selkies_dart/selkies_dart.dart' show validateSelkiesEndpoint;
 import 'package:vnvault_client/validation.dart' show validateSecureOrigin;
+
+import 'origins_io.dart' if (dart.library.js_interop) 'origins_stub.dart' as platform;
 
 /// Parses and validates an HTTPS or loopback HTTP library server origin,
 /// normalizing the path with a trailing slash.
@@ -30,5 +31,5 @@ Uri parseStreamEndpoint(String text) {
       'Use a wss endpoint without embedded credentials or query parameters',
     );
   }
-  return validateSelkiesEndpoint(uri);
+  return platform.validateStreamEndpointUri(uri);
 }

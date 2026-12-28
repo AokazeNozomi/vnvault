@@ -23,7 +23,7 @@
 - Synchronize saves across devices with revision history and explicit conflict resolution.
 - Resume running games from another device on a dedicated Linux streaming host.
 - Separate standard and private libraries with encrypted local storage and quick lock controls.
-- Manage users, scoped access keys, extensions, and downloads through a browser admin console.
+- Use one unified VNVault app across Windows, Linux, iOS/iPadOS, and Web — local-first startup on native platforms, optional server connect, and built-in server administration settings when signed in as an administrator.
 
 With more features on the way! Check out the [issue tracker](../../issues) to see what's been requested.
 

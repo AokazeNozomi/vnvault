@@ -6,7 +6,7 @@ jobs:
   server-image:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build and check runtime identity
@@ -31,7 +31,7 @@ jobs:
             -v "$PWD/extensions/dlsite_worker:/tests:ro" \
             --entrypoint /usr/bin/python3 vnvault:check \
             -I -B /tests/test_vnvault_dlsite.py -v
-      - uses: dart-lang/setup-dart@v1
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         with:
           sdk: '3.14.4'
       - name: Test separate TLS sites and restore the database and data volume
@@ -39,10 +39,10 @@ jobs:
   workspace:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: '3.50.4'
           cache: true
@@ -59,7 +59,7 @@ jobs:
           done
       - name: Flutter tests
         run: |
-          for project in packages/gstreamer_flutter apps/stream_probe apps/vnvault_admin apps/vnvault; do
+          for project in packages/gstreamer_flutter apps/stream_probe apps/vnvault; do
             (cd "$project" && flutter test --no-pub)
           done
       - run: pwsh -NoProfile -File tool/test_playnite.ps1
@@ -71,12 +71,12 @@ jobs:
           cd "$RUNNER_TEMP"
           tar czf vnvault-host-linux-x64.tar.gz vnvault-agent
           sha256sum vnvault-host-linux-x64.tar.gz > vnvault-host-linux-x64.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vnvault-host-linux-x64
           path: ${{ runner.temp }}/vnvault-host-linux-x64.tar.gz*
           if-no-files-found: error
           compression-level: 0
-      - name: Compile admin
-        working-directory: apps/vnvault_admin
-        run: flutter build web --no-web-resources-cdn --no-pub
+      - name: Compile web app
+        working-directory: apps/vnvault
+        run: flutter build web --release --no-web-resources-cdn --no-pub

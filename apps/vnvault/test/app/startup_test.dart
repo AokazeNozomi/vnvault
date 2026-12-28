@@ -361,7 +361,9 @@ void main() {
     expect(storage.calls, 0);
     retry.complete(true);
     await tester.pumpAndSettle();
-    expect(find.text('Open a library'), findsOneWidget);
+    expect(find.text('All Games'), findsWidgets);
+    expect(find.text('Connect Server'), findsOneWidget);
+    expect(find.text('Open offline'), findsNothing);
     expect(find.text('Retry'), findsNothing);
     expect(find.text('Passphrase'), findsNothing);
     await tester.pumpWidget(const SizedBox());

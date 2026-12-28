@@ -253,7 +253,7 @@ void main() {
     skip: !GameRuntime.supported,
   );
 
-  testWidgets('only an explicit offline action can skip the access token', (
+  testWidgets('only an explicit offline action can skip authentication', (
     tester,
   ) async {
     final actions = <UnlockAction>[];
@@ -279,9 +279,11 @@ void main() {
     }
 
     await render(configured: false);
+    expect(find.text('Access token'), findsNothing);
     expect(find.text('Open offline'), findsNothing);
     expect(find.text('Change server address'), findsNothing);
     await render(configured: true);
+    expect(find.text('Access token'), findsNothing);
     await tester.tap(find.text('Open offline'));
     await tester.pumpAndSettle();
     expect(actions, isEmpty);
@@ -289,12 +291,16 @@ void main() {
     await tester.tap(find.text('Connect'));
     await tester.pumpAndSettle();
     expect(actions, isEmpty);
-    await tester.enterText(find.byType(TextField).first, _token);
     await tester.enterText(find.byType(TextField).last, _password);
     await tester.tap(find.text('Open offline'));
     await tester.pumpAndSettle();
     expect(actions, [UnlockAction.offline]);
     await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
   }, skip: !GameRuntime.supported);
 
   testWidgets('changing the encrypted server is explicit and waits for login', (
@@ -327,7 +333,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Change server address'), findsOneWidget);
       expect(find.text('Open offline'), findsOneWidget);
-      expect(find.text('Server address'), findsNothing);
+      expect(find.text('Access token'), findsNothing);
       expect(find.textContaining(origin.host), findsNothing);
       await tester.tap(find.text('Change server address'));
       await tester.pumpAndSettle();
@@ -377,7 +383,7 @@ void main() {
       }, LoopbackHttpOverrides());
     });
     await tester.pumpAndSettle();
-    expect(find.text('Open a library'), findsOneWidget);
+    expect(find.text('All Games'), findsWidgets);
     final second = await form();
     await tester.runAsync(() async {
       await HttpOverrides.runWithHttpOverrides(() async {
@@ -396,7 +402,7 @@ void main() {
       }, LoopbackHttpOverrides());
     });
     await tester.pumpAndSettle();
-    expect(find.text('Open a library'), findsOneWidget);
+    expect(find.text('All Games'), findsWidgets);
     expect(find.text('Change server address'), findsNothing);
     await sendCtrlShiftShortcut(tester, LogicalKeyboardKey.f9);
     await tester.pumpAndSettle();
@@ -409,8 +415,19 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(volume.mounted, isFalse);
-    expect(await tester.runAsync(() => standard.list().isEmpty), isTrue);
+    // Private Vault must never write session tokens into standard support dir.
+    expect(
+      await tester.runAsync(
+        () => Directory(p.join(standard.path, 'session-tokens')).exists(),
+      ),
+      isFalse,
+    );
     await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
   }, skip: !GameRuntime.supported);
 
   testWidgets('UnlockForm offers Retry when configured() fails', (

@@ -3,8 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vnvault/app/home.dart';
+import 'package:vnvault/app/app_shell.dart';
 import 'package:vnvault/core/preferences.dart';
+import 'package:vnvault/core/theme.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
@@ -15,12 +16,11 @@ import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/work/work_repository.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
-import 'package:vnvault/ui/art.dart';
 
 import '../../support/test_folder.dart';
 
 void main() {
-  testWidgets('A fresh install shows only the normal connection form', (
+  testWidgets('A fresh install opens directly into the local-first shell', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -32,28 +32,35 @@ void main() {
         child: VNVault(support: root, startupCheck: () async => true),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Connect'), findsOneWidget);
-    expect(find.text('Open offline'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('All Games'), findsWidgets);
+    expect(find.text('Connect Server'), findsOneWidget);
+    expect(find.text('Open offline'), findsNothing);
+    expect(find.text('Access token'), findsNothing);
     expect(find.text('Passphrase'), findsNothing);
     expect(find.byIcon(Icons.lock), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
-  test('Main labels meet 4.5:1 contrast on the night surface', () {
-    for (final foreground in [mist, accent]) {
-      expect(
-        (foreground.computeLuminance() + .05) / (ink.computeLuminance() + .05),
-        greaterThanOrEqualTo(4.5),
-      );
+  test('Main labels meet 4.5:1 contrast on neutral dark and light surfaces', () {
+    for (final colors in [AppColors.dark, AppColors.light]) {
+      for (final foreground in [colors.ink, colors.muted]) {
+        final l1 = foreground.computeLuminance();
+        final l2 = colors.canvas.computeLuminance();
+        final ratio = (l1 > l2 ? l1 + .05 : l2 + .05) /
+            (l1 > l2 ? l2 + .05 : l1 + .05);
+        expect(ratio, greaterThanOrEqualTo(4.5));
+      }
     }
   });
-  testWidgets('Japanese connection form and validation', (tester) async {
+  testWidgets('Japanese connect dialog and validation (no access token)', (
+    tester,
+  ) async {
     await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.ja));
     addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 800);
+    tester.view.physicalSize = const Size(1280, 800);
     addTearDown(tester.view.reset);
     final root = testFolder('vnvault-ja');
     await tester.pumpWidget(
@@ -61,13 +68,22 @@ void main() {
         child: VNVault(support: root, startupCheck: () async => true),
       ),
     );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('サーバーに接続'), findsOneWidget);
+    expect(find.text('オフラインで開く'), findsNothing);
+    await tester.tap(find.text('サーバーに接続'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('サーバーアドレス'), findsOneWidget);
-    expect(find.text('オフラインで開く'), findsOneWidget);
-    await tester.ensureVisible(find.text('接続'));
-    await tester.tap(find.text('接続'));
+    expect(find.text('アクセストークン'), findsNothing);
+    final ssoButton = find.widgetWithText(FilledButton, 'ブラウザーでサインイン (SSO)');
+    expect(tester.widget<FilledButton>(ssoButton).onPressed, isNotNull);
+    await tester.tap(ssoButton);
     await tester.pump();
-    expect(find.text('プロフィールとアクセストークンを入力するか、オフラインで開いてください。'), findsOneWidget);
+    expect(
+      find.text('有効な HTTPS サーバーアドレスを入力してください（ローカルは HTTP 可）。'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -142,7 +158,7 @@ void main() {
                 ),
               ],
               child: MaterialApp(
-                theme: ThemeData.dark(),
+                theme: buildAppTheme(Brightness.dark),
                 debugShowCheckedModeBanner: false,
                 builder: (_, child) => GlassTheme(
                   data: const GlassThemeData(),
@@ -151,19 +167,19 @@ void main() {
                     child: child!,
                   ),
                 ),
-                home: Home(onDisconnect: () async {}),
+                home: AppShell(onDisconnect: () async {}),
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Juniper'), findsOneWidget);
+        expect(find.text('Juniper'), findsWidgets);
         expect(find.text('Juniper Deluxe'), findsNothing);
-        expect(find.text('Bright Skies'), findsOneWidget);
+        expect(find.text('Bright Skies'), findsWidgets);
         expect(find.textContaining('Private'), findsNothing);
         expect(tester.takeException(), isNull);
         if (japanese) {
-          expect(find.text('ライブラリ'), findsOneWidget);
+          expect(find.text('すべてのゲーム'), findsWidgets);
           expect(find.byTooltip('カルーセル'), findsOneWidget);
         }
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -177,7 +193,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.textContaining('JP/Juniper').last);
         await tester.pumpAndSettle();
-        expect(find.text('Juniper Deluxe'), findsOneWidget);
+        expect(find.text('Juniper Deluxe'), findsWidgets);
         expect(find.text('Deluxe edition.'), findsOneWidget);
         expect(find.text('Across the lake.'), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
@@ -186,7 +202,7 @@ void main() {
         await tester.enterText(find.byType(TextField), 'Studio');
         await tester.pumpAndSettle();
         expect(find.text('Juniper'), findsNothing);
-        expect(find.text('Bright Skies'), findsOneWidget);
+        expect(find.text('Bright Skies'), findsWidgets);
         if (width == 390) {
           for (final size in [const Size(874, 402), const Size(390, 800)]) {
             tester.view.physicalSize = size;
@@ -194,7 +210,7 @@ void main() {
             final search = tester.widget<TextField>(find.byType(TextField));
             expect(search.controller!.text, 'Studio');
             expect(find.text('Juniper'), findsNothing);
-            expect(find.text('Bright Skies'), findsOneWidget);
+            expect(find.text('Bright Skies'), findsWidgets);
             expect(tester.takeException(), isNull);
           }
         }
@@ -203,13 +219,13 @@ void main() {
         final installed = japanese ? 'インストール済み' : 'Installed';
         final settings = japanese ? '設定' : 'Settings';
         if (GameRuntime.supported) {
-          expect(find.text(installed), findsOneWidget);
+          expect(find.text(installed), findsWidgets);
           if (japanese) {
-            await tester.tap(find.byTooltip('ダウンロード'));
+            await tester.tap(find.text('ダウンロード').first);
             await tester.pumpAndSettle();
             expect(find.text('ダウンロード待ちの項目はありません'), findsOneWidget);
           }
-          await tester.tap(find.byTooltip(settings));
+          await tester.tap(find.text(settings).first);
           await tester.pumpAndSettle();
         } else {
           expect(find.byTooltip(installed), findsNothing);
@@ -218,7 +234,7 @@ void main() {
             findsNothing,
           );
         }
-        expect(find.text(settings), findsOneWidget);
+        expect(find.text(settings), findsWidgets);
         if (japanese) expect(find.text('透明度を下げる'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

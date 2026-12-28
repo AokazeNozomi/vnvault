@@ -6,6 +6,7 @@ import 'package:vnvault_client/validation.dart';
 import '../extensions/domain/manifest.dart';
 import '../extensions/domain/types.dart';
 import '../filesystem/build_paths.dart';
+import '../library/cover.dart';
 
 sealed class AdminCommand {
   const AdminCommand(this.action);
@@ -31,11 +32,13 @@ final class DownloadCommand extends AdminCommand {
     required this.snapshot,
     required this.productId,
     this.account = defaultStoreAccountId,
+    this.title,
   }) : super('download');
   final String id;
   final String snapshot;
   final String productId;
   final String account;
+  final String? title;
 }
 
 final class QueueDownloadsCommand extends AdminCommand {
@@ -44,11 +47,42 @@ final class QueueDownloadsCommand extends AdminCommand {
     required this.snapshot,
     required this.productIds,
     this.account = defaultStoreAccountId,
+    this.titles = const {},
   }) : super('queueDownloads');
   final String id;
   final String snapshot;
   final List<String> productIds;
   final String account;
+  final Map<String, String> titles;
+}
+
+final class ListHiddenStoreItemsCommand extends AdminCommand {
+  const ListHiddenStoreItemsCommand({this.store, this.account})
+    : super('listHiddenStoreItems');
+  final String? store;
+  final String? account;
+}
+
+final class HideStoreItemCommand extends AdminCommand {
+  const HideStoreItemCommand({
+    required this.store,
+    required this.account,
+    required this.productId,
+  }) : super('hideStoreItem');
+  final String store;
+  final String account;
+  final String productId;
+}
+
+final class UnhideStoreItemCommand extends AdminCommand {
+  const UnhideStoreItemCommand({
+    required this.store,
+    required this.account,
+    required this.productId,
+  }) : super('unhideStoreItem');
+  final String store;
+  final String account;
+  final String productId;
 }
 
 final class CancelDownloadCommand extends AdminCommand {
@@ -118,10 +152,12 @@ final class PreviewCoverCommand extends AdminCommand {
     required this.id,
     required this.game,
     required this.index,
+    this.slot = ArtworkSlot.cover,
   }) : super('previewCover');
   final int id;
   final String game;
   final int index;
+  final ArtworkSlot slot;
 }
 
 final class SaveCoverCommand extends AdminCommand {
@@ -133,6 +169,7 @@ final class SaveCoverCommand extends AdminCommand {
     required this.sexual,
     required this.violence,
     required this.version,
+    this.slot = ArtworkSlot.cover,
   }) : super('saveCover');
   final int id;
   final String game;
@@ -141,13 +178,18 @@ final class SaveCoverCommand extends AdminCommand {
   final int sexual;
   final int violence;
   final String? version;
+  final ArtworkSlot slot;
 }
 
 final class RemoveCoverCommand extends AdminCommand {
-  const RemoveCoverCommand({required this.id, required this.version})
-    : super('removeCover');
+  const RemoveCoverCommand({
+    required this.id,
+    required this.version,
+    this.slot = ArtworkSlot.cover,
+  }) : super('removeCover');
   final int id;
   final String? version;
+  final ArtworkSlot slot;
 }
 
 final class PatchesCommand extends AdminCommand {
@@ -266,11 +308,86 @@ String _parseAccount(Map<String, dynamic> request, Never Function() invalid) {
   return raw;
 }
 
+String? _parseOptionalTitle(
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  if (!request.containsKey('title') || request['title'] == null) return null;
+  final raw = request['title'];
+  if (raw is! String ||
+      raw.length > 512 ||
+      controlCharactersPattern.hasMatch(raw)) {
+    invalid();
+  }
+  final trimmed = raw.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+Map<String, String> _parseTitlesMap(
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  if (!request.containsKey('titles') || request['titles'] == null) {
+    return const {};
+  }
+  final raw = request['titles'];
+  if (raw is! Map<String, dynamic> || raw.length > maxDownloadBatchSize) {
+    invalid();
+  }
+  final result = <String, String>{};
+  for (final entry in raw.entries) {
+    final value = entry.value;
+    if (!_isValidProductId(entry.key) ||
+        value is! String ||
+        value.length > 512 ||
+        controlCharactersPattern.hasMatch(value)) {
+      invalid();
+    }
+    final trimmed = value.trim();
+    if (trimmed.isNotEmpty) {
+      result[entry.key] = trimmed;
+    }
+  }
+  return result;
+}
+
+String? _parseOptionalStore(
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  if (!request.containsKey('store') || request['store'] == null) return null;
+  final raw = request['store'];
+  if (raw is! String || !storeIdPattern.hasMatch(raw)) invalid();
+  return raw;
+}
+
+String? _parseOptionalAccount(
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  if (!request.containsKey('account') || request['account'] == null) {
+    return null;
+  }
+  final raw = request['account'];
+  if (raw is! String || !isValidStoreAccountId(raw)) invalid();
+  return raw;
+}
+
 String? _parseLabel(Map<String, dynamic> request, Never Function() invalid) {
   if (!request.containsKey('label') || request['label'] == null) return null;
   final raw = request['label'];
   if (raw is! String || !isValidStoreAccountLabel(raw)) invalid();
   return raw.trim();
+}
+
+ArtworkSlot _parseArtworkSlot(
+  Map<String, dynamic> request,
+  Never Function() invalid,
+) {
+  final raw = request['slot'];
+  if (raw == null || raw == 'cover') return ArtworkSlot.cover;
+  if (raw == 'hero') return ArtworkSlot.hero;
+  invalid();
 }
 
 // Validate the RPC envelope before opening storage or assigning a job slot.
@@ -394,6 +511,7 @@ AdminCommand _parseOperation(
         snapshot: request['snapshot'] as String,
         productId: request['productId'] as String,
         account: _parseAccount(request, invalid),
+        title: _parseOptionalTitle(request, invalid),
       );
     case 'queueDownloads':
       if (id is! String ||
@@ -411,7 +529,34 @@ AdminCommand _parseOperation(
         snapshot: request['snapshot'] as String,
         productIds: products.cast<String>(),
         account: _parseAccount(request, invalid),
+        titles: _parseTitlesMap(request, invalid),
       );
+    case 'listHiddenStoreItems':
+      return ListHiddenStoreItemsCommand(
+        store: _parseOptionalStore(request, invalid),
+        account: _parseOptionalAccount(request, invalid),
+      );
+    case 'hideStoreItem':
+    case 'unhideStoreItem':
+      final store = request['store'];
+      final productId = request['productId'];
+      if (store is! String ||
+          !storeIdPattern.hasMatch(store) ||
+          !_isValidProductId(productId)) {
+        invalid();
+      }
+      final account = _parseAccount(request, invalid);
+      return action == 'hideStoreItem'
+          ? HideStoreItemCommand(
+              store: store,
+              account: account,
+              productId: productId as String,
+            )
+          : UnhideStoreItemCommand(
+              store: store,
+              account: account,
+              productId: productId as String,
+            );
     case 'startStoreOAuth':
       if (id is! String || !storeIdPattern.hasMatch(id)) invalid();
       return StartStoreOAuthCommand(id: id);
@@ -471,6 +616,7 @@ AdminCommand _parseOperation(
         id: id,
         game: request['game'] as String,
         index: request['index'] as int,
+        slot: _parseArtworkSlot(request, invalid),
       );
     case 'saveCover':
       if (!cover ||
@@ -488,10 +634,15 @@ AdminCommand _parseOperation(
         sexual: request['sexual'] as int,
         violence: request['violence'] as int,
         version: request['version'] as String?,
+        slot: _parseArtworkSlot(request, invalid),
       );
     case 'removeCover':
       if (!entry || request['version'] is! String?) invalid();
-      return RemoveCoverCommand(id: id, version: request['version'] as String?);
+      return RemoveCoverCommand(
+        id: id,
+        version: request['version'] as String?,
+        slot: _parseArtworkSlot(request, invalid),
+      );
     case 'patches':
       if (!entry) invalid();
       return PatchesCommand(id: id);

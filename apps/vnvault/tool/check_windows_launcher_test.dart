@@ -10,10 +10,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:vnvault/app/home.dart';
+import 'package:vnvault/app/app_shell.dart';
 import 'package:vnvault/app/session_coordinator.dart';
+import 'package:vnvault/features/auth/auth_controller.dart';
+import 'package:vnvault/features/auth/session_token_store.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
-import 'package:vnvault/features/connections/connection_view.dart';
 import 'package:vnvault/features/launcher/launcher_controller.dart';
 import 'package:vnvault/features/launcher/launcher_view.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
@@ -661,16 +662,16 @@ void main() {
       }
 
       try {
+        final tokenStore = createSessionTokenStore(support.path);
+        await tokenStore.write(origin, key);
+        await tokenStore.writeLastOrigin(origin);
+        final auth = AuthController(tokenStore: tokenStore, webOverride: false);
+        addTearDown(auth.dispose);
         await tester.pumpWidget(
-          TranslationProvider(child: VNVault(support: support)),
+          TranslationProvider(child: VNVault(support: support, auth: auth)),
         );
-        await see('Connect');
-        expect(find.byType(ConnectForm), findsOneWidget);
-        await tester.enterText(find.byType(TextField).first, origin.toString());
-        await tester.enterText(find.byType(TextField).last, key);
-        await press('Connect');
-        await see('Library');
-        expect(find.byType(Home), findsOneWidget);
+        await see('All Games');
+        expect(find.byType(AppShell), findsOneWidget);
         await see('Synthetic');
         await tester.enterText(find.byType(TextField).first, 'absent-title');
         await see('No matches');

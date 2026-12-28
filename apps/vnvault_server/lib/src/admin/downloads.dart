@@ -33,9 +33,10 @@ enum _State {
 String _newId() => randomHexToken(16);
 
 class DownloadJob {
-  DownloadJob._(this.purchase);
+  DownloadJob._(this.purchase, {this.title});
 
   final Purchase purchase;
+  final String? title;
   final String id = _newId();
   final DateTime _submitted = DateTime.now().toUtc();
   final _result = Completer<Receipt?>();
@@ -64,6 +65,10 @@ class DownloadJob {
 
   Map<String, Object> toJson() => {
     'id': id,
+    'store': purchase.store,
+    'account': purchase.account,
+    'productId': purchase.product,
+    if (title != null && title!.isNotEmpty) 'title': title!,
     'label': purchase.account == defaultStoreAccountId
         ? '${purchase.store} · ${purchase.product}'
         : '${purchase.store} (${purchase.account}) · ${purchase.product}',
@@ -84,15 +89,18 @@ class DownloadJob {
 /// requests. Only opaque catalog references are retained in process memory.
 /// Every attempt, including retries, uses the exact snapshot originally approved.
 class DownloadQueue {
-  DownloadQueue(this._stage);
+  DownloadQueue(this._stage, {this.onStaged});
 
   final StagePurchase _stage;
+  final void Function(DownloadJob job, Receipt receipt)? onStaged;
   final _jobs = <DownloadJob>[];
   bool _running = false;
   static const _limit = 100;
 
   Iterable<Map<String, Object>> get jobs =>
       _jobs.reversed.map((j) => j.toJson());
+
+  int get activeCount => _jobs.where((j) => !j._result.isCompleted).length;
 
   bool active(String id) =>
       _jobs.any((job) => job.id == id && !job._result.isCompleted);
@@ -102,6 +110,7 @@ class DownloadQueue {
     List<String> products,
     String snapshot, {
     String account = defaultStoreAccountId,
+    Map<String, String> titles = const {},
   }) {
     final pending = _jobs.where((j) => !j._result.isCompleted);
     if (!storeIdPattern.hasMatch(store) ||
@@ -115,6 +124,10 @@ class DownloadQueue {
               id.trim().isEmpty ||
               id.length > 512 ||
               controlCharactersPattern.hasMatch(id),
+        ) ||
+        titles.values.any(
+          (value) =>
+              value.length > 512 || controlCharactersPattern.hasMatch(value),
         )) {
       throw const FormatException('Invalid download selection');
     }
@@ -126,14 +139,23 @@ class DownloadQueue {
     )) {
       throw StateError('Download already queued');
     }
+    String? cleanTitle(String product) {
+      final raw = titles[product]?.trim();
+      if (raw == null || raw.isEmpty) return null;
+      return raw;
+    }
+
     final batch = [
       for (final product in products)
-        DownloadJob._((
-          store: store,
-          account: account,
-          product: product,
-          snapshot: snapshot,
-        )),
+        DownloadJob._(
+          (
+            store: store,
+            account: account,
+            product: product,
+            snapshot: snapshot,
+          ),
+          title: cleanTitle(product),
+        ),
     ];
     _jobs.addAll(batch);
     while (_jobs.length > _limit) {
@@ -164,6 +186,7 @@ class DownloadQueue {
       [p.product],
       p.snapshot,
       account: p.account,
+      titles: job.title == null ? const {} : {p.product: job.title!},
     ).single;
     job._state = _State.retried;
     return replacement;
@@ -182,6 +205,11 @@ class DownloadQueue {
           // A cancellation sent during atomic publication can arrive too late.
           // Always show the file that actually reached the inbox.
           job._finish(_State.complete, receipt: result);
+          try {
+            onStaged?.call(job, result);
+          } on Object {
+            // Post-stage callbacks must never stall the download queue.
+          }
         } on DownloadFailureException catch (error) {
           job._finish(
             cancelled() ? _State.cancelled : _State.failed,
