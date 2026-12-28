@@ -1702,7 +1702,7 @@ void main() {
           expect(decoded['localeCode'], 'en_US');
           expect(decoded['rememberMe'], isTrue);
           capturedSecret = decoded['pairingSecret'] as String;
-          expect(capturedSecret, isNotEmpty);
+          expect(capturedSecret, matches(RegExp(r'^[A-Za-z0-9_-]{43}$')));
           return (statusCode: HttpStatus.accepted, body: '');
         };
 

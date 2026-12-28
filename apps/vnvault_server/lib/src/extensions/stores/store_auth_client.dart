@@ -626,7 +626,7 @@ class StoreAuthClient {
     if (_pendingJastMagicLinks.length >= _challengeLimit) {
       throw StateError('Too many pending 2FA flows');
     }
-    final pairingSecret = randomBase64UrlToken(32, false);
+    final pairingSecret = randomBase64UrlToken(32);
     final pairingNumber = jastPairingNumber(pairingSecret);
     final uri = Uri(
       scheme: 'https',
