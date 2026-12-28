@@ -175,7 +175,8 @@ class AuthRoutes extends Route {
       final admin = identity?.scopes.contains(const Scope('admin')) ?? false;
       if (request.method == Method.get) {
         if (path == '/auth/status') {
-          final hasLocalAccount = await store.admin() != null;
+          final hasLocalAccount =
+              access.allowLocalFallback && await store.admin() != null;
           return _json({
             'mode': access.mode,
             'providerName': access.providerName,

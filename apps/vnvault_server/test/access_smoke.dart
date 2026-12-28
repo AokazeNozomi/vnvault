@@ -108,9 +108,11 @@ Future<void> main() async {
     if (mode == 'external') {
       const proxy = {'Remote-User': 'test', 'Remote-Groups': 'operators'};
       final result = await call('/auth/status', headers: proxy);
-      if (result['admin'] != true || result['user'] != 'external:test') {
+      if (result['admin'] != true ||
+          result['user'] != 'external:test' ||
+          result['hasLocalAccount'] != false) {
         throw StateError(
-          'Expected trusted loopback proxy and operators admin group.',
+          'Expected trusted loopback proxy, operators admin group, and hasLocalAccount=false.',
         );
       }
       await call('/library/list', headers: proxy, data: {'offset': 0});

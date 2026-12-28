@@ -23,7 +23,8 @@ class LibraryEndpoint extends Endpoint {
     final auth = session.authenticated!;
     final scopes = auth.scopes.map((s) => s.name).toList()..sort();
     final admin = auth.scopes.contains(const Scope('admin'));
-    final hasLocalAccount = access != null && access.browserEnabled
+    final hasLocalAccount =
+        access != null && access.browserEnabled && access.allowLocalFallback
         ? await AuthStore(session, access.policyId).admin() != null
         : false;
     return jsonEncode({

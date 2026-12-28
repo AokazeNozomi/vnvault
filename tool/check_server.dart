@@ -30,6 +30,7 @@ Future<void> _docker(
     final tar = await Process.start('tar', [
       '-cf',
       '-',
+      'pubspec.lock',
       'tool/check_server.sh',
       'apps/vnvault_host/bin/agent.dart',
       'apps/vnvault_host/lib',

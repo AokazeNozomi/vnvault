@@ -15,6 +15,13 @@ void main() {
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
         final root = testFolder('vnvault-layout-');
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+        });
         await tester.pumpWidget(
           TranslationProvider(
             child: VNVault(support: root, startupCheck: () async => true),
@@ -59,6 +66,7 @@ void main() {
         }
         await press(find.text('Settings').first);
         await waitFor(find.text('Not connected to a server'));
+        expect(find.text('Not connected to a server').hitTestable(), findsOneWidget);
         const revision = String.fromEnvironment('VNV_REVISION');
         if (RegExp(r'^[0-9a-f]{40}$').hasMatch(revision)) {
           final build = find.text('VNVault · ${revision.substring(0, 12)}');
@@ -74,8 +82,6 @@ void main() {
         );
         expect(tester.widget<FocusableGlassSwitchRow>(toggle).value, isTrue);
         expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );

@@ -164,6 +164,60 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       GlassGroupedSection(
         margin: const EdgeInsets.only(bottom: 12),
         surfaceStyle: GlassSurfaceStyle.solid,
+        header: Text(s.server),
+        children: [
+          if (server != null)
+            GlassListTile(
+              title: Text(server.origin.host),
+              subtitle: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    [
+                      server.online ? s.connected : s.offline,
+                      if (caps?.user != null && caps!.user!.isNotEmpty)
+                        caps.user!,
+                    ].join(' · '),
+                  ),
+                  StatusBadge(
+                    isAdmin ? s.admin : s.player,
+                    color: isAdmin ? colors.ink : colors.muted,
+                  ),
+                ],
+              ),
+              trailing: FocusableGlassButton(
+                style: GlassButtonStyle.plain,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                height: 36,
+                label: isWebPlatform ? s.signOut : s.disconnect,
+                onPressed: widget.onDisconnect,
+              ),
+            )
+          else
+            GlassListTile(
+              title: Text(s.notConnected),
+              trailing: openConnect == null
+                  ? null
+                  : FocusableGlassButton(
+                      style: GlassButtonStyle.prominent,
+                      surfaceStyle: GlassSurfaceStyle.solid,
+                      height: 36,
+                      label: s.connectServer,
+                      onPressed: openConnect,
+                    ),
+            ),
+        ],
+      ),
+      if (showPasswordCard)
+        _PasswordCard(
+          auth: auth,
+          isOidcFallback: isOidcOwner,
+        ),
+      GlassGroupedSection(
+        margin: const EdgeInsets.only(bottom: 12),
+        surfaceStyle: GlassSurfaceStyle.solid,
         header: Text(s.appearance),
         children: [
           FocusableGlassSegmentedRow(
@@ -220,60 +274,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ),
         ],
       ),
-      GlassGroupedSection(
-        margin: const EdgeInsets.only(bottom: 12),
-        surfaceStyle: GlassSurfaceStyle.solid,
-        header: Text(s.server),
-        children: [
-          if (server != null)
-            GlassListTile(
-              title: Text(server.origin.host),
-              subtitle: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    [
-                      server.online ? s.connected : s.offline,
-                      if (caps?.user != null && caps!.user!.isNotEmpty)
-                        caps.user!,
-                    ].join(' · '),
-                  ),
-                  StatusBadge(
-                    isAdmin ? s.admin : s.player,
-                    color: isAdmin ? colors.ink : colors.muted,
-                  ),
-                ],
-              ),
-              trailing: FocusableGlassButton(
-                style: GlassButtonStyle.plain,
-                surfaceStyle: GlassSurfaceStyle.solid,
-                height: 36,
-                label: isWebPlatform ? s.signOut : s.disconnect,
-                onPressed: widget.onDisconnect,
-              ),
-            )
-          else
-            GlassListTile(
-              title: Text(s.notConnected),
-              trailing: openConnect == null
-                  ? null
-                  : FocusableGlassButton(
-                      style: GlassButtonStyle.prominent,
-                      surfaceStyle: GlassSurfaceStyle.solid,
-                      height: 36,
-                      label: s.connectServer,
-                      onPressed: openConnect,
-                    ),
-            ),
-        ],
-      ),
-      if (showPasswordCard)
-        _PasswordCard(
-          auth: auth,
-          isOidcFallback: isOidcOwner,
-        ),
       if (isDesktop || showRemotePlay)
         GlassGroupedSection(
           margin: const EdgeInsets.only(bottom: 12),

@@ -8,6 +8,8 @@ environment:
 
 dependencies:
   serverpod: 4.2.0
+  # serverpod_database 4.2.0 crashes in dev analyzer on postgres 3.9.0's List<T?> array decoding.
+  postgres: '>=3.5.0 <3.9.0'
   html: ^0.15.6
   archive: ^4.8.0
   jose: ^0.3.5+2
