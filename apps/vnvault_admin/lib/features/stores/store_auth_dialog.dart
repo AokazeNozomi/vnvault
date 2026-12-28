@@ -190,11 +190,15 @@ class _StoreAuthDialogState extends ConsumerState<_StoreAuthDialog> {
         }
       case StoreAuthTab.login:
         if (widget.extension.id == 'store-jast') {
-          credential = jsonEncode({
-            'auth': 'jast_login',
-            'email': _loginIdController.text.trim(),
-            'password': _passwordController.text,
-          });
+          final email = _loginIdController.text.trim();
+          final password = _passwordController.text;
+          credential = password.isEmpty
+              ? jsonEncode({'auth': 'jast_magic_link_start', 'email': email})
+              : jsonEncode({
+                  'auth': 'jast_login',
+                  'email': email,
+                  'password': password,
+                });
         } else {
           credential = jsonEncode({
             'auth': 'dlsite_login',
@@ -445,12 +449,18 @@ class _LoginSection extends StatelessWidget {
         TextFormField(
           key: const ValueKey('store-auth-password'),
           controller: passwordController,
-          decoration: InputDecoration(labelText: text.storePasswordLabel),
+          decoration: InputDecoration(
+            labelText: isJast
+                ? text.jastPasswordOptionalLabel
+                : text.storePasswordLabel,
+          ),
           obscureText: true,
           enableSuggestions: false,
           autocorrect: false,
-          validator: (value) =>
-              (value?.isEmpty ?? true) ? t.common.valueRequired : null,
+          validator: isJast
+              ? null
+              : (value) =>
+                    (value?.isEmpty ?? true) ? t.common.valueRequired : null,
         ),
       ],
     );

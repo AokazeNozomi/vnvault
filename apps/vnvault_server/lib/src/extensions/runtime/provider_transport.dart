@@ -44,16 +44,23 @@ class ProviderTransport {
         bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
   }
 
+  static const _allowedMethods = {'GET', 'POST', 'PATCH'};
+
   Future<T> _request<T>(
     Uri uri,
     String? body,
     String? authorization,
     Duration timeout,
     Future<T> Function(HttpClientResponse) consume, {
+    String? method,
     int? fileOffset,
     ContentType? contentType,
     Map<String, String>? extraHeaders,
   }) async {
+    final resolvedMethod = method ?? (body == null ? 'GET' : 'POST');
+    if (!_allowedMethods.contains(resolvedMethod)) {
+      throw ArgumentError.value(method, 'method', 'Unsupported HTTP method');
+    }
     final client = HttpClient()
       ..autoUncompress = fileOffset == null && !uri.path.endsWith('.json.gz')
       ..connectionTimeout = const Duration(seconds: 16)
@@ -113,7 +120,7 @@ class ProviderTransport {
       client.close(force: true);
     });
     try {
-      final request = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+      final request = await client.openUrl(resolvedMethod, uri);
       request.followRedirects = false;
       if (fileOffset != null) {
         request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
@@ -234,6 +241,7 @@ class ProviderTransport {
   Future<({int statusCode, String body})> readWithStatus(
     Uri uri, {
     required Set<int> acceptedStatuses,
+    String? method,
     String? body,
     String? authorization,
     ContentType? contentType,
@@ -257,6 +265,7 @@ class ProviderTransport {
         body: await bytes.transform(utf8.decoder).join(),
       );
     },
+    method: method,
     contentType: contentType,
     extraHeaders: headers,
   );

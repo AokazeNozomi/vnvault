@@ -440,6 +440,16 @@ final class JastTwoFactorExchange extends StoreCredentialExchange {
   final String code;
 }
 
+final class JastMagicLinkStartExchange extends StoreCredentialExchange {
+  const JastMagicLinkStartExchange({required this.email});
+  final String email;
+}
+
+final class JastMagicLinkPollExchange extends StoreCredentialExchange {
+  const JastMagicLinkPollExchange({required this.state});
+  final String state;
+}
+
 final class DlsiteLoginExchange extends StoreCredentialExchange {
   const DlsiteLoginExchange({required this.loginId, required this.password});
   final String loginId;
@@ -473,6 +483,10 @@ StoreCredentialExchange? tryParseStoreCredentialExchange(
       ('store-jast', 'jast_two_factor') => _parseJastTwoFactorExchange(
         decoded,
       ),
+      ('store-jast', 'jast_magic_link_start') =>
+        _parseJastMagicLinkStartExchange(decoded),
+      ('store-jast', 'jast_magic_link_poll') =>
+        _parseJastMagicLinkPollExchange(decoded),
       ('store-dlsite', 'dlsite_login') => _parseDlsiteExchange(decoded),
       _ => throw const FormatException('Invalid store credential'),
     };
@@ -532,6 +546,27 @@ JastTwoFactorExchange _parseJastTwoFactorExchange(Json map) {
     throw const FormatException();
   }
   return JastTwoFactorExchange(state: state.trim(), code: code.trim());
+}
+
+JastMagicLinkStartExchange _parseJastMagicLinkStartExchange(Json map) {
+  final email = map['email'];
+  if (email is! String ||
+      controlCharactersPattern.hasMatch(email) ||
+      !_validLoginField(email.trim(), 254) ||
+      !email.trim().contains('@')) {
+    throw const FormatException();
+  }
+  return JastMagicLinkStartExchange(email: email.trim());
+}
+
+JastMagicLinkPollExchange _parseJastMagicLinkPollExchange(Json map) {
+  final state = map['state'];
+  if (state is! String ||
+      controlCharactersPattern.hasMatch(state) ||
+      !_validLoginField(state.trim(), 256)) {
+    throw const FormatException();
+  }
+  return JastMagicLinkPollExchange(state: state.trim());
 }
 
 DlsiteLoginExchange _parseDlsiteExchange(Json map) {

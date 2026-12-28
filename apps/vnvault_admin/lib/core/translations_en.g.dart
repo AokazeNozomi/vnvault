@@ -443,11 +443,14 @@ class Translations$extensions$en {
 	/// en: 'Password'
 	String get storePasswordLabel => 'Password';
 
+	/// en: 'Password (optional — leave blank for email sign-in link)'
+	String get jastPasswordOptionalLabel => 'Password (optional — leave blank for email sign-in link)';
+
 	/// en: 'Stored encrypted on the server to automatically refresh your session when it expires.'
 	String get storeLoginHelp => 'Stored encrypted on the server to automatically refresh your session when it expires.';
 
-	/// en: 'Signs in with your JAST Store account. If two-factor authentication is enabled, you will be asked for an email verification code next. Only a refresh token is stored when JAST provides one.'
-	String get jastLoginHelp => 'Signs in with your JAST Store account. If two-factor authentication is enabled, you will be asked for an email verification code next. Only a refresh token is stored when JAST provides one.';
+	/// en: 'Signs in with an email sign-in link (pairing number), or enter your email and password if your account uses an authenticator code.'
+	String get jastLoginHelp => 'Signs in with an email sign-in link (pairing number), or enter your email and password if your account uses an authenticator code.';
 
 	/// en: 'Verify $store sign-in'
 	String twoFactorTitle({required Object store}) => 'Verify ${store} sign-in';
@@ -455,11 +458,26 @@ class Translations$extensions$en {
 	/// en: 'Enter the verification code sent to your email address.'
 	String get twoFactorEmailHelp => 'Enter the verification code sent to your email address.';
 
+	/// en: 'Enter the verification code from your authenticator app or a recovery code.'
+	String get twoFactorAppHelp => 'Enter the verification code from your authenticator app or a recovery code.';
+
 	/// en: 'Verification code'
 	String get twoFactorCodeLabel => 'Verification code';
 
 	/// en: 'Verify'
 	String get twoFactorVerify => 'Verify';
+
+	/// en: 'Approve $store sign-in'
+	String magicLinkTitle({required Object store}) => 'Approve ${store} sign-in';
+
+	/// en: 'Open the sign-in link sent to your email and confirm this pairing number:'
+	String get magicLinkHelp => 'Open the sign-in link sent to your email and confirm this pairing number:';
+
+	/// en: 'I've approved the link'
+	String get magicLinkConfirm => 'I\'ve approved the link';
+
+	/// en: 'Waiting for approval. Open the email link, confirm the pairing number, then try again.'
+	String get magicLinkPending => 'Waiting for approval. Open the email link, confirm the pairing number, then try again.';
 
 	/// en: 'Signs in with GOG's official OAuth flow. Only a refresh token is stored; no password is saved.'
 	String get gogOAuthHelp => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.';
@@ -1167,12 +1185,18 @@ extension on Translations {
 			'extensions.jastEmailLabel' => 'JAST Store email',
 			'extensions.dlsiteLoginIdLabel' => 'DLsite login ID',
 			'extensions.storePasswordLabel' => 'Password',
+			'extensions.jastPasswordOptionalLabel' => 'Password (optional — leave blank for email sign-in link)',
 			'extensions.storeLoginHelp' => 'Stored encrypted on the server to automatically refresh your session when it expires.',
-			'extensions.jastLoginHelp' => 'Signs in with your JAST Store account. If two-factor authentication is enabled, you will be asked for an email verification code next. Only a refresh token is stored when JAST provides one.',
+			'extensions.jastLoginHelp' => 'Signs in with an email sign-in link (pairing number), or enter your email and password if your account uses an authenticator code.',
 			'extensions.twoFactorTitle' => ({required Object store}) => 'Verify ${store} sign-in',
 			'extensions.twoFactorEmailHelp' => 'Enter the verification code sent to your email address.',
+			'extensions.twoFactorAppHelp' => 'Enter the verification code from your authenticator app or a recovery code.',
 			'extensions.twoFactorCodeLabel' => 'Verification code',
 			'extensions.twoFactorVerify' => 'Verify',
+			'extensions.magicLinkTitle' => ({required Object store}) => 'Approve ${store} sign-in',
+			'extensions.magicLinkHelp' => 'Open the sign-in link sent to your email and confirm this pairing number:',
+			'extensions.magicLinkConfirm' => 'I\'ve approved the link',
+			'extensions.magicLinkPending' => 'Waiting for approval. Open the email link, confirm the pairing number, then try again.',
 			'extensions.gogOAuthHelp' => 'Signs in with GOG\'s official OAuth flow. Only a refresh token is stored; no password is saved.',
 			'extensions.itchOAuthHelp' => 'Use a permanent API key (profile:owned, game:view:uploads) or official OAuth2 PKCE sign-in.',
 			'extensions.itchApiKeyHelp' => 'Use a permanent API key (profile:owned, game:view:uploads).',

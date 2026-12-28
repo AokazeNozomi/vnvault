@@ -10,6 +10,7 @@ import '../domain/types.dart';
 import '../runtime/provider_transport.dart';
 
 final _formContentType = ContentType('application', 'x-www-form-urlencoded');
+final _mergePatchContentType = ContentType('application', 'merge-patch+json');
 
 sealed class JastLoginResult {
   const JastLoginResult();
@@ -28,6 +29,56 @@ final class JastLoginTokens extends JastLoginResult {
 
 final class JastTwoFactorChallenge extends JastLoginResult {
   const JastTwoFactorChallenge({
+    required this.state,
+    required this.methods,
+    required this.expiresAt,
+  });
+  final String state;
+  final List<String> methods;
+  final DateTime expiresAt;
+}
+
+final class JastMagicLinkChallenge extends JastLoginResult {
+  const JastMagicLinkChallenge({
+    required this.state,
+    required this.pairingNumber,
+    required this.expiresAt,
+  });
+  final String state;
+  final int pairingNumber;
+  final DateTime expiresAt;
+}
+
+sealed class JastMagicLinkPollResult {
+  const JastMagicLinkPollResult();
+}
+
+final class JastMagicLinkPending extends JastMagicLinkPollResult {
+  const JastMagicLinkPending({
+    required this.state,
+    required this.pairingNumber,
+    required this.expiresAt,
+  });
+  final String state;
+  final int pairingNumber;
+  final DateTime expiresAt;
+}
+
+final class JastMagicLinkApproved extends JastMagicLinkPollResult {
+  const JastMagicLinkApproved({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.expiresAt,
+    required this.email,
+  });
+  final String accessToken;
+  final String? refreshToken;
+  final DateTime expiresAt;
+  final String email;
+}
+
+final class JastMagicLinkTwoFactor extends JastMagicLinkPollResult {
+  const JastMagicLinkTwoFactor({
     required this.state,
     required this.methods,
     required this.expiresAt,
@@ -92,6 +143,16 @@ class StoreAuthClient {
   static const _pkceTtl = Duration(minutes: 10);
   static const _challengeLimit = 64;
   static const _challengeTtl = Duration(minutes: 10);
+  static const _magicLinkTtl = Duration(minutes: 15);
+
+  /// Derives the 2-digit pairing confirmation number (`10..99`) from the
+  /// unsigned big-endian uint32 prefix of `SHA-256(pairingSecret)`.
+  static int jastPairingNumber(String pairingSecret) {
+    final bytes = sha256.convert(utf8.encode(pairingSecret)).bytes;
+    final prefix =
+        (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
+    return 10 + (prefix % 90);
+  }
 
   final String gogClientId;
   final String gogClientSecret;
@@ -113,6 +174,17 @@ class StoreAuthClient {
           int attemptsLeft,
         })
       >{};
+  final _pendingJastMagicLinks =
+      <
+        String,
+        ({
+          String pairingSecret,
+          String email,
+          String accountId,
+          int pairingNumber,
+          DateTime expiresAt,
+        })
+      >{};
 
   bool get itchOAuthAvailable =>
       itchClientId != null && itchClientId!.isNotEmpty;
@@ -126,6 +198,67 @@ class StoreAuthClient {
     final now = _clock();
     _pendingJastChallenges.removeWhere(
       (_, entry) => !entry.expiresAt.isAfter(now),
+    );
+  }
+
+  void _pruneExpiredMagicLinks() {
+    final now = _clock();
+    _pendingJastMagicLinks.removeWhere(
+      (_, entry) => !entry.expiresAt.isAfter(now),
+    );
+  }
+
+  List<String> _parseJastMethods(Object? rawMethods) {
+    final parsedMethods = rawMethods is List
+        ? [
+            for (final item in rawMethods)
+              if (item is String &&
+                  !controlCharactersPattern.hasMatch(item) &&
+                  item.trim().isNotEmpty &&
+                  item.trim().length <= 64 &&
+                  item.trim().codeUnits.every((c) => c >= 0x20 && c <= 0x7e))
+                item.trim(),
+          ]
+        : const <String>[];
+    return parsedMethods.isEmpty ? const ['email'] : parsedMethods;
+  }
+
+  JastTwoFactorChallenge _registerJastTwoFactorChallenge(
+    Json payload, {
+    required String email,
+    required String accountId,
+  }) {
+    final challenge = payload['challenge'];
+    if (challenge is! String ||
+        controlCharactersPattern.hasMatch(challenge) ||
+        challenge.trim().isEmpty ||
+        challenge.trim().length > 4096) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.storeSessionExpired,
+      );
+    }
+    final methods = _parseJastMethods(payload['methods']);
+    final rawExpiresIn = payload['expiresIn'];
+    final seconds = rawExpiresIn is int
+        ? rawExpiresIn.clamp(1, _challengeTtl.inSeconds)
+        : _challengeTtl.inSeconds;
+    final expiresAt = _clock().add(Duration(seconds: seconds));
+    _pruneExpiredChallenges();
+    if (_pendingJastChallenges.length >= _challengeLimit) {
+      throw StateError('Too many pending 2FA flows');
+    }
+    final state = randomBase64UrlToken(24, false);
+    _pendingJastChallenges[state] = (
+      challenge: challenge.trim(),
+      email: email,
+      accountId: accountId,
+      expiresAt: expiresAt,
+      attemptsLeft: 5,
+    );
+    return JastTwoFactorChallenge(
+      state: state,
+      methods: methods,
+      expiresAt: expiresAt,
     );
   }
 
@@ -447,50 +580,24 @@ class StoreAuthClient {
           DownloadFailureReason.storeSessionExpired,
         );
       }
-      final challenge = payload['challenge'];
-      if (payload['twoFactorRequired'] != true ||
-          challenge is! String ||
-          controlCharactersPattern.hasMatch(challenge) ||
-          challenge.trim().isEmpty ||
-          challenge.trim().length > 4096) {
+      if (payload['twoFactorRequired'] != true) {
         throw const DownloadFailureException(
           DownloadFailureReason.storeSessionExpired,
         );
       }
-      final rawMethods = payload['methods'];
-      final parsedMethods = rawMethods is List
-          ? [
-              for (final item in rawMethods)
-                if (item is String &&
-                    !controlCharactersPattern.hasMatch(item) &&
-                    item.trim().isNotEmpty &&
-                    item.trim().length <= 64 &&
-                    item.trim().codeUnits.every((c) => c >= 0x20 && c <= 0x7e))
-                  item.trim(),
-            ]
-          : const <String>[];
-      final methods = parsedMethods.isEmpty ? const ['email'] : parsedMethods;
-      final rawExpiresIn = payload['expiresIn'];
-      final seconds = rawExpiresIn is int
-          ? rawExpiresIn.clamp(1, _challengeTtl.inSeconds)
-          : _challengeTtl.inSeconds;
-      final expiresAt = _clock().add(Duration(seconds: seconds));
-      _pruneExpiredChallenges();
-      if (_pendingJastChallenges.length >= _challengeLimit) {
-        throw StateError('Too many pending 2FA flows');
+      final methods = _parseJastMethods(payload['methods']);
+      if (methods.contains('app') || methods.contains('recovery')) {
+        return _registerJastTwoFactorChallenge(
+          payload,
+          email: email,
+          accountId: accountId,
+        );
       }
-      final state = randomBase64UrlToken(24, false);
-      _pendingJastChallenges[state] = (
-        challenge: challenge.trim(),
-        email: email,
-        accountId: accountId,
-        expiresAt: expiresAt,
-        attemptsLeft: 5,
-      );
-      return JastTwoFactorChallenge(
-        state: state,
-        methods: methods,
-        expiresAt: expiresAt,
+      if (methods.contains('email')) {
+        return startJastMagicLink(email, accountId: accountId);
+      }
+      throw const DownloadFailureException(
+        DownloadFailureReason.storeSessionExpired,
       );
     }
     final token = payload['token'];
@@ -508,6 +615,173 @@ class StoreAuthClient {
       accessToken: token,
       refreshToken: validRefresh,
       expiresAt: _jwtExpiry(token),
+    );
+  }
+
+  Future<JastMagicLinkChallenge> startJastMagicLink(
+    String email, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    _pruneExpiredMagicLinks();
+    if (_pendingJastMagicLinks.length >= _challengeLimit) {
+      throw StateError('Too many pending 2FA flows');
+    }
+    final pairingSecret = randomBase64UrlToken(32, false);
+    final pairingNumber = jastPairingNumber(pairingSecret);
+    final uri = Uri(
+      scheme: 'https',
+      host: 'app.jaststore.com',
+      pathSegments: ['api', 'v2', 'shop', 'send-link', email],
+    );
+    try {
+      await _transport.readWithStatus(
+        uri,
+        method: 'PATCH',
+        acceptedStatuses: const {HttpStatus.ok, HttpStatus.accepted},
+        contentType: _mergePatchContentType,
+        headers: const {'accept': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'localeCode': 'en_US',
+          'rememberMe': true,
+          'pairingSecret': pairingSecret,
+        }),
+      );
+    } on UpstreamHttpException catch (error) {
+      if (error.statusCode == HttpStatus.tooManyRequests) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.twoFactorExpired,
+        );
+      }
+      if (error.statusCode == HttpStatus.badRequest ||
+          error.statusCode == HttpStatus.unauthorized ||
+          error.statusCode == HttpStatus.notFound ||
+          error.statusCode == HttpStatus.unprocessableEntity) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      rethrow;
+    }
+    final expiresAt = _clock().add(_magicLinkTtl);
+    final state = randomBase64UrlToken(24, false);
+    _pendingJastMagicLinks[state] = (
+      pairingSecret: pairingSecret,
+      email: email,
+      accountId: accountId,
+      pairingNumber: pairingNumber,
+      expiresAt: expiresAt,
+    );
+    return JastMagicLinkChallenge(
+      state: state,
+      pairingNumber: pairingNumber,
+      expiresAt: expiresAt,
+    );
+  }
+
+  Future<JastMagicLinkPollResult> pollJastMagicLink(
+    String state, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    _pruneExpiredMagicLinks();
+    final pending = _pendingJastMagicLinks[state];
+    if (pending == null) {
+      throw const DownloadFailureException(
+        DownloadFailureReason.twoFactorExpired,
+      );
+    }
+    if (pending.accountId != accountId) {
+      _pendingJastMagicLinks.remove(state);
+      throw const DownloadFailureException(
+        DownloadFailureReason.twoFactorExpired,
+      );
+    }
+    final Json payload;
+    try {
+      final response = await _transport.readWithStatus(
+        Uri.https('app.jaststore.com', '/api/v2/shop/magic-link/poll'),
+        acceptedStatuses: const {HttpStatus.ok, HttpStatus.created},
+        body: jsonEncode({
+          'pairingSecret': pending.pairingSecret,
+          'localeCode': 'en_US',
+        }),
+        contentType: ContentType.json,
+        headers: const {'accept': 'application/json'},
+      );
+      payload = jsonDecode(response.body) as Json;
+    } on UpstreamHttpException catch (error) {
+      if (error.statusCode == HttpStatus.gone ||
+          error.statusCode == HttpStatus.tooManyRequests) {
+        _pendingJastMagicLinks.remove(state);
+        throw const DownloadFailureException(
+          DownloadFailureReason.twoFactorExpired,
+        );
+      }
+      if (error.statusCode == HttpStatus.badRequest ||
+          error.statusCode == HttpStatus.unauthorized) {
+        _pendingJastMagicLinks.remove(state);
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      rethrow;
+    }
+    final token = payload['token'];
+    if (token is String) {
+      _pendingJastMagicLinks.remove(state);
+      if (!asciiTokenPattern.hasMatch(token)) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      final refreshToken = payload['refresh_token'];
+      final validRefresh =
+          refreshToken is String && asciiTokenPattern.hasMatch(refreshToken)
+          ? refreshToken
+          : null;
+      return JastMagicLinkApproved(
+        accessToken: token,
+        refreshToken: validRefresh,
+        expiresAt: _jwtExpiry(token),
+        email: pending.email,
+      );
+    }
+    final status = payload['status'];
+    if (status == 'pending') {
+      return JastMagicLinkPending(
+        state: state,
+        pairingNumber: pending.pairingNumber,
+        expiresAt: pending.expiresAt,
+      );
+    }
+    if (status == 'declined') {
+      _pendingJastMagicLinks.remove(state);
+      throw const DownloadFailureException(
+        DownloadFailureReason.twoFactorExpired,
+      );
+    }
+    if (status == 'two_factor') {
+      _pendingJastMagicLinks.remove(state);
+      final methods = _parseJastMethods(payload['methods']);
+      if (!methods.contains('app') && !methods.contains('recovery')) {
+        throw const DownloadFailureException(
+          DownloadFailureReason.storeSessionExpired,
+        );
+      }
+      final challenge = _registerJastTwoFactorChallenge(
+        payload,
+        email: pending.email,
+        accountId: pending.accountId,
+      );
+      return JastMagicLinkTwoFactor(
+        state: challenge.state,
+        methods: challenge.methods,
+        expiresAt: challenge.expiresAt,
+      );
+    }
+    _pendingJastMagicLinks.remove(state);
+    throw const DownloadFailureException(
+      DownloadFailureReason.storeSessionExpired,
     );
   }
 

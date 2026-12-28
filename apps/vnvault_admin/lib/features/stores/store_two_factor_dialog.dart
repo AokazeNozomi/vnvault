@@ -6,21 +6,24 @@ import '../../core/translations.g.dart';
 import '../../ui/error_reason.dart';
 import 'stores_model.dart';
 
-/// Prompts for a store two-factor verification code and keeps the dialog open
-/// on invalid codes or locks submission once the challenge expires.
+/// Prompts for a store two-factor verification code or email magic-link
+/// pairing confirmation, keeping the dialog open until verified or expired.
 Future<bool> showStoreTwoFactorDialog(
   BuildContext context, {
   required InstalledExtension store,
-  required List<String> methods,
-  required Future<StoreCredentialSaveResult> Function(String code) onVerify,
+  required StoreTwoFactorRequired challenge,
+  required Future<StoreCredentialSaveResult> Function(String state, String code)
+  onVerify,
+  required Future<StoreCredentialSaveResult> Function(String state) onPoll,
 }) async {
   final verified = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _StoreTwoFactorDialog(
       store: store,
-      methods: methods,
+      challenge: challenge,
       onVerify: onVerify,
+      onPoll: onPoll,
     ),
   );
   return verified ?? false;
@@ -29,13 +32,16 @@ Future<bool> showStoreTwoFactorDialog(
 class _StoreTwoFactorDialog extends StatefulWidget {
   const _StoreTwoFactorDialog({
     required this.store,
-    required this.methods,
+    required this.challenge,
     required this.onVerify,
+    required this.onPoll,
   });
 
   final InstalledExtension store;
-  final List<String> methods;
-  final Future<StoreCredentialSaveResult> Function(String code) onVerify;
+  final StoreTwoFactorRequired challenge;
+  final Future<StoreCredentialSaveResult> Function(String state, String code)
+  onVerify;
+  final Future<StoreCredentialSaveResult> Function(String state) onPoll;
 
   @override
   State<_StoreTwoFactorDialog> createState() => _StoreTwoFactorDialogState();
@@ -44,9 +50,24 @@ class _StoreTwoFactorDialog extends StatefulWidget {
 class _StoreTwoFactorDialogState extends State<_StoreTwoFactorDialog> {
   final _formKey = GlobalKey<FormState>();
   final _codeController = TextEditingController();
-  bool _verifying = false;
+  late String _mode;
+  late String _state;
+  late List<String> _methods;
+  late int? _pairingNumber;
+  late bool _pending;
+  bool _busy = false;
   bool _expired = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.challenge.mode;
+    _state = widget.challenge.state;
+    _methods = widget.challenge.methods;
+    _pairingNumber = widget.challenge.pairingNumber;
+    _pending = widget.challenge.mode == 'magic_link' && widget.challenge.pending;
+  }
 
   @override
   void dispose() {
@@ -54,23 +75,25 @@ class _StoreTwoFactorDialogState extends State<_StoreTwoFactorDialog> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
-    if (_verifying || _expired) return;
-    if (!_formKey.currentState!.validate()) return;
-    final code = _codeController.text.trim();
+  Future<void> _runStep(Future<StoreCredentialSaveResult> Function() action) async {
     setState(() {
-      _verifying = true;
+      _busy = true;
       _error = null;
     });
     try {
-      final result = await widget.onVerify(code);
+      final result = await action();
       if (!mounted) return;
       switch (result) {
         case StoreCredentialSaved():
           Navigator.pop(context, true);
         case StoreTwoFactorRequired():
           setState(() {
-            _verifying = false;
+            _busy = false;
+            _mode = result.mode;
+            _state = result.state;
+            _methods = result.methods;
+            _pairingNumber = result.pairingNumber;
+            _pending = result.mode == 'magic_link' && result.pending;
             _error = null;
           });
       }
@@ -78,7 +101,8 @@ class _StoreTwoFactorDialogState extends State<_StoreTwoFactorDialog> {
       if (!mounted) return;
       final failureCode = badRequestFailureCode(error);
       setState(() {
-        _verifying = false;
+        _busy = false;
+        _pending = false;
         _error = errorReason(error);
         if (failureCode == DownloadFailureReason.twoFactorExpired.code) {
           _expired = true;
@@ -87,65 +111,130 @@ class _StoreTwoFactorDialogState extends State<_StoreTwoFactorDialog> {
     }
   }
 
+  Future<void> _submitCode() async {
+    if (_busy || _expired) return;
+    if (!_formKey.currentState!.validate()) return;
+    final code = _codeController.text.trim();
+    await _runStep(() => widget.onVerify(_state, code));
+  }
+
+  Future<void> _pollMagicLink() async {
+    if (_busy || _expired) return;
+    await _runStep(() => widget.onPoll(_state));
+  }
+
+  Widget _buildSpinner() => const SizedBox.square(
+    dimension: 16,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
+
   @override
   Widget build(BuildContext context) {
     final text = t.extensions;
+    final isMagicLink = _mode == 'magic_link';
+    final theme = Theme.of(context);
     return PopScope(
-      canPop: !_verifying,
+      canPop: !_busy,
       child: AlertDialog(
-        title: Text(text.twoFactorTitle(store: widget.store.name)),
+        title: Text(
+          isMagicLink
+              ? text.magicLinkTitle(store: widget.store.name)
+              : text.twoFactorTitle(store: widget.store.name),
+        ),
         scrollable: true,
         content: SizedBox(
           width: 440,
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(text.twoFactorEmailHelp),
-                const SizedBox(height: 12),
-                TextFormField(
-                  key: const ValueKey('store-two-factor-code'),
-                  controller: _codeController,
-                  autofocus: true,
-                  enabled: !_verifying && !_expired,
-                  decoration: InputDecoration(labelText: text.twoFactorCodeLabel),
-                  enableSuggestions: false,
-                  autocorrect: false,
-                  validator: (value) => (value?.trim().isEmpty ?? true)
-                      ? t.common.valueRequired
-                      : null,
-                  onFieldSubmitted: (_) {
-                    if (!_verifying && !_expired) _submit();
-                  },
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+          child: isMagicLink
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(text.magicLinkHelp),
+                    const SizedBox(height: 16),
+                    Text(
+                      '${_pairingNumber ?? ''}',
+                      key: const ValueKey('store-two-factor-pairing-number'),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.displayMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (_pending) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        text.magicLinkPending,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _error!,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ],
+                  ],
+                )
+              : Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        (_methods.contains('app') ||
+                                _methods.contains('recovery'))
+                            ? text.twoFactorAppHelp
+                            : text.twoFactorEmailHelp,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        key: const ValueKey('store-two-factor-code'),
+                        controller: _codeController,
+                        autofocus: true,
+                        enabled: !_busy && !_expired,
+                        decoration: InputDecoration(
+                          labelText: text.twoFactorCodeLabel,
+                        ),
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        validator: (value) => (value?.trim().isEmpty ?? true)
+                            ? t.common.valueRequired
+                            : null,
+                        onFieldSubmitted: (_) {
+                          if (!_busy && !_expired) _submitCode();
+                        },
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-              ],
-            ),
-          ),
+                ),
         ),
         actions: [
           TextButton(
-            onPressed: _verifying ? null : () => Navigator.pop(context, false),
+            onPressed: _busy ? null : () => Navigator.pop(context, false),
             child: Text(t.common.cancel),
           ),
-          FilledButton(
-            key: const ValueKey('store-two-factor-verify'),
-            onPressed: (_verifying || _expired) ? null : _submit,
-            child: _verifying
-                ? const SizedBox.square(
-                    dimension: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(text.twoFactorVerify),
-          ),
+          if (isMagicLink)
+            FilledButton(
+              key: const ValueKey('store-two-factor-poll'),
+              onPressed: (_busy || _expired) ? null : _pollMagicLink,
+              child: _busy ? _buildSpinner() : Text(text.magicLinkConfirm),
+            )
+          else
+            FilledButton(
+              key: const ValueKey('store-two-factor-verify'),
+              onPressed: (_busy || _expired) ? null : _submitCode,
+              child: _busy ? _buildSpinner() : Text(text.twoFactorVerify),
+            ),
         ],
       ),
     );

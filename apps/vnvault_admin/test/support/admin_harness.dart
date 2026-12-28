@@ -61,10 +61,16 @@ class Harness {
   String? oauthStateOverride;
   bool omitOAuthState = false;
   bool requireJastTwoFactor = false;
+  String jastTwoFactorMode = 'code';
   String? jastTwoFactorState;
+  String? jastTwoFactorCodeState;
   List<String> jastTwoFactorMethods = const ['email'];
   String? acceptJastTwoFactorCode;
   bool expireJastTwoFactor = false;
+  int jastMagicLinkPairingNumber = 34;
+  int jastMagicLinkPendingPolls = 0;
+  bool jastMagicLinkTransitionsToCode = false;
+  int _jastMagicLinkPollCount = 0;
   bool syncExtraExtensionConfigured = false;
   String? logoutRedirect;
   final extraExtensions = <Json>[];
@@ -183,20 +189,66 @@ class Harness {
             }
           }
           if (parsedCredential != null &&
-              parsedCredential['auth'] == 'jast_login' &&
-              requireJastTwoFactor) {
+              parsedCredential['auth'] == 'jast_magic_link_start') {
+            _jastMagicLinkPollCount = 0;
             return rpc({
               'twoFactorRequired': true,
+              'mode': 'magic_link',
+              'state': jastTwoFactorState ?? 'st-ml-1',
+              'pairingNumber': jastMagicLinkPairingNumber,
+              'methods': const ['email'],
+              'pending': false,
+            });
+          }
+          if (parsedCredential != null &&
+              parsedCredential['auth'] == 'jast_login' &&
+              requireJastTwoFactor) {
+            _jastMagicLinkPollCount = 0;
+            return rpc({
+              'twoFactorRequired': true,
+              if (jastTwoFactorMode != 'code') 'mode': jastTwoFactorMode,
+              if (jastTwoFactorMode == 'magic_link')
+                'pairingNumber': jastMagicLinkPairingNumber,
               'state': jastTwoFactorState ?? 'st-1',
               'methods': jastTwoFactorMethods,
             });
+          }
+          if (parsedCredential != null &&
+              parsedCredential['auth'] == 'jast_magic_link_poll') {
+            if (expireJastTwoFactor) {
+              return http.Response('two_factor_expired', 400);
+            }
+            final expectedState = jastTwoFactorState ?? 'st-ml-1';
+            if (parsedCredential['state'] != expectedState) {
+              return http.Response('two_factor_invalid', 400);
+            }
+            _jastMagicLinkPollCount += 1;
+            if (_jastMagicLinkPollCount <= jastMagicLinkPendingPolls) {
+              return rpc({
+                'twoFactorRequired': true,
+                'mode': 'magic_link',
+                'state': expectedState,
+                'pairingNumber': jastMagicLinkPairingNumber,
+                'methods': const ['email'],
+                'pending': true,
+              });
+            }
+            if (jastMagicLinkTransitionsToCode) {
+              return rpc({
+                'twoFactorRequired': true,
+                'mode': 'code',
+                'state': jastTwoFactorCodeState ?? 'st-code-1',
+                'methods': const ['app'],
+              });
+            }
           }
           if (parsedCredential != null &&
               parsedCredential['auth'] == 'jast_two_factor') {
             if (expireJastTwoFactor) {
               return http.Response('two_factor_expired', 400);
             }
-            final expectedState = jastTwoFactorState ?? 'st-1';
+            final expectedState =
+                jastTwoFactorCodeState ?? jastTwoFactorState ?? 'st-1';
             if (parsedCredential['state'] != expectedState ||
                 (acceptJastTwoFactorCode != null &&
                     parsedCredential['code'] != acceptJastTwoFactorCode)) {

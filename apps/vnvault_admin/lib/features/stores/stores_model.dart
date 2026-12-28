@@ -97,9 +97,26 @@ sealed class StoreCredentialSaveResult {
               .where((method) => method.isNotEmpty)
               .toList(growable: false)
         : const <String>[];
+    final rawMode = json['mode'];
+    final isMagicLink = rawMode == 'magic_link';
+    int? pairingNumber;
+    if (isMagicLink) {
+      final rawPairingNumber = json['pairingNumber'];
+      if (rawPairingNumber is! int ||
+          rawPairingNumber < 10 ||
+          rawPairingNumber > 99) {
+        throw const FormatException(
+          'Expected an integer pairingNumber in 10..99 for "magic_link" mode',
+        );
+      }
+      pairingNumber = rawPairingNumber;
+    }
     return StoreTwoFactorRequired(
       state: state,
       methods: methods.isEmpty ? const ['email'] : methods,
+      mode: isMagicLink ? 'magic_link' : 'code',
+      pairingNumber: pairingNumber,
+      pending: json['pending'] == true,
     );
   }
 }
@@ -109,8 +126,17 @@ final class StoreCredentialSaved extends StoreCredentialSaveResult {
 }
 
 final class StoreTwoFactorRequired extends StoreCredentialSaveResult {
-  const StoreTwoFactorRequired({required this.state, required this.methods});
+  const StoreTwoFactorRequired({
+    required this.state,
+    required this.methods,
+    this.mode = 'code',
+    this.pairingNumber,
+    this.pending = false,
+  });
 
   final String state;
   final List<String> methods;
+  final String mode;
+  final int? pairingNumber;
+  final bool pending;
 }

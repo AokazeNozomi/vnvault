@@ -539,9 +539,18 @@ class Extensions {
             accountId: accountId,
           );
           return switch (login) {
+            JastMagicLinkChallenge(:final state, :final pairingNumber) =>
+              _CredentialResponse({
+                'twoFactorRequired': true,
+                'mode': 'magic_link',
+                'state': state,
+                'pairingNumber': pairingNumber,
+                'methods': const ['email'],
+              }),
             JastTwoFactorChallenge(:final state, :final methods) =>
               _CredentialResponse({
                 'twoFactorRequired': true,
+                'mode': 'code',
                 'state': state,
                 'methods': methods,
               }),
@@ -564,6 +573,65 @@ class Extensions {
                   'expiresAt': expiresAt.toIso8601String(),
                 },
               ),
+          };
+        }(),
+        JastMagicLinkStartExchange(:final email) => () async {
+          final challenge = await _storeAuth.startJastMagicLink(
+            email,
+            accountId: accountId,
+          );
+          return _CredentialResponse({
+            'twoFactorRequired': true,
+            'mode': 'magic_link',
+            'state': challenge.state,
+            'pairingNumber': challenge.pairingNumber,
+            'methods': const ['email'],
+          });
+        }(),
+        JastMagicLinkPollExchange(:final state) => () async {
+          final poll = await _storeAuth.pollJastMagicLink(
+            state,
+            accountId: accountId,
+          );
+          return switch (poll) {
+            JastMagicLinkPending(:final state, :final pairingNumber) =>
+              _CredentialResponse({
+                'twoFactorRequired': true,
+                'mode': 'magic_link',
+                'pending': true,
+                'state': state,
+                'pairingNumber': pairingNumber,
+                'methods': const ['email'],
+              }),
+            JastMagicLinkTwoFactor(:final state, :final methods) =>
+              _CredentialResponse({
+                'twoFactorRequired': true,
+                'mode': 'code',
+                'state': state,
+                'methods': methods,
+              }),
+            JastMagicLinkApproved(
+              :final accessToken,
+              :final refreshToken,
+              :final expiresAt,
+              :final email,
+            ) =>
+              () {
+                if (refreshToken == null) {
+                  throw const FormatException('Missing JAST refresh token');
+                }
+                return _CredentialWrite(
+                  JastSessionCredential(
+                    refreshToken: refreshToken,
+                    email: email,
+                  ).toStorageString(),
+                  initialSession: <String, dynamic>{
+                    'accessToken': accessToken,
+                    'refreshToken': refreshToken,
+                    'expiresAt': expiresAt.toIso8601String(),
+                  },
+                );
+              }(),
           };
         }(),
         JastTwoFactorExchange(:final state, :final code) => () async {

@@ -103,6 +103,7 @@ Extensions buildExtensions({
 class FakeTransport extends ProviderTransport {
   String? auth;
   Uri? requested;
+  String? lastMethod;
   String? lastBody;
   ContentType? lastContentType;
   Uri? resolved;
@@ -117,6 +118,7 @@ class FakeTransport extends ProviderTransport {
   Future<({int statusCode, String body})> readWithStatus(
     Uri uri, {
     required Set<int> acceptedStatuses,
+    String? method,
     String? body,
     String? authorization,
     ContentType? contentType,
@@ -125,6 +127,7 @@ class FakeTransport extends ProviderTransport {
   }) async {
     auth = authorization;
     requested = uri;
+    lastMethod = method ?? (body == null ? 'GET' : 'POST');
     lastBody = body;
     lastContentType = contentType;
     final ({int statusCode, String body}) result;

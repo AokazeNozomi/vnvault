@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault_admin/core/translations.g.dart';
+import 'package:vnvault_admin/features/stores/stores_model.dart';
 
 import '../support/admin_harness.dart';
 
@@ -659,12 +660,17 @@ void main() {
         'password': 'jast-pw',
       });
 
-      // DLsite loginId + password login
+      // DLsite loginId + password login (empty password must still fail validation)
       await openDialog(tester, find.text('Connect').at(2));
       await tester.enterText(
         inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
         'dl-user',
       );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+      expect(inDialog(find.text(t.common.valueRequired)), findsOneWidget);
       await tester.enterText(
         inDialog(find.byKey(const ValueKey('store-auth-password'))),
         'dl-pw',
@@ -854,9 +860,7 @@ void main() {
 
       await openDialog(tester, find.text('Connect'));
       expect(
-        inDialog(
-          find.textContaining('If two-factor authentication is enabled'),
-        ),
+        inDialog(find.text(t.extensions.jastLoginHelp)),
         findsOneWidget,
       );
       final catalogsBeforeStep1 = server.requests
@@ -1204,6 +1208,438 @@ void main() {
       });
       expect(server.storeAccounts, hasLength(2));
       expect(find.text('Alt JAST (alt-jast)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'JAST passwordless email-only sign-in opens magic-link dialog, handles pending without refetching, and completes',
+    (tester) async {
+      final server = Harness()
+        ..available = true
+        ..syncExtraExtensionConfigured = true
+        ..jastTwoFactorState = 'st-ml-1'
+        ..jastMagicLinkPairingNumber = 34
+        ..jastMagicLinkPendingPolls = 1;
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': true,
+        'enabled': true,
+        'kind': 'store',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      // Activate storeProvider so we can assert zero refetch while pending.
+      await tap(tester, find.text('Browse'));
+      expect(find.text('Owned games'), findsOneWidget);
+
+      await openDialog(tester, find.text('Replace credential'));
+      expect(
+        inDialog(find.text(t.extensions.jastPasswordOptionalLabel)),
+        findsOneWidget,
+      );
+      final catalogsBeforeStep1 = server.requests
+          .where((r) => r.url.path == '/api/rpc/extension/catalog')
+          .length;
+      final storeInvokesBeforeStep1 = server.requests
+          .where((r) => r.url.path == '/api/rpc/extension/invoke')
+          .length;
+      expect(storeInvokesBeforeStep1, greaterThan(0));
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'jast@example.com',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+
+      final startPayload = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .single
+          .$2;
+      expect(jsonDecode(startPayload['credential'] as String), {
+        'auth': 'jast_magic_link_start',
+        'email': 'jast@example.com',
+      });
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-pairing-number'))),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              inDialog(
+                find.byKey(const ValueKey('store-two-factor-pairing-number')),
+              ),
+            )
+            .data,
+        '34',
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/catalog')
+            .length,
+        catalogsBeforeStep1,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/invoke')
+            .length,
+        storeInvokesBeforeStep1,
+      );
+
+      // First poll returns pending: true -> stays open, shows hint, no refetch.
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-poll'))),
+      );
+      expect(inDialog(find.text(t.extensions.magicLinkPending)), findsOneWidget);
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-pairing-number'))),
+        findsOneWidget,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/catalog')
+            .length,
+        catalogsBeforeStep1,
+      );
+      expect(
+        server.requests
+            .where((r) => r.url.path == '/api/rpc/extension/invoke')
+            .length,
+        storeInvokesBeforeStep1,
+      );
+
+      // Second poll returns {} -> closes dialog and shows connected.
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-poll'))),
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      final creds = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .toList();
+      expect(creds, hasLength(3));
+      expect(jsonDecode(creds.last.$2['credential'] as String), {
+        'auth': 'jast_magic_link_poll',
+        'state': 'st-ml-1',
+      });
+      expect(find.text('Connected'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'JAST magic-link dialog transitions in-place to TOTP code step and completes sign-in',
+    (tester) async {
+      final server = Harness()
+        ..available = false
+        ..syncExtraExtensionConfigured = true
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorMode = 'magic_link'
+        ..jastTwoFactorState = 'st-ml-2'
+        ..jastTwoFactorCodeState = 'st-code-2'
+        ..jastMagicLinkPairingNumber = 58
+        ..jastMagicLinkTransitionsToCode = true
+        ..acceptJastTwoFactorCode = '789012';
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      await openDialog(tester, find.text('Connect'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'jast@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'jast-pw',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+
+      expect(
+        tester
+            .widget<Text>(
+              inDialog(
+                find.byKey(const ValueKey('store-two-factor-pairing-number')),
+              ),
+            )
+            .data,
+        '58',
+      );
+
+      // Poll returns mode: 'code' -> switches in-place to code input.
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-poll'))),
+      );
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-pairing-number'))),
+        findsNothing,
+      );
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        findsOneWidget,
+      );
+      expect(inDialog(find.text(t.extensions.twoFactorAppHelp)), findsOneWidget);
+      expect(inDialog(find.text(t.extensions.twoFactorEmailHelp)), findsNothing);
+
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '789012',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+
+      expect(find.byType(AlertDialog), findsNothing);
+      final creds = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .toList();
+      expect(creds, hasLength(3));
+      expect(jsonDecode(creds.last.$2['credential'] as String), {
+        'auth': 'jast_two_factor',
+        'state': 'st-code-2',
+        'code': '789012',
+      });
+      expect(server.available, isTrue);
+      expect(find.text('Connected'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'JAST magic-link expired poll shows inline error and disables poll button',
+    (tester) async {
+      final server = Harness()
+        ..available = false
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorMode = 'magic_link'
+        ..jastTwoFactorState = 'st-ml-exp'
+        ..jastMagicLinkPairingNumber = 42
+        ..expireJastTwoFactor = true;
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': false,
+        'enabled': true,
+        'kind': 'store',
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      await openDialog(tester, find.text('Connect'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'jast@example.com',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-password'))),
+        'jast-pw',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+
+      expect(
+        tester
+            .widget<Text>(
+              inDialog(
+                find.byKey(const ValueKey('store-two-factor-pairing-number')),
+              ),
+            )
+            .data,
+        '42',
+      );
+
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-poll'))),
+      );
+
+      expect(
+        inDialog(
+          find.text(
+            'Verification expired or reached the attempt limit. Start sign-in again.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      final pollButton = tester.widget<ButtonStyleButton>(
+        inDialog(find.byKey(const ValueKey('store-two-factor-poll'))),
+      );
+      expect(pollButton.onPressed, isNull);
+    },
+  );
+
+  test('StoreCredentialSaveResult.fromJson validates magic_link pairingNumber and default mode', () {
+    final defaultCode =
+        StoreCredentialSaveResult.fromJson({
+              'twoFactorRequired': true,
+              'state': 'st-1',
+              'methods': ['app'],
+            })
+            as StoreTwoFactorRequired;
+    expect(defaultCode.mode, 'code');
+    expect(defaultCode.pairingNumber, isNull);
+    expect(defaultCode.pending, isFalse);
+
+    for (final valid in [10, 99]) {
+      final res =
+          StoreCredentialSaveResult.fromJson({
+                'twoFactorRequired': true,
+                'mode': 'magic_link',
+                'state': 'st-ml',
+                'pairingNumber': valid,
+                'pending': true,
+              })
+              as StoreTwoFactorRequired;
+      expect(res.mode, 'magic_link');
+      expect(res.pairingNumber, valid);
+      expect(res.pending, isTrue);
+    }
+
+    for (final bad in [null, 9, 100, '34', 34.5]) {
+      expect(
+        () => StoreCredentialSaveResult.fromJson({
+          'twoFactorRequired': true,
+          'mode': 'magic_link',
+          'state': 'st-ml',
+          'pairingNumber': bad,
+        }),
+        throwsFormatException,
+      );
+    }
+  });
+
+  testWidgets(
+    'JAST Add secondary account magic-link preserves account and label through poll and code transition and cancel is a no-op',
+    (tester) async {
+      final server = Harness()
+        ..available = true
+        ..requireJastTwoFactor = true
+        ..jastTwoFactorMode = 'magic_link'
+        ..jastTwoFactorState = 'st-sec-ml'
+        ..jastTwoFactorCodeState = 'st-sec-code'
+        ..jastMagicLinkPairingNumber = 27
+        ..jastMagicLinkTransitionsToCode = true
+        ..acceptJastTwoFactorCode = '456789'
+        ..storeAccounts = [
+          {
+            'id': 'default',
+            'label': 'Main',
+            'configured': true,
+            'credentialInvalid': false,
+            'canMirror': true,
+            'canListUploads': false,
+          },
+        ];
+      server.extraExtensions.add({
+        'id': 'store-jast',
+        'name': 'JAST USA',
+        'version': '2.0.0',
+        'repository': 'bundled',
+        'approval': server.approval,
+        'revision': server.revision,
+        'authHost': 'app.jaststore.com',
+        'authMode': 'emailPassword',
+        'configured': true,
+        'enabled': true,
+        'kind': 'store',
+        'accounts': server.storeAccounts,
+      });
+      await server.open(tester);
+      await tap(tester, find.widgetWithText(ListTile, 'Stores'));
+
+      // Cancel secondary magic-link leaves account list unchanged.
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-account-label'))),
+        'Alt ML',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'alt-ml@example.com',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+      expect(
+        inDialog(find.byKey(const ValueKey('store-two-factor-pairing-number'))),
+        findsOneWidget,
+      );
+      await tap(tester, inDialog(find.text('Cancel')));
+      expect(server.storeAccounts, hasLength(1));
+      expect(find.text('Alt ML (alt-ml)'), findsNothing);
+
+      // Complete secondary magic-link -> code transition preserving account and label on both calls.
+      await openDialog(tester, find.text('Add account'));
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-account-label'))),
+        'Alt ML',
+      );
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-auth-login-id'))),
+        'alt-ml@example.com',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-auth-confirm'))),
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-poll'))),
+      );
+      expect(inDialog(find.text(t.extensions.twoFactorAppHelp)), findsOneWidget);
+      await tester.enterText(
+        inDialog(find.byKey(const ValueKey('store-two-factor-code'))),
+        '456789',
+      );
+      await tap(
+        tester,
+        inDialog(find.byKey(const ValueKey('store-two-factor-verify'))),
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      final creds = server.operations
+          .where((o) => o.$1 == 'credentialApproved')
+          .toList();
+      expect(creds.last.$2['account'], 'alt-ml');
+      expect(creds.last.$2['label'], 'Alt ML');
+      expect(creds[creds.length - 2].$2['account'], 'alt-ml');
+      expect(creds[creds.length - 2].$2['label'], 'Alt ML');
+      expect(server.storeAccounts, hasLength(2));
     },
   );
 }

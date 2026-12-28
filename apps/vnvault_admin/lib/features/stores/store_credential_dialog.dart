@@ -158,7 +158,7 @@ Future<Future<void> Function()?> prepareStoreCredentialAction(
     switch (saved) {
       case StoreCredentialSaved():
         if (context.mounted) onSaved?.call(firstResult.accountId);
-      case StoreTwoFactorRequired(:final state, :final methods):
+      case StoreTwoFactorRequired():
         if (!context.mounted) return;
         // Let the triggering ActionButton clear its in-flight spinner while
         // the modal 2FA dialog handles its own submission state.
@@ -168,8 +168,7 @@ Future<Future<void> Function()?> prepareStoreCredentialAction(
             stores: stores,
             target: target,
             firstResult: firstResult,
-            state: state,
-            methods: methods,
+            challenge: saved,
             onSaved: onSaved,
           ),
         );
@@ -182,20 +181,28 @@ Future<void> _verifyStoreTwoFactor(
   required StoresController stores,
   required StoreCredentialTarget target,
   required StoreCredentialResult firstResult,
-  required String state,
-  required List<String> methods,
+  required StoreTwoFactorRequired challenge,
   ValueChanged<String>? onSaved,
 }) async {
   final verified = await showStoreTwoFactorDialog(
     context,
     store: target.store,
-    methods: methods,
-    onVerify: (code) => stores.setStoreCredential(
+    challenge: challenge,
+    onVerify: (state, code) => stores.setStoreCredential(
       target.store,
       jsonEncode({
         'auth': 'jast_two_factor',
         'state': state,
         'code': code,
+      }),
+      account: firstResult.accountId,
+      label: firstResult.label,
+    ),
+    onPoll: (state) => stores.setStoreCredential(
+      target.store,
+      jsonEncode({
+        'auth': 'jast_magic_link_poll',
+        'state': state,
       }),
       account: firstResult.accountId,
       label: firstResult.label,

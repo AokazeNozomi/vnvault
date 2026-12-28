@@ -885,7 +885,7 @@ void main() {
         expect((invalidRefresh as JastLoginTokens).refreshToken, isNull);
       });
 
-      test('loginJast handles 202 challenge with opaque state, clamped TTL and fallback methods', () async {
+      test('loginJast handles 202 app challenge and email magic-link fallback', () async {
         final fixture = FakeTransport();
         final now = DateTime.utc(2026, 12, 28, 2);
         final auth = StoreAuthClient(transport: fixture, clock: () => now);
@@ -895,7 +895,7 @@ void main() {
           body: jsonEncode({
             'twoFactorRequired': true,
             'challenge': 'upstream-secret-challenge',
-            'methods': ['  ', 'bad\nmethod'],
+            'methods': ['app'],
             'expiresIn': 9999,
           }),
         );
@@ -904,8 +904,53 @@ void main() {
         final challenge = res as JastTwoFactorChallenge;
         expect(challenge.state, isNot('upstream-secret-challenge'));
         expect(challenge.state, isNot(contains('upstream-secret')));
-        expect(challenge.methods, ['email']);
+        expect(challenge.methods, ['app']);
         expect(challenge.expiresAt, now.add(const Duration(seconds: 600)));
+
+        // Email + passkey 202 automatically initiates magic-link pairing via PATCH.
+        final calls = <(Uri, String?)>[];
+        fixture.routeStatus = (uri, body, _) async {
+          calls.add((uri, fixture.lastMethod));
+          if (uri.path == '/api/v2/shop/customers/token') {
+            return (
+              statusCode: HttpStatus.accepted,
+              body: jsonEncode({
+                'twoFactorRequired': true,
+                'challenge': 'upstream-email-challenge',
+                'methods': ['email', 'passkey'],
+                'expiresIn': 300,
+              }),
+            );
+          }
+          expect(uri.pathSegments, ['api', 'v2', 'shop', 'send-link', 'u@example.com']);
+          expect(fixture.lastMethod, 'PATCH');
+          return (statusCode: HttpStatus.accepted, body: '');
+        };
+        final magic = await auth.loginJast('u@example.com', 'pw');
+        expect(magic, isA<JastMagicLinkChallenge>());
+        final magicChallenge = magic as JastMagicLinkChallenge;
+        expect(magicChallenge.pairingNumber, inInclusiveRange(10, 99));
+        expect(magicChallenge.expiresAt, now.add(const Duration(minutes: 15)));
+        expect(calls.map((c) => c.$2), ['POST', 'PATCH']);
+
+        // Unparseable methods fall back to ['email'] and trigger magic-link pairing.
+        fixture.routeStatus = (uri, body, _) async {
+          if (uri.path == '/api/v2/shop/customers/token') {
+            return (
+              statusCode: HttpStatus.accepted,
+              body: jsonEncode({
+                'twoFactorRequired': true,
+                'challenge': 'upstream-secret-challenge',
+                'methods': ['  ', 'bad\nmethod'],
+                'expiresIn': 9999,
+              }),
+            );
+          }
+          expect(fixture.lastMethod, 'PATCH');
+          return (statusCode: HttpStatus.accepted, body: '');
+        };
+        final fallbackMagic = await auth.loginJast('u@example.com', 'pw');
+        expect(fallbackMagic, isA<JastMagicLinkChallenge>());
 
         // Invalid 202 payload without twoFactorRequired fails closed.
         fixture.routeStatus = (_, _, _) async => (
@@ -936,14 +981,14 @@ void main() {
           body: jsonEncode({
             'twoFactorRequired': true,
             'challenge': 'ch-1',
-            'methods': ['totp', 'email'],
+            'methods': ['app', 'recovery'],
             'expiresIn': 120,
           }),
         );
         final ch1 =
             await auth.loginJast('u@example.com', 'pw', accountId: 'alt')
                 as JastTwoFactorChallenge;
-        expect(ch1.methods, ['totp', 'email']);
+        expect(ch1.methods, ['app', 'recovery']);
 
         // Wrong accountId deletes the pending challenge and throws twoFactorExpired.
         final chWrong =
@@ -1027,7 +1072,11 @@ void main() {
         // 5th failed attempt removes state and throws twoFactorExpired.
         fixture.routeStatus = (_, _, _) async => (
           statusCode: HttpStatus.accepted,
-          body: jsonEncode({'twoFactorRequired': true, 'challenge': 'ch-5'}),
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'ch-5',
+            'methods': ['app'],
+          }),
         );
         final ch5 =
             await auth.loginJast('u@example.com', 'pw')
@@ -1064,6 +1113,7 @@ void main() {
             body: jsonEncode({
               'twoFactorRequired': true,
               'challenge': 'ch-$status',
+              'methods': ['app'],
             }),
           );
           final ch =
@@ -1089,6 +1139,7 @@ void main() {
           body: jsonEncode({
             'twoFactorRequired': true,
             'challenge': 'ch-ttl',
+            'methods': ['app'],
             'expiresIn': 30,
           }),
         );
@@ -1113,6 +1164,7 @@ void main() {
           body: jsonEncode({
             'twoFactorRequired': true,
             'challenge': 'ch-cap',
+            'methods': ['app'],
             'expiresIn': 600,
           }),
         );
@@ -1293,7 +1345,7 @@ void main() {
         final approval = beforeEntry['approval'] as String;
         final revBefore = beforeEntry['revision'] as String;
 
-        // Step 1 via AdminService returns twoFactorRequired/state/methods.
+        // Step 1 via AdminService returns twoFactorRequired/mode/state/methods.
         fixture.routeStatus = (uri, body, _) async {
           expect(
             uri.toString(),
@@ -1304,7 +1356,7 @@ void main() {
             body: jsonEncode({
               'twoFactorRequired': true,
               'challenge': 'secret-upstream-challenge',
-              'methods': ['email'],
+              'methods': ['app'],
               'expiresIn': 300,
             }),
           );
@@ -1330,7 +1382,8 @@ void main() {
         );
         final step1 = jsonDecode(step1Raw) as Json;
         expect(step1['twoFactorRequired'], isTrue);
-        expect(step1['methods'], ['email']);
+        expect(step1['mode'], 'code');
+        expect(step1['methods'], ['app']);
         final state = step1['state'] as String;
         expect(state, isNot('secret-upstream-challenge'));
 
@@ -1392,7 +1445,7 @@ void main() {
           body: jsonEncode({
             'twoFactorRequired': true,
             'challenge': 'ch-no-rt',
-            'methods': ['email'],
+            'methods': ['app'],
           }),
         );
         final noRtStep1 = await manager.setCredential(
@@ -1572,11 +1625,19 @@ void main() {
         expect((await secrets.readSession(jastData))?['accessToken'], jwt2);
 
         // Repeated legacy JastLoginCredential refreshes hitting 202 throw
-        // storeSessionExpired without consuming interactive 2FA challenge slots.
-        fixture.routeStatus = (_, _, _) async => (
-          statusCode: HttpStatus.accepted,
-          body: jsonEncode({'twoFactorRequired': true, 'challenge': 'ch-202'}),
-        );
+        // storeSessionExpired without sending magic-link emails or consuming challenge slots.
+        var sendLinkCalls = 0;
+        fixture.routeStatus = (uri, _, _) async {
+          if (uri.path.contains('send-link')) sendLinkCalls++;
+          return (
+            statusCode: HttpStatus.accepted,
+            body: jsonEncode({
+              'twoFactorRequired': true,
+              'challenge': 'ch-202',
+              'methods': ['email', 'passkey'],
+            }),
+          );
+        };
         for (var i = 0; i < 70; i++) {
           await expectLater(
             sessions.resolveBearerToken(
@@ -1594,8 +1655,671 @@ void main() {
             ),
           );
         }
+        expect(sendLinkCalls, 0);
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.accepted,
+          body: jsonEncode({
+            'twoFactorRequired': true,
+            'challenge': 'ch-202',
+            'methods': ['app'],
+          }),
+        );
         final interactive = await auth.loginJast('u@example.com', 'pw');
         expect(interactive, isA<JastTwoFactorChallenge>());
+      });
+
+      test('jastPairingNumber matches unsigned big-endian uint32 SHA-256 prefix', () {
+        // sha256('a') starts with 0xCA978112 (>= 0x80) -> uint32 3398926610 -> 10 + 20 = 30.
+        expect(StoreAuthClient.jastPairingNumber('a'), 30);
+        // sha256('b') starts with 0x3E23E816 (< 0x80) -> uint32 1042540566 -> 10 + 6 = 16.
+        expect(StoreAuthClient.jastPairingNumber('b'), 16);
+      });
+
+      test('startJastMagicLink sends PATCH merge-patch+json, encodes URI segment, maps errors and caps at 64', () async {
+        final fixture = FakeTransport();
+        final now = DateTime.utc(2026, 12, 28, 3);
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+
+        String? capturedSecret;
+        fixture.routeStatus = (uri, body, _) async {
+          expect(fixture.lastMethod, 'PATCH');
+          expect(
+            fixture.lastContentType?.mimeType,
+            'application/merge-patch+json',
+          );
+          expect(uri.scheme, 'https');
+          expect(uri.host, 'app.jaststore.com');
+          expect(uri.pathSegments, [
+            'api',
+            'v2',
+            'shop',
+            'send-link',
+            'a+b@example.com',
+          ]);
+          expect(uri.toString(), isNot(contains('%25')));
+          final decoded = jsonDecode(body!) as Json;
+          expect(decoded['email'], 'a+b@example.com');
+          expect(decoded['localeCode'], 'en_US');
+          expect(decoded['rememberMe'], isTrue);
+          capturedSecret = decoded['pairingSecret'] as String;
+          expect(capturedSecret, isNotEmpty);
+          return (statusCode: HttpStatus.accepted, body: '');
+        };
+
+        final ch = await auth.startJastMagicLink('a+b@example.com');
+        expect(ch.state, isNot(capturedSecret));
+        expect(ch.state, isNot(contains(capturedSecret!)));
+        expect(
+          ch.pairingNumber,
+          StoreAuthClient.jastPairingNumber(capturedSecret!),
+        );
+        expect(ch.expiresAt, now.add(const Duration(minutes: 15)));
+
+        fixture.routeStatus = (_, _, _) async =>
+            (statusCode: HttpStatus.tooManyRequests, body: '');
+        await expectLater(
+          auth.startJastMagicLink('a@example.com'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        for (final status in [400, 401, 404, 422]) {
+          fixture.routeStatus = (_, _, _) async =>
+              (statusCode: status, body: '');
+          await expectLater(
+            auth.startJastMagicLink('a@example.com'),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.storeSessionExpired,
+              ),
+            ),
+          );
+        }
+
+        // Already have 1 pending entry; add 63 more to reach 64 cap.
+        fixture.routeStatus = (_, _, _) async =>
+            (statusCode: HttpStatus.accepted, body: '');
+        for (var i = 0; i < 63; i++) {
+          await auth.startJastMagicLink('u$i@example.com');
+        }
+        await expectLater(
+          auth.startJastMagicLink('overflow@example.com'),
+          throwsStateError,
+        );
+      });
+
+      test('pollJastMagicLink handles pending, approved, replay, declined, two_factor transition, wrong accountId, HTTP errors and TTL', () async {
+        final fixture = FakeTransport();
+        var now = DateTime.utc(2026, 12, 28, 3);
+        final jwt = makeJwt(now.add(const Duration(hours: 1)));
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+
+        Future<JastMagicLinkChallenge> start({
+          String email = 'u@example.com',
+          String accountId = defaultStoreAccountId,
+        }) async {
+          fixture.routeStatus = (_, _, _) async =>
+              (statusCode: HttpStatus.accepted, body: '');
+          return auth.startJastMagicLink(email, accountId: accountId);
+        }
+
+        // Pending keeps state alive.
+        final pendingCh = await start();
+        fixture.routeStatus = (uri, body, _) async {
+          expect(
+            uri.toString(),
+            'https://app.jaststore.com/api/v2/shop/magic-link/poll',
+          );
+          expect(fixture.lastMethod, 'POST');
+          final decoded = jsonDecode(body!) as Json;
+          expect(decoded['localeCode'], 'en_US');
+          expect(decoded['pairingSecret'], isA<String>());
+          return (
+            statusCode: HttpStatus.ok,
+            body: jsonEncode({'status': 'pending'}),
+          );
+        };
+        final p1 = await auth.pollJastMagicLink(pendingCh.state);
+        expect(p1, isA<JastMagicLinkPending>());
+        expect((p1 as JastMagicLinkPending).state, pendingCh.state);
+        expect(p1.pairingNumber, pendingCh.pairingNumber);
+
+        // Approved consumes state; replay throws twoFactorExpired.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({
+            'token': jwt,
+            'customer': '/api/v2/shop/customers/1',
+            'refresh_token': 'jast-rt-ml',
+          }),
+        );
+        final approved = await auth.pollJastMagicLink(pendingCh.state);
+        expect(approved, isA<JastMagicLinkApproved>());
+        final ok = approved as JastMagicLinkApproved;
+        expect(ok.accessToken, jwt);
+        expect(ok.refreshToken, 'jast-rt-ml');
+        expect(ok.email, 'u@example.com');
+        await expectLater(
+          auth.pollJastMagicLink(pendingCh.state),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        // Declined deletes state -> twoFactorExpired.
+        final declinedCh = await start();
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'status': 'declined'}),
+        );
+        await expectLater(
+          auth.pollJastMagicLink(declinedCh.state),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        // two_factor transition with ['app'] deletes magic-link state and registers working TOTP challenge.
+        final tfCh = await start(accountId: 'alt');
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({
+            'status': 'two_factor',
+            'challenge': 'tf-upstream-ch',
+            'methods': ['app'],
+            'expiresIn': 120,
+          }),
+        );
+        final tfRes =
+            await auth.pollJastMagicLink(tfCh.state, accountId: 'alt')
+                as JastMagicLinkTwoFactor;
+        expect(tfRes.methods, ['app']);
+        expect(tfRes.state, isNot('tf-upstream-ch'));
+        expect(tfRes.expiresAt, now.add(const Duration(seconds: 120)));
+        // Original magic-link state is gone.
+        await expectLater(
+          auth.pollJastMagicLink(tfCh.state, accountId: 'alt'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+        // New TOTP state works with verifyJastTwoFactor.
+        fixture.routeStatus = (uri, body, _) async {
+          expect(
+            uri.toString(),
+            'https://app.jaststore.com/api/v2/shop/two-factor/verify',
+          );
+          expect(jsonDecode(body!)['challenge'], 'tf-upstream-ch');
+          return (
+            statusCode: HttpStatus.ok,
+            body: jsonEncode({'token': jwt, 'refresh_token': 'rt-after-ml-tf'}),
+          );
+        };
+        final verified = await auth.verifyJastTwoFactor(
+          tfRes.state,
+          '123456',
+          accountId: 'alt',
+        );
+        expect(verified.refreshToken, 'rt-after-ml-tf');
+        expect(verified.email, 'u@example.com');
+
+        // two_factor with non-app/recovery methods fails closed.
+        final badTfCh = await start();
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({
+            'status': 'two_factor',
+            'challenge': 'ch-bad-tf',
+            'methods': ['email'],
+          }),
+        );
+        await expectLater(
+          auth.pollJastMagicLink(badTfCh.state),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.storeSessionExpired,
+            ),
+          ),
+        );
+
+        // Wrong accountId deletes state and throws twoFactorExpired.
+        final wrongAcctCh = await start(accountId: 'alt');
+        await expectLater(
+          auth.pollJastMagicLink(wrongAcctCh.state, accountId: 'default'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+        await expectLater(
+          auth.pollJastMagicLink(wrongAcctCh.state, accountId: 'alt'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+
+        // HTTP 410/429 remove state -> twoFactorExpired; 400/401 -> storeSessionExpired.
+        for (final status in [410, 429]) {
+          final ch = await start();
+          fixture.routeStatus = (_, _, _) async =>
+              (statusCode: status, body: '{}');
+          await expectLater(
+            auth.pollJastMagicLink(ch.state),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.twoFactorExpired,
+              ),
+            ),
+          );
+        }
+        for (final status in [400, 401]) {
+          final ch = await start();
+          fixture.routeStatus = (_, _, _) async =>
+              (statusCode: status, body: '{}');
+          await expectLater(
+            auth.pollJastMagicLink(ch.state),
+            throwsA(
+              isA<DownloadFailureException>().having(
+                (e) => e.reason,
+                'reason',
+                DownloadFailureReason.storeSessionExpired,
+              ),
+            ),
+          );
+        }
+
+        // TTL expiry (15m) throws twoFactorExpired.
+        final ttlCh = await start();
+        now = now.add(const Duration(minutes: 15, seconds: 1));
+        await expectLater(
+          auth.pollJastMagicLink(ttlCh.state),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.twoFactorExpired,
+            ),
+          ),
+        );
+      });
+
+      test('loginJast rejects passkey-only 202 and skips send-link when allowTwoFactor is false', () async {
+        final fixture = FakeTransport();
+        final auth = StoreAuthClient(transport: fixture);
+        var sendLinkCalls = 0;
+
+        fixture.routeStatus = (uri, _, _) async {
+          if (uri.path.contains('send-link')) sendLinkCalls++;
+          return (
+            statusCode: HttpStatus.accepted,
+            body: jsonEncode({
+              'twoFactorRequired': true,
+              'challenge': 'pk-ch',
+              'methods': ['passkey'],
+            }),
+          );
+        };
+        await expectLater(
+          auth.loginJast('u@example.com', 'pw'),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.storeSessionExpired,
+            ),
+          ),
+        );
+
+        fixture.routeStatus = (uri, _, _) async {
+          if (uri.path.contains('send-link')) sendLinkCalls++;
+          return (
+            statusCode: HttpStatus.accepted,
+            body: jsonEncode({
+              'twoFactorRequired': true,
+              'challenge': 'em-ch',
+              'methods': ['email', 'passkey'],
+            }),
+          );
+        };
+        await expectLater(
+          auth.loginJast('u@example.com', 'pw', allowTwoFactor: false),
+          throwsA(
+            isA<DownloadFailureException>().having(
+              (e) => e.reason,
+              'reason',
+              DownloadFailureReason.storeSessionExpired,
+            ),
+          ),
+        );
+        expect(sendLinkCalls, 0);
+      });
+
+      test('JastMagicLinkStartExchange and JastMagicLinkPollExchange validate inputs strictly', () {
+        final validStart = tryParseStoreCredentialExchange(
+          jastData,
+          jsonEncode({
+            'auth': 'jast_magic_link_start',
+            'email': '  user@example.com  ',
+          }),
+        );
+        expect(validStart, isA<JastMagicLinkStartExchange>());
+        expect(
+          (validStart as JastMagicLinkStartExchange).email,
+          'user@example.com',
+        );
+
+        final validPoll = tryParseStoreCredentialExchange(
+          jastData,
+          jsonEncode({
+            'auth': 'jast_magic_link_poll',
+            'state': 'opaque-ml-state',
+          }),
+        );
+        expect(validPoll, isA<JastMagicLinkPollExchange>());
+        expect(
+          (validPoll as JastMagicLinkPollExchange).state,
+          'opaque-ml-state',
+        );
+
+        for (final bad in [
+          {'auth': 'jast_magic_link_start', 'email': ''},
+          {'auth': 'jast_magic_link_start', 'email': 'not-an-email'},
+          {'auth': 'jast_magic_link_start', 'email': '${'a' * 250}@b.com'},
+          {'auth': 'jast_magic_link_start', 'email': 'a@b.com\n'},
+          {'auth': 'jast_magic_link_start', 'email': 'a\x00@b.com'},
+          {
+            'auth': 'jast_magic_link_start',
+            'email': 'a@b.com',
+            'cookie': 'a=b',
+          },
+          {'auth': 'jast_magic_link_poll', 'state': ''},
+          {'auth': 'jast_magic_link_poll', 'state': 's' * 257},
+          {'auth': 'jast_magic_link_poll', 'state': 's\n'},
+          {'auth': 'jast_magic_link_poll', 'state': 's\x00'},
+          {'auth': 'jast_magic_link_poll', 'state': 's', 'cookie': 'a=b'},
+        ]) {
+          expect(
+            () => tryParseStoreCredentialExchange(jastData, jsonEncode(bad)),
+            throwsFormatException,
+            reason: jsonEncode(bad),
+          );
+        }
+      });
+
+      test('Extensions.setCredential magic-link flow preserves state until approved and handles two_factor transition', () async {
+        final fixture = FakeTransport();
+        final extRoot = testFolder('vnv-jast-ml-');
+        final now = DateTime.utc(2026, 12, 28, 3);
+        final jwt1 = makeJwt(now.add(const Duration(hours: 1)));
+        final jwt2 = makeJwt(now.add(const Duration(hours: 2)));
+        final secretKey = SecretKey(List.filled(32, 17));
+        final secrets = ExtensionSecretStore(
+          root: extRoot,
+          secretKey: secretKey,
+        );
+        final auth = StoreAuthClient(transport: fixture, clock: () => now);
+        final manager = buildExtensions(
+          root: extRoot,
+          bundled: sources,
+          worker: ExtensionWorker(''),
+          transport: fixture,
+          secretKey: secretKey,
+          storeAuth: auth,
+        );
+        await manager.install('bundled', 'store-jast');
+
+        await manager.setCredential(
+          'store-jast',
+          const JastSessionCredential(
+            refreshToken: 'rt-initial',
+            email: 'old@example.com',
+          ).toStorageString(),
+        );
+        await secrets.writeSession(jastData, {
+          'accessToken': jwt1,
+          'refreshToken': 'rt-initial',
+          'expiresAt': now.add(const Duration(hours: 1)).toIso8601String(),
+        });
+        Json jastEntry(Json cat) =>
+            (cat['extensions'] as List<Json>).singleWhere(
+              (r) => r['id'] == 'store-jast',
+            );
+        final revBefore =
+            jastEntry(await manager.catalog())['revision'] as String;
+
+        // Start returns mode: 'magic_link' without touching disk.
+        fixture.routeStatus = (uri, _, _) async {
+          expect(fixture.lastMethod, 'PATCH');
+          return (statusCode: HttpStatus.accepted, body: '');
+        };
+        final startRes = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_magic_link_start',
+            'email': 'new@example.com',
+          }),
+        );
+        expect(startRes['twoFactorRequired'], isTrue);
+        expect(startRes['mode'], 'magic_link');
+        expect(startRes['pairingNumber'], isA<int>());
+        expect(startRes['methods'], ['email']);
+        final mlState = startRes['state'] as String;
+        expect(
+          jastEntry(await manager.catalog())['revision'],
+          revBefore,
+        );
+        expect(
+          (StoreCredential.parse(
+                    jastData,
+                    (await secrets.readCredential(jastData))!,
+                    const {},
+                  )
+                  as JastSessionCredential)
+              .refreshToken,
+          'rt-initial',
+        );
+        expect((await secrets.readSession(jastData))?['accessToken'], jwt1);
+
+        // Pending leaves disk untouched.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'status': 'pending'}),
+        );
+        final pendingRes = await manager.setCredential(
+          'store-jast',
+          jsonEncode({'auth': 'jast_magic_link_poll', 'state': mlState}),
+        );
+        expect(pendingRes['twoFactorRequired'], isTrue);
+        expect(pendingRes['mode'], 'magic_link');
+        expect(pendingRes['pending'], isTrue);
+        expect(pendingRes['state'], mlState);
+        expect(pendingRes['pairingNumber'], startRes['pairingNumber']);
+        expect(
+          jastEntry(await manager.catalog())['revision'],
+          revBefore,
+        );
+
+        // Approved persists password-free JastSessionCredential + .session.
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt2, 'refresh_token': 'rt-ml-approved'}),
+        );
+        expect(
+          await manager.setCredential(
+            'store-jast',
+            jsonEncode({'auth': 'jast_magic_link_poll', 'state': mlState}),
+          ),
+          isEmpty,
+        );
+        final rawSaved = (await secrets.readCredential(jastData))!;
+        expect(rawSaved, isNot(contains('password')));
+        final saved =
+            StoreCredential.parse(jastData, rawSaved, const {})
+                as JastSessionCredential;
+        expect(saved.refreshToken, 'rt-ml-approved');
+        expect(saved.email, 'new@example.com');
+        expect((await secrets.readSession(jastData))?['accessToken'], jwt2);
+
+        // two_factor transition returns mode: 'code' without writing.
+        final revAfterApproved =
+            jastEntry(await manager.catalog())['revision'] as String;
+        fixture.routeStatus = (_, _, _) async =>
+            (statusCode: HttpStatus.accepted, body: '');
+        final start2 = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_magic_link_start',
+            'email': 'tf@example.com',
+          }),
+        );
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({
+            'status': 'two_factor',
+            'challenge': 'ch-from-ml',
+            'methods': ['app'],
+          }),
+        );
+        final tfTransition = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_magic_link_poll',
+            'state': start2['state'],
+          }),
+        );
+        expect(tfTransition['twoFactorRequired'], isTrue);
+        expect(tfTransition['mode'], 'code');
+        expect(tfTransition['methods'], ['app']);
+        expect(tfTransition['state'], isNot('ch-from-ml'));
+        expect(
+          jastEntry(await manager.catalog())['revision'],
+          revAfterApproved,
+        );
+
+        // JastMagicLinkApproved without refresh_token throws FormatException and preserves state.
+        fixture.routeStatus = (_, _, _) async =>
+            (statusCode: HttpStatus.accepted, body: '');
+        final noRtStart = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_magic_link_start',
+            'email': 'nort@example.com',
+          }),
+        );
+        fixture.routeStatus = (_, _, _) async => (
+          statusCode: HttpStatus.ok,
+          body: jsonEncode({'token': jwt2}),
+        );
+        await expectLater(
+          manager.setCredential(
+            'store-jast',
+            jsonEncode({
+              'auth': 'jast_magic_link_poll',
+              'state': noRtStart['state'],
+            }),
+          ),
+          throwsFormatException,
+        );
+        expect(
+          jastEntry(await manager.catalog())['revision'],
+          revAfterApproved,
+        );
+        expect(
+          (StoreCredential.parse(
+                    jastData,
+                    (await secrets.readCredential(jastData))!,
+                    const {},
+                  )
+                  as JastSessionCredential)
+              .refreshToken,
+          'rt-ml-approved',
+        );
+
+        // JastLoginExchange hitting HTTP 202 with methods: ['email'] returns mode: 'magic_link' without writing.
+        fixture.routeStatus = (uri, _, _) async {
+          if (uri.path == '/api/v2/shop/customers/token') {
+            return (
+              statusCode: HttpStatus.accepted,
+              body: jsonEncode({
+                'twoFactorRequired': true,
+                'challenge': 'ch-login-email',
+                'methods': ['email'],
+              }),
+            );
+          }
+          expect(fixture.lastMethod, 'PATCH');
+          return (statusCode: HttpStatus.accepted, body: '');
+        };
+        final loginMl = await manager.setCredential(
+          'store-jast',
+          jsonEncode({
+            'auth': 'jast_login',
+            'email': 'emailonly@example.com',
+            'password': 'pw',
+          }),
+        );
+        expect(loginMl['twoFactorRequired'], isTrue);
+        expect(loginMl['mode'], 'magic_link');
+        expect(loginMl['pairingNumber'], inInclusiveRange(10, 99));
+        expect(loginMl['methods'], ['email']);
+        expect(
+          jastEntry(await manager.catalog())['revision'],
+          revAfterApproved,
+        );
+        expect(
+          (StoreCredential.parse(
+                    jastData,
+                    (await secrets.readCredential(jastData))!,
+                    const {},
+                  )
+                  as JastSessionCredential)
+              .refreshToken,
+          'rt-ml-approved',
+        );
+      }, skip: !bundled);
+
+      test('ProviderTransport.readWithStatus rejects unsupported HTTP methods', () async {
+        final transport = ProviderTransport();
+        for (final bad in ['DELETE', 'PUT', 'patch']) {
+          await expectLater(
+            transport.readWithStatus(
+              Uri.https('example.com', '/'),
+              acceptedStatuses: const {HttpStatus.ok},
+              method: bad,
+            ),
+            throwsArgumentError,
+          );
+        }
       });
     });
   });
