@@ -93,6 +93,7 @@ class AutoImporter {
     required this.withSession,
     required this.importLibraryFn,
     required this.stagedStoreFor,
+    this.recordEntrySource,
     this.prewarmBuild,
     this.sevenZipPath,
     this.innoExtractPath,
@@ -104,6 +105,12 @@ class AutoImporter {
   final SessionRunner withSession;
   final Future<int> Function(Session session, Directory root) importLibraryFn;
   final StagedItemRepository Function(Session session) stagedStoreFor;
+  final Future<void> Function(
+    Session session,
+    String destination,
+    Purchase purchase,
+  )?
+  recordEntrySource;
   final Future<void> Function(Session session, String destination)?
   prewarmBuild;
   final String? sevenZipPath;
@@ -201,6 +208,16 @@ class AutoImporter {
       } on Object {
         await _setAttention(jobId, 'importFailed');
         return;
+      }
+
+      if (recordEntrySource case final record?) {
+        try {
+          await withSession(
+            (session) => record(session, promoted.destination, purchase),
+          );
+        } on Object {
+          // Recording store artwork provenance is best-effort and must not block cleanup.
+        }
       }
 
       try {

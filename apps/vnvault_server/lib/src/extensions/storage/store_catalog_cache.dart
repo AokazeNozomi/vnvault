@@ -69,12 +69,11 @@ class StoreCatalogCache {
   Future<bool> exists(String id, {String accountId = defaultStoreAccountId}) =>
       secrets.purchasesFile(id, accountId: accountId).exists();
 
-  /// Looks up a single product in the encrypted store catalog cache without
-  /// decrypting the entire snapshot on every artwork tile request.
+  /// Loads and caches the decrypted product map for a store account without
+  /// checking or clearing `schemaVersion`, so legacy v1 caches stay readable.
   /// Returns `null` when unavailable, disabled, unconfigured, or corrupted.
-  Future<Json?> findCachedProduct(
-    Json data,
-    String productId, {
+  Future<Map<String, Json>?> _loadCachedSlice(
+    Json data, {
     String accountId = defaultStoreAccountId,
   }) async {
     final id = data['id'] as String?;
@@ -104,7 +103,7 @@ class StoreCatalogCache {
           existing.modified == stat.modified &&
           existing.size == stat.size) {
         _slices[key] = existing;
-        return existing.byId[productId];
+        return existing.byId;
       }
       if (await secrets.readCredential(data, accountId: accountId) == null) {
         return null;
@@ -128,7 +127,7 @@ class StoreCatalogCache {
         }
       }
       _rememberSlice(id, accountId, approval, stat, byId);
-      return byId[productId];
+      return byId;
     } on SecretBoxAuthenticationError {
       _slices.remove(_sliceKey(id, accountId));
       return null;
@@ -146,6 +145,24 @@ class StoreCatalogCache {
       return null;
     }
   }
+
+  /// Looks up a single product in the encrypted store catalog cache without
+  /// decrypting the entire snapshot on every artwork tile request.
+  /// Returns `null` when unavailable, disabled, unconfigured, or corrupted.
+  Future<Json?> findCachedProduct(
+    Json data,
+    String productId, {
+    String accountId = defaultStoreAccountId,
+  }) async => (await _loadCachedSlice(data, accountId: accountId))?[productId];
+
+  /// Returns all cached products for a store account without clearing legacy
+  /// v1 caches. Returns an empty list when unavailable or corrupted.
+  Future<List<Json>> readCachedProducts(
+    Json data, {
+    String accountId = defaultStoreAccountId,
+  }) async =>
+      (await _loadCachedSlice(data, accountId: accountId))?.values.toList() ??
+      const [];
 
   Json _emptyCatalog() => <String, dynamic>{
     'items': <Json>[],

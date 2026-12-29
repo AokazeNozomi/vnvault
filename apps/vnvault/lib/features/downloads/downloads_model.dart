@@ -6,6 +6,7 @@ import 'package:vnvault_client/validation.dart' show defaultStoreAccountId;
 
 import '../../core/formatting.dart';
 import '../../core/json.dart';
+import '../../core/store_artwork.dart';
 import '../../i18n/strings.g.dart';
 
 class StorageInfo {
@@ -81,6 +82,7 @@ class AdminJob {
     this.reason,
     this.canCancel = false,
     this.canRetry = false,
+    this.importing = false,
   });
 
   factory AdminJob.fromJson(Json json) {
@@ -128,6 +130,7 @@ class AdminJob {
       reason: json['reason'] is String ? json['reason'] as String : null,
       canCancel: json['canCancel'] == true,
       canRetry: json['canRetry'] == true,
+      importing: json['importing'] == true,
     );
   }
 
@@ -151,9 +154,13 @@ class AdminJob {
   final String? reason;
   final bool canCancel;
   final bool canRetry;
+  final bool importing;
 
   bool get isActive =>
-      state == 'queued' || state == 'running' || state == 'cancelling';
+      state == 'queued' ||
+      state == 'running' ||
+      state == 'cancelling' ||
+      importing;
 
   double? get effectiveProgress {
     final p = progress;
@@ -171,8 +178,21 @@ class AdminJob {
       (account ?? defaultStoreAccountId) == accountId &&
       productId == prodId;
 
+  Uri? storeCoverUri(Uri webOrigin) {
+    final s = store;
+    final p = productId;
+    if (s == null || p == null) return null;
+    return buildStoreArtworkUri(
+      webOrigin,
+      storeId: s,
+      accountId: account ?? defaultStoreAccountId,
+      productId: p,
+    );
+  }
+
   String localizedPhase([Translations? strings]) {
     final s = strings ?? t;
+    if (importing) return s.downloadPhaseImporting;
     if (state == 'cancelling') return s.downloadPhaseCancelling;
     if (state == 'queued') return s.downloadPhaseQueued;
     return switch (phase) {
@@ -180,6 +200,24 @@ class AdminJob {
       'verifying' => s.downloadPhaseVerifying,
       _ => s.downloadPhaseDownloading,
     };
+  }
+
+  String shelfSubtitle([Translations? strings]) {
+    final s = strings ?? t;
+    final segments = <String>[localizedPhase(s)];
+    if (!importing && state != 'queued') {
+      final p = part;
+      final ps = parts;
+      if (p != null && ps != null && ps > 1) {
+        segments.add(s.downloadPartProgress(part: '$p', parts: '$ps'));
+      }
+      final prog = effectiveProgress;
+      if (prog != null && prog.isFinite) {
+        final pct = (prog.clamp(0.0, 1.0) * 100).round();
+        segments.add(s.downloadPercent(percent: '$pct'));
+      }
+    }
+    return segments.join(' · ');
   }
 
   String progressDetails([Translations? strings]) {

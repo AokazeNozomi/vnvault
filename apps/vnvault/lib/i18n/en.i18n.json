@@ -261,6 +261,7 @@
   "downloadPhaseDownloading": "Downloading",
   "downloadPhasePacking": "Packing archive",
   "downloadPhaseVerifying": "Verifying",
+  "downloadPhaseImporting": "Importing",
   "downloadPhaseCancelling": "Cancelling",
   "downloadPartProgress": "Part $part/$parts",
   "downloadBytesProgress": "$downloaded / $total",

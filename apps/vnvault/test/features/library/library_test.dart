@@ -423,4 +423,99 @@ void main() {
       );
     },
   );
+
+  test(
+    'Library.refresh hydrates vndbId-null entries with empty cached metadata to discover storeCover',
+    () async {
+      final root = testFolder('vnvault-storecover-');
+      final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => api.close(force: true));
+      var detailCalls = 0;
+      api.listen((request) async {
+        await request.drain<void>();
+        request.response.headers.contentType = ContentType.json;
+        if (request.uri.path == '/api/rpc/library/profile') {
+          request.response.write(jsonEncode('b' * 64));
+        } else if (request.uri.path == '/api/rpc/library/list') {
+          request.response.write(
+            jsonEncode([
+              {
+                'id': 1,
+                'folder': 'managed/dlsite-work',
+                'title': 'DLsite Work',
+                'vndbId': null,
+                'executable': 'game.exe',
+              },
+            ]),
+          );
+        } else {
+          expect(request.uri.path, '/api/rpc/library/details');
+          detailCalls++;
+          request.response.write(
+            jsonEncode(
+              jsonEncode({
+                'storeCover': {
+                  'store': 'store-dlsite',
+                  'account': 'default',
+                  'productId': 'RJ123456',
+                  'available': true,
+                  'isAdult': false,
+                },
+              }),
+            ),
+          );
+        }
+        await request.response.close();
+      });
+
+      final opened = await openLibrarySession(
+        origin: Uri.http('127.0.0.1:${api.port}', '/'),
+        root: root,
+        key: 'token',
+        runtime: GameRuntime(),
+      );
+      addTearDown(opened.connection.close);
+      await opened.database.replaceTitles([
+        const Title(
+          entry: 1,
+          name: 'DLsite Work',
+          folder: 'managed/dlsite-work',
+          metadata: '{}',
+        ),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          connectionProvider.overrideWithValue(opened.connection),
+          libraryDatabaseProvider.overrideWithValue(opened.database),
+          workDatabaseProvider.overrideWithValue(opened.jobs),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(libraryProvider.future);
+      await until(
+        () =>
+            detailCalls >= 1 &&
+            container
+                    .read(libraryProvider)
+                    .asData
+                    ?.value
+                    .novels
+                    .single
+                    .metadata['storeCover'] !=
+                null,
+        reason: 'Empty cached metadata for vndbId==null must still hydrate',
+      );
+      final cover = container
+          .read(libraryProvider)
+          .requireValue
+          .novels
+          .single
+          .metadata['storeCover'] as Map<String, dynamic>;
+      expect(cover['store'], 'store-dlsite');
+      expect(cover['productId'], 'RJ123456');
+      expect(cover['available'], isTrue);
+    },
+  );
 }

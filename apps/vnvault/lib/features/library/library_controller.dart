@@ -94,7 +94,9 @@ class Library extends _$Library {
           _deepEquals(
             prior.metadata['reviewedCover'],
             decoded['reviewedCover'],
-          );
+          ) &&
+          _deepEquals(prior.metadata['image'], decoded['image']) &&
+          _deepEquals(prior.metadata['storeCover'], decoded['storeCover']);
       result.add(
         Novel(
           t.entry,
@@ -155,14 +157,18 @@ class Library extends _$Library {
                       cachedDetails['id'] == item.vndbId
                   ? old?.metadata
                   : null;
-              // A reviewed cover can exist without a VNDB match. It also
-              // accompanies the ID-only fallback when the provider is busy.
+              // A reviewed or store cover can exist without a VNDB match. It
+              // also accompanies the ID-only fallback when the provider is busy.
               final partial =
                   item.vndbId != null &&
                   !cachedDetails.keys.any(
-                    (k) => k != 'id' && k != 'reviewedCover',
+                    (k) =>
+                        k != 'id' && k != 'reviewedCover' && k != 'storeCover',
                   );
-              if (metadataRefresh || metadata == null || partial) {
+              if (metadataRefresh ||
+                  metadata == null ||
+                  partial ||
+                  cachedDetails.isEmpty) {
                 missing.add(id);
               }
               titles.add(
@@ -262,10 +268,16 @@ class Library extends _$Library {
         if (!ref.mounted || revision != _revision) return details;
         final catalog = state.asData?.value;
         if (catalog != null && ref.mounted) {
-          final sameCover = _deepEquals(
-            listed.metadata['reviewedCover'],
-            details['reviewedCover'],
-          );
+          final sameCover =
+              _deepEquals(
+                listed.metadata['reviewedCover'],
+                details['reviewedCover'],
+              ) &&
+              _deepEquals(listed.metadata['image'], details['image']) &&
+              _deepEquals(
+                listed.metadata['storeCover'],
+                details['storeCover'],
+              );
           final titles = [
             for (final n in catalog.novels)
               if (n.id == novel.id)

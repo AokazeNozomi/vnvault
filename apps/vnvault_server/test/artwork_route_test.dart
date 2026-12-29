@@ -11,6 +11,7 @@ import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/library/artwork_cache.dart';
 import 'package:vnvault_server/src/library/artwork_route.dart';
 import 'package:vnvault_server/src/library/cover.dart';
+import 'package:vnvault_server/src/library/entry_source_store.dart';
 
 import 'support/test_folder.dart';
 
@@ -988,6 +989,369 @@ void main() {
         )).statusCode,
         200,
       );
+    });
+  });
+
+  group('ArtworkRoute entry store cover fallback', () {
+    test('falls back to Steam capsule then header, and supports DLsite/GOG/itch/custom extraArtworkHosts', () async {
+      final fetched = <Uri>[];
+      final sources = <int, EntrySourceRecord>{
+        1: EntrySourceRecord(
+          entryId: 1,
+          store: 'store-steam',
+          account: 'default',
+          productId: '400',
+        ),
+        2: EntrySourceRecord(
+          entryId: 2,
+          store: 'store-dlsite',
+          account: 'default',
+          productId: 'RJ01014447',
+          coverUrl:
+              'http://img.dlsite.jp/modpub/images2/work/doujin/RJ01015000/RJ01014447_img_main.jpg',
+          isAdult: false,
+        ),
+        3: EntrySourceRecord(
+          entryId: 3,
+          store: 'store-gog',
+          account: 'default',
+          productId: '100',
+          coverUrl: 'https://images.gog-statics.com/gog_cover.jpg',
+        ),
+        4: EntrySourceRecord(
+          entryId: 4,
+          store: 'store-itch',
+          account: 'default',
+          productId: '7',
+          coverUrl: 'https://img.itch.zone/aW1nLzEucG5n/original/cover.png',
+        ),
+        5: EntrySourceRecord(
+          entryId: 5,
+          store: 'store-custom',
+          account: 'default',
+          productId: '99',
+          coverUrl: 'https://cdn.custom.example/box.png',
+          isAdult: false,
+        ),
+        6: EntrySourceRecord(
+          entryId: 6,
+          store: 'store-steam',
+          account: 'default',
+          productId: '70',
+        ),
+        7: EntrySourceRecord(
+          entryId: 7,
+          store: 'store-steam',
+          account: 'default',
+          productId: '220',
+        ),
+      };
+      final entries = <int, LibraryEntry>{
+        6: LibraryEntry(
+          id: 6,
+          folder: 'HL',
+          executable: 'hl.exe',
+          title: 'HL',
+          vndbId: 'v6',
+        ),
+        7: LibraryEntry(
+          id: 7,
+          folder: 'HL2',
+          executable: 'hl2.exe',
+          title: 'HL2',
+          vndbId: 'v7',
+        ),
+      };
+      final route = ArtworkRoute(
+        authorize: (_, _) async => reader,
+        cache: ArtworkCache(),
+        standardOnly: () => true,
+        readReviewed: (_, _, {slot = ArtworkSlot.cover, standardOnly}) async =>
+            null,
+        readEntry: (_, id) async => entries[id],
+        readMetadata: (_, key) async =>
+            key == 'standard:v6' ? jsonEncode({'title': 'No Image Key'}) : null,
+        readEntrySource: (_, id) async => sources[id],
+        readExtraArtworkHosts: () async => const {'cdn.custom.example'},
+        fetcher: (uri, {required limit}) async {
+          fetched.add(uri);
+          if (uri.path.endsWith('/apps/400/library_600x900.jpg')) {
+            throw const UpstreamHttpException(404);
+          }
+          return uri.path.endsWith('.png') ? _png : _jpeg;
+        },
+      );
+
+      // Steam capsule 404 falls back to header.jpg.
+      final steam = await route.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/entry/1/cover'),
+        Headers.empty(),
+        caller: reader,
+      );
+      expect(steam.statusCode, 200);
+      expect(fetched, [
+        Uri.https(
+          'shared.steamstatic.com',
+          '/store_item_assets/steam/apps/400/library_600x900.jpg',
+        ),
+        Uri.https(
+          'shared.steamstatic.com',
+          '/store_item_assets/steam/apps/400/header.jpg',
+        ),
+      ]);
+
+      // DLsite, GOG, itch.io, and custom store with readExtraArtworkHosts succeed.
+      for (final id in [2, 3, 4, 5, 6, 7]) {
+        final res = await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/entry/$id/cover'),
+          Headers.empty(),
+          caller: reader,
+        );
+        expect(res.statusCode, 200, reason: 'entry $id should serve store cover');
+      }
+      expect(
+        fetched,
+        contains(
+          Uri.https(
+            'img.dlsite.jp',
+            '/modpub/images2/work/doujin/RJ01015000/RJ01014447_img_main.jpg',
+          ),
+        ),
+      );
+      expect(
+        fetched,
+        contains(Uri.https('cdn.custom.example', '/box.png')),
+      );
+      // Entry 6 (VNDB metadata lacking 'image') and 7 (missing VNDB metadata) fell through.
+      expect(
+        fetched,
+        contains(
+          Uri.https(
+            'shared.steamstatic.com',
+            '/store_item_assets/steam/apps/70/library_600x900.jpg',
+          ),
+        ),
+      );
+      expect(
+        fetched,
+        contains(
+          Uri.https(
+            'shared.steamstatic.com',
+            '/store_item_assets/steam/apps/220/library_600x900.jpg',
+          ),
+        ),
+      );
+    });
+
+    test('enforces standardOnly, fails closed on live isAdult flip, and never bypasses reviewed/VNDB gates or hero slot', () async {
+      var standardOnly = true;
+      final fetched = <Uri>[];
+      final sources = <int, EntrySourceRecord>{
+        1: EntrySourceRecord(
+          entryId: 1,
+          store: 'store-steam',
+          account: 'default',
+          productId: '1',
+          isAdult: true,
+        ),
+        2: EntrySourceRecord(
+          entryId: 2,
+          store: 'store-dlsite',
+          account: 'default',
+          productId: 'RJ01014447',
+          isAdult: null,
+        ),
+        3: EntrySourceRecord(
+          entryId: 3,
+          store: 'store-steam',
+          account: 'default',
+          productId: '3',
+          isAdult: null,
+        ),
+        4: EntrySourceRecord(
+          entryId: 4,
+          store: 'store-dlsite',
+          account: 'default',
+          productId: 'RJ01014448',
+          isAdult: false,
+        ),
+        5: EntrySourceRecord(
+          entryId: 5,
+          store: 'store-dlsite',
+          account: 'default',
+          productId: 'RJ01014449',
+          isAdult: true,
+        ),
+        6: EntrySourceRecord(
+          entryId: 6,
+          store: 'store-steam',
+          account: 'default',
+          productId: '6',
+          isAdult: false,
+        ),
+        7: EntrySourceRecord(
+          entryId: 7,
+          store: 'store-steam',
+          account: 'default',
+          productId: '7',
+          isAdult: false,
+        ),
+        8: EntrySourceRecord(
+          entryId: 8,
+          store: 'store-steam',
+          account: 'default',
+          productId: '8',
+          isAdult: false,
+        ),
+      };
+      final liveProducts = <String, ({Map<String, dynamic> product, Set<String> extraArtworkHosts})>{
+        // Live cache flips adult flag to true -> must block!
+        'store-dlsite:default:RJ01014448': (
+          product: {'id': 'RJ01014448', 'isAdult': true},
+          extraArtworkHosts: const <String>{},
+        ),
+        // Live cache claims false, but recorded source is true -> must stay blocked!
+        'store-dlsite:default:RJ01014449': (
+          product: {'id': 'RJ01014449', 'isAdult': false},
+          extraArtworkHosts: const <String>{},
+        ),
+      };
+      final route = ArtworkRoute(
+        authorize: (_, _) async => reader,
+        cache: ArtworkCache(),
+        standardOnly: () => standardOnly,
+        readReviewed: (_, id, {slot = ArtworkSlot.cover, standardOnly}) async {
+          if (slot == ArtworkSlot.cover && id == 6) {
+            return {'bytes': base64Encode(_png), 'sexual': 0, 'violence': 0};
+          }
+          if (slot == ArtworkSlot.cover && id == 7) {
+            return {'bytes': base64Encode(_png), 'sexual': 1, 'violence': 0};
+          }
+          return null;
+        },
+        readMetadata: (_, key) async => switch (key) {
+          'standard:v8' => jsonEncode({
+            'image': {
+              'url': 'https://t.vndb.org/cv/8.jpg',
+              'sexual': 1,
+              'violence': 0,
+              'votecount': 5,
+            },
+          }),
+          'standard:v9' => jsonEncode({'image': 'corrupted'}),
+          _ => null,
+        },
+        readEntry: (_, id) async => switch (id) {
+          8 => LibraryEntry(
+            id: 8,
+            folder: 'managed/blocked-vndb',
+            executable: 'game.exe',
+            title: 'Blocked VNDB',
+            vndbId: 'v8',
+          ),
+          9 => LibraryEntry(
+            id: 9,
+            folder: 'managed/malformed-vndb',
+            executable: 'game.exe',
+            title: 'Malformed VNDB',
+            vndbId: 'v9',
+          ),
+          _ => null,
+        },
+        readEntrySource: (_, id) async =>
+            id == 9
+                ? EntrySourceRecord(
+                    entryId: 9,
+                    store: 'store-steam',
+                    account: 'default',
+                    productId: '400',
+                  )
+                : sources[id],
+        readStoreProduct: (store, account, productId) async =>
+            liveProducts['$store:$account:$productId'],
+        fetcher: (uri, {required limit}) async {
+          fetched.add(uri);
+          return _jpeg;
+        },
+      );
+
+      // Blocked: adult Steam, unrated DLsite, live-flipped DLsite, source-adult DLsite.
+      for (final id in [1, 2, 4, 5]) {
+        expect(
+          (await route.serve(
+            session,
+            Uri.parse('https://host/api/v1/artwork/entry/$id/cover'),
+            Headers.empty(),
+            caller: reader,
+          )).statusCode,
+          404,
+          reason: 'entry $id should be blocked under standardOnly',
+        );
+      }
+      // Blocked reviewedCover (7), blocked VNDB image (8), and malformed
+      // non-null non-Map VNDB image (9) MUST NOT fall through.
+      for (final id in [7, 8, 9]) {
+        expect(
+          (await route.serve(
+            session,
+            Uri.parse('https://host/api/v1/artwork/entry/$id/cover'),
+            Headers.empty(),
+            caller: reader,
+          )).statusCode,
+          404,
+          reason: 'entry $id gate must not fall through to store cover',
+        );
+      }
+      // Hero slot NEVER falls back to store cover.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/entry/3/hero'),
+          Headers.empty(),
+          caller: reader,
+        )).statusCode,
+        404,
+      );
+      expect(fetched, isEmpty);
+
+      // Reviewed cover (6) beats store cover without hitting upstream fetcher.
+      final reviewedRes = await route.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/entry/6/cover'),
+        Headers.empty(),
+        caller: reader,
+      );
+      expect(reviewedRes.statusCode, 200);
+      expect(reviewedRes.body.bodyType?.mimeType.toHeaderValue(), 'image/png');
+      expect(fetched, isEmpty);
+
+      // Unrated Steam (3) allowed under standardOnly.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/entry/3/cover'),
+          Headers.empty(),
+          caller: reader,
+        )).statusCode,
+        200,
+      );
+
+      // Unrestricted allows adult Steam (1) and unrated/adult DLsite (2, 4, 5).
+      standardOnly = false;
+      for (final id in [1, 2, 4, 5]) {
+        expect(
+          (await route.serve(
+            session,
+            Uri.parse('https://host/api/v1/artwork/entry/$id/cover'),
+            Headers.empty(),
+            caller: reader,
+          )).statusCode,
+          200,
+          reason: 'entry $id should be allowed when unrestricted',
+        );
+      }
     });
   });
 }

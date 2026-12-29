@@ -9,6 +9,7 @@ import '../extensions/domain/types.dart';
 import '../extensions/extensions.dart';
 import '../generated/protocol.dart';
 import '../library/cover.dart';
+import '../library/entry_source_store.dart';
 import '../library/metadata.dart';
 import '../library/scan.dart';
 import '../play/broker.dart';
@@ -93,6 +94,8 @@ class AdminService {
     Future<LibraryEntry?> Function(Session session, int id)? findEntryById,
     Future<LibraryEntry?> Function(Session session, String folder)?
     findEntryByFolder,
+    Future<List<LibraryEntry>> Function(Session session, String destination)?
+    findEntriesByDestination,
     Future<LibraryEntry?> Function(Session session, int id, String title)?
     updateEntryTitle,
     BuildCatalog Function(Directory root)? buildCatalogForRoot,
@@ -100,6 +103,7 @@ class AdminService {
     this._withSession,
     StagedItemRepository Function(Session session)? stagedStoreFor,
     HiddenStoreItemsRepository Function(Session session)? hiddenStoreFor,
+    EntrySourceRepository Function(Session session)? entrySourceStoreFor,
     AutoImporter? autoImporter,
   }) : _coverService = coverService ?? CoverService(),
        _importLibrary = importLibraryFn ?? importLibrary,
@@ -114,6 +118,8 @@ class AdminService {
              session,
              where: (row) => row.folder.equals(folder),
            )),
+       _findEntriesByDestination =
+           findEntriesByDestination ?? _defaultFindEntriesByDestination,
        _updateEntryTitle =
            updateEntryTitle ??
            ((session, id, title) => LibraryEntry.db.updateById(
@@ -126,6 +132,9 @@ class AdminService {
        _hasCustomStagedStore = stagedStoreFor != null,
        _stagedStoreFor = stagedStoreFor ?? PostgresStagedItemStore.new,
        _hiddenStoreFor = hiddenStoreFor ?? PostgresHiddenStoreItemsStore.new,
+       _hasCustomEntrySourceStore = entrySourceStoreFor != null,
+       _entrySourceStoreFor =
+           entrySourceStoreFor ?? PostgresEntrySourceStore.new,
        _explicitAutoImporter = autoImporter {
     _downloads =
         downloads ??
@@ -216,6 +225,8 @@ class AdminService {
   final Future<LibraryEntry?> Function(Session session, int id) _findEntryById;
   final Future<LibraryEntry?> Function(Session session, String folder)
   _findEntryByFolder;
+  final Future<List<LibraryEntry>> Function(Session session, String destination)
+  _findEntriesByDestination;
   final Future<LibraryEntry?> Function(Session session, int id, String title)
   _updateEntryTitle;
   final BuildCatalog Function(Directory root) _buildCatalogForRoot;
@@ -224,9 +235,34 @@ class AdminService {
   final bool _hasCustomStagedStore;
   final StagedItemRepository Function(Session session) _stagedStoreFor;
   final HiddenStoreItemsRepository Function(Session session) _hiddenStoreFor;
+  final bool _hasCustomEntrySourceStore;
+  final EntrySourceRepository Function(Session session) _entrySourceStoreFor;
   final AutoImporter? _explicitAutoImporter;
   AutoImporter? _cachedAutoImporter;
   bool _initialized = false;
+
+  static String _escapeLike(String value) => value
+      .replaceAll(r'\', r'\\')
+      .replaceAll('%', r'\%')
+      .replaceAll('_', r'\_');
+
+  static Future<List<LibraryEntry>> _defaultFindEntriesByDestination(
+    Session session,
+    String destination,
+  ) async {
+    final prefix = '${_escapeLike(destination)}/%';
+    final rows = await LibraryEntry.db.find(
+      session,
+      where: (row) => row.folder.equals(destination) | row.folder.like(prefix),
+    );
+    return rows
+        .where(
+          (entry) =>
+              entry.folder == destination ||
+              entry.folder.startsWith('$destination/'),
+        )
+        .toList();
+  }
 
   final _jobs = <Map<String, Object>>[];
   final _active = <String>{};
@@ -244,8 +280,52 @@ class AdminService {
     await withSession((session) async {
       await _stagedStoreFor(session).initialize();
       await _hiddenStoreFor(session).initialize();
+      await _entrySourceStoreFor(session).initialize();
     });
     _initialized = true;
+  }
+
+  Future<void> _recordEntrySource(
+    Session session,
+    String destination, {
+    required String store,
+    required String account,
+    required String productId,
+  }) async {
+    if (!_hasCustomEntrySourceStore && !_initialized && _withSession == null) {
+      return;
+    }
+    final entries = await _findEntriesByDestination(session, destination);
+    if (entries.isEmpty) return;
+    ({Map<String, dynamic> product, Set<String> extraArtworkHosts})? cached;
+    try {
+      cached = await _extensions.readCachedStoreProduct(
+        store,
+        account,
+        productId,
+      );
+    } on Object {
+      cached = null;
+    }
+    final coverUrl = normalizeCachedCoverUrl(cached?.product['coverUrl']);
+    final isAdult = cached?.product['isAdult'] is bool
+        ? cached!.product['isAdult'] as bool
+        : null;
+    final sourceStore = _entrySourceStoreFor(session);
+    for (final entry in entries) {
+      final entryId = entry.id;
+      if (entryId == null) continue;
+      await sourceStore.upsert(
+        EntrySourceRecord(
+          entryId: entryId,
+          store: store,
+          account: account,
+          productId: productId,
+          coverUrl: coverUrl,
+          isAdult: isAdult,
+        ),
+      );
+    }
   }
 
   AutoImporter? get _resolvedAutoImporter {
@@ -266,6 +346,14 @@ class AdminService {
       withSession: withSession,
       importLibraryFn: _importLibrary,
       stagedStoreFor: _stagedStoreFor,
+      recordEntrySource: (session, destination, purchase) =>
+          _recordEntrySource(
+            session,
+            destination,
+            store: purchase.store,
+            account: purchase.account,
+            productId: purchase.product,
+          ),
       prewarmBuild: (session, destination) async {
         final entry = await _findEntryByFolder(session, destination);
         if (entry != null && entry.id != null) {
@@ -580,7 +668,19 @@ class AdminService {
                 : 'unlinked',
           },
         );
-    final jobs = [..._jobs, ..._downloads.jobs]
+    final importer = _resolvedAutoImporter;
+    var importingCount = 0;
+    final downloadJobs = <Map<String, Object>>[];
+    for (final row in _downloads.jobs) {
+      final id = row['id']! as String;
+      if (importer?.isActive(id) == true) {
+        importingCount++;
+        downloadJobs.add({...row, 'importing': true});
+      } else {
+        downloadJobs.add(row);
+      }
+    }
+    final jobs = [..._jobs, ...downloadJobs]
       ..sort(
         (a, b) =>
             (b['submittedAt'] as String).compareTo(a['submittedAt'] as String),
@@ -603,7 +703,7 @@ class AdminService {
             },
       ],
       'attentionCount': attentionCount,
-      'downloadCount': _downloads.activeCount,
+      'downloadCount': _downloads.activeCount + importingCount,
       'storage': await _storage(root),
     });
   }
@@ -664,6 +764,23 @@ class AdminService {
     final indexed = isGame
         ? await _scans.runAfterCurrent(() => _importLibrary(session, root))
         : null;
+    if (isGame && (_hasCustomStagedStore || _initialized || _withSession != null)) {
+      try {
+        final records = await _stagedStoreFor(session).findByJobIds([command.id]);
+        final record = records[command.id];
+        if (record != null) {
+          await _recordEntrySource(
+            session,
+            promoted.destination,
+            store: record.store,
+            account: record.account,
+            productId: record.productId,
+          );
+        }
+      } on Object {
+        // Recording store artwork provenance is best-effort after promotion.
+      }
+    }
     await _tryDeleteStagedRecord(session, command.id);
     if (isGame) {
       try {

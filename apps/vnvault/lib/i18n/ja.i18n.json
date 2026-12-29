@@ -261,6 +261,7 @@
   "downloadPhaseDownloading": "ダウンロード中",
   "downloadPhasePacking": "アーカイブ作成中",
   "downloadPhaseVerifying": "検証中",
+  "downloadPhaseImporting": "インポート中",
   "downloadPhaseCancelling": "キャンセル中",
   "downloadPartProgress": "パート $part/$parts",
   "downloadBytesProgress": "$downloaded / $total",

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault_client/validation.dart' show defaultStoreAccountId;
 
 import '../../core/local_workspace_database.dart';
 import '../../core/platform.dart';
@@ -14,6 +15,7 @@ import '../../core/shelf_entry.dart';
 import '../../core/theme.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/art.dart';
+import '../../ui/console_chrome.dart';
 import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
 import '../downloads/downloads_controller.dart';
@@ -84,24 +86,30 @@ final class _OwnedRelations {
 class DetailsView extends ConsumerStatefulWidget {
   const DetailsView({required Novel this.novel, this.actionsBuilder, super.key})
     : localGame = null,
-      storeEntry = null;
+      storeEntry = null,
+      detailsBuilder = null;
 
   const DetailsView.local({required LocalGame game, super.key})
     : novel = null,
       localGame = game,
       storeEntry = null,
-      actionsBuilder = null;
+      actionsBuilder = null,
+      detailsBuilder = null;
 
-  const DetailsView.store({required StoreShelfEntry entry, super.key})
-    : novel = null,
-      localGame = null,
-      storeEntry = entry,
-      actionsBuilder = null;
+  const DetailsView.store({
+    required StoreShelfEntry entry,
+    this.detailsBuilder,
+    super.key,
+  }) : novel = null,
+       localGame = null,
+       storeEntry = entry,
+       actionsBuilder = null;
 
   final Novel? novel;
   final LocalGame? localGame;
   final StoreShelfEntry? storeEntry;
   final NovelActionsBuilder? actionsBuilder;
+  final Widget Function(BuildContext context, Novel novel)? detailsBuilder;
 
   @override
   ConsumerState<DetailsView> createState() => _DetailsViewState();
@@ -399,7 +407,8 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
       prefs,
       online: online,
       proxyOrigin: connection.webOrigin,
-      resolveRemote: (url) => connection.artwork.image(url),
+      resolveRemote: (url) =>
+          connection.artwork.image(url, cacheKey: novelCoverCacheKey(novel)),
     );
     final hero = resolveNovelHero(
       novel,
@@ -755,14 +764,63 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
         : null;
     final showLiveBar =
         activeJob != null &&
-        (activeJob.state == 'running' || activeJob.state == 'cancelling');
-    final activeDetails = activeJob?.progressDetails(t) ?? '';
+        (activeJob.state == 'running' ||
+            activeJob.state == 'cancelling' ||
+            activeJob.importing);
+    final activeDetails = activeJob == null || activeJob.importing
+        ? ''
+        : activeJob.progressDetails(t);
+    final matchedNovel =
+        activeJob == null && hasServer && ref.read(libraryProvider.exists)
+        ? ref
+              .watch(libraryProvider)
+              .asData
+              ?.value
+              .novels
+              .where((novel) {
+                final rawStoreCover = novel.metadata['storeCover'];
+                if (rawStoreCover is! Fields) return false;
+                final store = rawStoreCover['store'];
+                final productId = rawStoreCover['productId'];
+                if (store != entry.storeId || productId != entry.productId) {
+                  return false;
+                }
+                final rawAccount = rawStoreCover['account'];
+                final account = rawAccount is String && rawAccount.isNotEmpty
+                    ? rawAccount
+                    : defaultStoreAccountId;
+                return account == entry.accountId;
+              })
+              .firstOrNull
+        : null;
     ImageProvider? cover;
     if (isAdmin && online && connection != null && entry.coverUrl != null) {
       final uri = Uri.tryParse(entry.coverUrl!);
       if (uri != null) {
-        cover = connection.artwork.image(uri, cacheKey: entry.snapshot);
+        cover = connection.artwork.image(
+          uri,
+          cacheKey: entry.snapshot.isNotEmpty ? entry.snapshot : activeJob?.id,
+        );
       }
+    }
+
+    void openMatchedNovel(Novel target) {
+      if (widget.detailsBuilder case final buildServer?) {
+        unawaited(
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute<void>(builder: (ctx) => buildServer(ctx, target)),
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _selection = target;
+        _storeEntry = null;
+        _failed = false;
+        _actionStatus = null;
+        _storeQueuedNotice = false;
+      });
+      unawaited(_load());
     }
 
     Future<void> queueToServer() async {
@@ -785,6 +843,31 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
           setState(() => _storeQueuedNotice = true);
           ref.invalidate(adminOverviewProvider);
         }
+      } on Object {
+        if (mounted) setState(() => _actionStatus = t.error);
+      } finally {
+        if (mounted) setState(() => _actionBusy = false);
+      }
+    }
+
+    Future<void> cancelDownload() async {
+      final job = activeJob;
+      if (job == null) return;
+      final approved = await confirmAction(
+        context,
+        title: t.cancelDownload,
+        message: '${entry.title}\n\n${t.cancelDownloadWarning}',
+        destructive: true,
+      );
+      if (!approved || !mounted) return;
+      setState(() {
+        _actionBusy = true;
+        _actionStatus = null;
+      });
+      try {
+        await ref
+            .read(downloadsControllerProvider.notifier)
+            .changeJob(job.id, cancel: true);
       } on Object {
         if (mounted) setState(() => _actionStatus = t.error);
       } finally {
@@ -862,28 +945,51 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              FilledButton.icon(
-                autofocus: true,
-                onPressed:
-                    _actionBusy || activeJob != null || entry.snapshot.isEmpty
-                    ? null
-                    : queueToServer,
-                icon: Icon(
-                  activeJob != null
-                      ? Icons.downloading_rounded
-                      : Icons.cloud_download_outlined,
-                  size: 18,
+              if (matchedNovel != null && entry.snapshot.isEmpty)
+                FilledButton.icon(
+                  autofocus: true,
+                  onPressed: () => openMatchedNovel(matchedNovel),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: Text(t.details),
+                )
+              else ...[
+                FilledButton.icon(
+                  autofocus: true,
+                  onPressed:
+                      _actionBusy || activeJob != null || entry.snapshot.isEmpty
+                      ? null
+                      : queueToServer,
+                  icon: Icon(
+                    activeJob != null
+                        ? Icons.downloading_rounded
+                        : Icons.cloud_download_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    activeJob == null
+                        ? t.downloadToServer
+                        : activeJob.importing
+                        ? t.downloadPhaseImporting
+                        : activeJob.state == 'queued'
+                        ? t.downloadPhaseQueued
+                        : activeJob.state == 'cancelling'
+                        ? t.downloadPhaseCancelling
+                        : t.downloadingToServer,
+                  ),
                 ),
-                label: Text(
-                  activeJob == null
-                      ? t.downloadToServer
-                      : activeJob.state == 'queued'
-                      ? t.downloadPhaseQueued
-                      : activeJob.state == 'cancelling'
-                      ? t.downloadPhaseCancelling
-                      : t.downloadingToServer,
+                if (matchedNovel != null)
+                  OutlinedButton.icon(
+                    onPressed: () => openMatchedNovel(matchedNovel),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(t.details),
+                  ),
+              ],
+              if (activeJob != null && activeJob.canCancel)
+                OutlinedButton.icon(
+                  onPressed: _actionBusy ? null : cancelDownload,
+                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                  label: Text(t.cancelDownload),
                 ),
-              ),
               OutlinedButton.icon(
                 onPressed: _actionBusy ? null : toggleHidden,
                 icon: Icon(
@@ -909,7 +1015,9 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
-                        value: activeJob.effectiveProgress,
+                        value: activeJob.importing
+                            ? null
+                            : activeJob.effectiveProgress,
                         minHeight: 5,
                       ),
                     ),

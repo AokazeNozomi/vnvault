@@ -5,7 +5,9 @@ import 'package:vnvault_client/validation.dart' as validation;
 
 import '../extensions/extensions.dart';
 import '../generated/protocol.dart';
+import 'artwork_route.dart';
 import 'cover.dart';
+import 'entry_source_store.dart';
 
 bool isValidVndbId(Object? value) =>
     value is String && validation.validVndbId.hasMatch(value);
@@ -41,7 +43,41 @@ Future<String> libraryDetails(Session session, int id) async {
   );
   final cover = await readCover(session, id);
   final hero = await readHero(session, id);
-  return combineCover(raw, cover, hero: hero);
+  final storeCover = await resolveEntryStoreCover(
+    entryId: id,
+    standardOnly: Extensions.instance.standardOnly,
+    readSource: (entryId) => readEntrySource(session, entryId),
+    readStoreProduct: Extensions.instance.readCachedStoreProduct,
+    readExtraArtworkHosts: Extensions.instance.effectiveAllowedHosts,
+  );
+  return combineCover(raw, cover, hero: hero, storeCover: storeCover);
+}
+
+/// Resolves the policy-gated reserved `storeCover` metadata for an entry.
+/// Never includes raw upstream `coverUrl` values; clients load via `/cover`.
+Future<CoverFields?> resolveEntryStoreCover({
+  required int entryId,
+  required bool standardOnly,
+  required Future<EntrySourceRecord?> Function(int entryId) readSource,
+  StoreProductReader? readStoreProduct,
+  required Future<Set<String>> Function() readExtraArtworkHosts,
+}) async {
+  final source = await readSource(entryId);
+  if (source == null) return null;
+  final resolved = await ArtworkRoute.resolveEffectiveStoreCover(
+    source: source,
+    standardOnly: standardOnly,
+    readStoreProduct: readStoreProduct,
+    readExtraArtworkHosts: readExtraArtworkHosts,
+  );
+  if (resolved == null) return null;
+  return {
+    'store': source.store,
+    'account': source.account,
+    'productId': source.productId,
+    'available': true,
+    if (resolved.isAdult != null) 'isAdult': resolved.isAdult,
+  };
 }
 
 /// Loads cached or live VNDB details for [vndbId], serializing only identical

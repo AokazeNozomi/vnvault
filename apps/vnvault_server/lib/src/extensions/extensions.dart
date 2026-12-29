@@ -359,6 +359,60 @@ class Extensions {
     );
   }
 
+  /// Reads all cached products across enabled store extensions and accounts
+  /// (default account first). Never throws on an individual unreadable cache.
+  Future<List<({String store, String account, Json product})>>
+  readAllCachedStoreProducts() async {
+    if (secretKey == null || !await root.exists()) return const [];
+    final storeIds = <String>[];
+    await for (final entry in root.list(followLinks: false)) {
+      final base = path.basename(entry.path);
+      final id = path.basenameWithoutExtension(base);
+      if (entry is File &&
+          path.extension(base) == '.json' &&
+          storeIdPattern.hasMatch(id)) {
+        storeIds.add(id);
+      }
+    }
+    storeIds.sort();
+    final results = <({String store, String account, Json product})>[];
+    for (final id in storeIds) {
+      final Json data;
+      try {
+        data = await _load(id);
+      } on Object {
+        continue;
+      }
+      if (data['kind'] != 'store' || data['enabled'] != true) continue;
+      final List<String> accountIds;
+      try {
+        accountIds = (await _secrets.listSecretAccountIds(id))
+          ..sort((a, b) {
+            if (a == defaultStoreAccountId) return -1;
+            if (b == defaultStoreAccountId) return 1;
+            return a.compareTo(b);
+          });
+      } on Object {
+        continue;
+      }
+      for (final accountId in accountIds) {
+        final List<Json> products;
+        try {
+          products = await _catalogCache.readCachedProducts(
+            data,
+            accountId: accountId,
+          );
+        } on Object {
+          continue;
+        }
+        for (final product in products) {
+          results.add((store: id, account: accountId, product: product));
+        }
+      }
+    }
+    return results;
+  }
+
   Future<Json> _load(String id) async {
     final activeRepos = await effectiveRepositories();
     final activeHosts = await effectiveAllowedHosts();

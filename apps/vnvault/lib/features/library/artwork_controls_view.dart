@@ -6,10 +6,36 @@ import '../../core/theme.dart';
 import '../../ui/art.dart';
 import 'library_model.dart';
 
+/// Returns a cache key identifying the currently selected cover source for
+/// [novel] so transitions across store fallback, VNDB imagery, and reviewed
+/// artwork bust the client artwork cache without URL query parameters.
+Object? novelCoverCacheKey(Novel novel) {
+  final rawReviewed = novel.metadata['reviewedCover'];
+  if (rawReviewed is Fields) {
+    return ('reviewed', rawReviewed['version'], rawReviewed['digest']);
+  }
+  final rawImage = novel.metadata['image'];
+  if (rawImage is Fields) {
+    return ('vndb', rawImage['url'], rawImage['thumbnail']);
+  }
+  final rawStoreCover = novel.metadata['storeCover'];
+  if (rawStoreCover is Fields) {
+    return (
+      'store',
+      rawStoreCover['store'],
+      rawStoreCover['account'],
+      rawStoreCover['productId'],
+    );
+  }
+  return null;
+}
+
 /// Resolves the permitted cover image provider for [novel], preferring the
-/// locally cached reviewed rendition before querying remote artwork.
-/// Returns `null` when both `image` and `reviewedCover` are absent or fail
-/// content-rating validation so unhydrated entries never bypass rating gates.
+/// locally cached reviewed rendition before VNDB imagery and finally the
+/// policy-permitted store cover proxy fallback.
+/// Returns `null` when all sources are absent or when the highest-priority
+/// present source fails content-rating validation, so blocked artwork never
+/// falls through to a lower-priority source.
 ImageProvider? resolveNovelCover(
   Novel novel,
   Preferences prefs, {
@@ -36,17 +62,29 @@ ImageProvider? resolveNovelCover(
     return null;
   }
   final rawImage = novel.metadata['image'];
-  if (rawImage is! Fields ||
-      !isAllowedArtworkRating(rawImage, prefs, requireVotes: true)) {
-    return null;
+  if (rawImage != null) {
+    if (rawImage is! Fields ||
+        !isAllowedArtworkRating(rawImage, prefs, requireVotes: true)) {
+      return null;
+    }
+    final poster = artwork(rawImage, prefs, small: small);
+    if (poster == null) return null;
+    return resolveRemote(
+      proxyOrigin != null
+          ? proxyOrigin.resolve('api/v1/artwork/entry/${novel.id}/cover')
+          : poster,
+    );
   }
-  final poster = artwork(rawImage, prefs, small: small);
-  if (poster == null) return null;
-  return resolveRemote(
-    proxyOrigin != null
-        ? proxyOrigin.resolve('api/v1/artwork/entry/${novel.id}/cover')
-        : poster,
-  );
+  final rawStoreCover = novel.metadata['storeCover'];
+  if (proxyOrigin != null &&
+      rawStoreCover is Fields &&
+      rawStoreCover['available'] == true) {
+    if (rawStoreCover['isAdult'] == true && prefs.sexual < 2) return null;
+    return resolveRemote(
+      proxyOrigin.resolve('api/v1/artwork/entry/${novel.id}/cover'),
+    );
+  }
+  return null;
 }
 
 /// Resolves the wide hero backdrop image for [novel] via the server proxy only

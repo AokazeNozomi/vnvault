@@ -4,19 +4,31 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault/core/formatting.dart' show localTime;
 import 'package:vnvault/core/platform.dart';
+import 'package:vnvault/core/session_providers.dart';
 import 'package:vnvault/core/shelf_entry.dart';
+import 'package:vnvault/core/store_artwork.dart';
 import 'package:vnvault/core/theme.dart';
+import 'package:vnvault/features/connections/artwork_client.dart';
+import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/downloads/downloads_controller.dart';
+import 'package:vnvault/features/downloads/downloads_model.dart';
 import 'package:vnvault/features/downloads/downloads_view.dart';
+import 'package:vnvault/features/launcher/runtime.dart';
 import 'package:vnvault/features/library/details_view.dart';
+import 'package:vnvault/features/library/library_controller.dart';
+import 'package:vnvault/features/library/library_model.dart';
 import 'package:vnvault/features/library/library_view.dart';
 import 'package:vnvault/features/settings/hosts_section.dart';
+import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/stores/stores_controller.dart';
 import 'package:vnvault/features/stores/stores_model.dart';
+import 'package:vnvault/features/work/work_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 
 import '../../support/admin_console_harness.dart';
+import '../../support/fakes.dart';
 
 class _TestStoresController extends StoresController {
   _TestStoresController(this._initial);
@@ -537,4 +549,449 @@ void main() {
       expect(find.text(t.storeQueued), findsNothing);
     },
   );
+
+  test(
+    'AdminJob parses importing flag, localizes phase, and builds store artwork proxy URIs',
+    () async {
+      final job = AdminJob.fromJson({
+        'id': 'j-imp',
+        'label': 'store-steam · 220',
+        'store': 'store-steam',
+        'account': 'main',
+        'productId': '220',
+        'title': 'Half-Life 2',
+        'state': 'complete',
+        'importing': true,
+        'submittedAt': '2026-01-01T00:00:00Z',
+        'finishedAt': '2026-01-01T00:02:00Z',
+      });
+      expect(job.importing, isTrue);
+      expect(job.isActive, isTrue);
+      expect(job.localizedPhase(AppLocale.en.buildSync()), 'Importing');
+      expect(job.localizedPhase(await AppLocale.ja.build()), 'インポート中');
+      expect(job.shelfSubtitle(AppLocale.en.buildSync()), 'Importing');
+
+      final origin = Uri.parse('https://example.invalid/vnvault/');
+      expect(
+        job.storeCoverUri(origin).toString(),
+        'https://example.invalid/vnvault/api/v1/artwork/steam/220/capsule',
+      );
+      final dlsite = AdminJob.fromJson({
+        'id': 'j-dl',
+        'label': 'store-dlsite · RJ123456',
+        'store': 'store-dlsite',
+        'productId': 'RJ123456',
+        'state': 'running',
+        'part': 2,
+        'parts': 3,
+        'progress': 0.5,
+        'submittedAt': '2026-01-01T00:00:00Z',
+      });
+      expect(
+        dlsite.storeCoverUri(origin).toString(),
+        'https://example.invalid/vnvault/api/v1/artwork/store/store-dlsite/default/RJ123456',
+      );
+      expect(
+        dlsite.shelfSubtitle(AppLocale.en.buildSync()),
+        'Downloading · Part 2/3 · 50%',
+      );
+      expect(
+        buildStoreArtworkUri(
+          origin,
+          storeId: 'store-jast',
+          accountId: 'default',
+          productId: '42',
+          requireCoverFlag: true,
+          row: const {},
+        ),
+        isNull,
+      );
+      expect(
+        buildStoreArtworkUri(
+          origin,
+          storeId: 'store-jast',
+          accountId: 'default',
+          productId: '42',
+          requireCoverFlag: false,
+        ).toString(),
+        'https://example.invalid/vnvault/api/v1/artwork/store/store-jast/default/42',
+      );
+    },
+  );
+
+  testWidgets(
+    'DownloadsView renders importing job with Importing badge, inventory icon, and indeterminate bar',
+    (tester) async {
+      final server = ConsoleHarness(isWeb: true, isAdmin: true)
+        ..jobs.add({
+          'id': 'j-imp',
+          'store': 'store-dlsite',
+          'account': 'default',
+          'productId': 'RJ123456',
+          'title': 'Importing Novel',
+          'label': 'store-dlsite · RJ123456',
+          'state': 'complete',
+          'importing': true,
+          'submittedAt': '2026-01-01T00:00:00Z',
+          'finishedAt': '2026-01-01T00:02:00Z',
+        });
+
+      await tester.runAsync(() async {});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 900);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: ProviderScope(
+            overrides: server.overrides().cast(),
+            child: MaterialApp(
+              theme: buildAppTheme(Brightness.dark),
+              darkTheme: buildAppTheme(Brightness.dark),
+              themeMode: ThemeMode.dark,
+              home: const Scaffold(body: DownloadsView()),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Importing Novel'), findsOneWidget);
+      expect(find.text(t.downloadPhaseImporting), findsOneWidget);
+      expect(find.text('complete'), findsNothing);
+      expect(find.textContaining(localTime('2026-01-01T00:02:00Z')), findsNothing);
+      expect(find.byIcon(Icons.inventory_2_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, isNull);
+    },
+  );
+
+  testWidgets(
+    'LibraryView shows pending active store downloads on AllGames and Server, filters, deduplicates, and opens DetailsView.store',
+    (tester) async {
+      final requestedArt = <Uri>[];
+      final pixel = MemoryImage(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+          '+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        ),
+      );
+      final art = _RecordingArtwork(pixel, requestedArt);
+      final server = ConsoleHarness(isWeb: true, isAdmin: true)
+        ..jobs.addAll([
+          {
+            'id': 'j-queued',
+            'store': 'store-steam',
+            'account': 'default',
+            'productId': '220',
+            'title': 'Queued Steam Title',
+            'label': 'store-steam · 220',
+            'state': 'queued',
+            'canCancel': true,
+            'submittedAt': '2026-01-01T00:00:00Z',
+          },
+          {
+            'id': 'j-imp',
+            'store': 'store-dlsite',
+            'account': 'default',
+            'productId': 'RJ111111',
+            'title': 'Importing Work',
+            'label': 'store-dlsite · RJ111111',
+            'state': 'complete',
+            'importing': true,
+            'submittedAt': '2026-01-01T00:00:00Z',
+          },
+          {
+            'id': 'j-dedup-store',
+            'store': 'store-dlsite',
+            'account': 'default',
+            'productId': 'RJ222222',
+            'title': 'Already Indexed Store',
+            'label': 'store-dlsite · RJ222222',
+            'state': 'running',
+            'progress': 0.4,
+            'submittedAt': '2026-01-01T00:00:00Z',
+          },
+          {
+            'id': 'j-dedup-title',
+            'store': 'store-dlsite',
+            'account': 'default',
+            'productId': 'RJ333333',
+            'title': 'Managed Title',
+            'label': 'store-dlsite · RJ333333',
+            'state': 'complete',
+            'importing': true,
+            'submittedAt': '2026-01-01T00:00:00Z',
+          },
+        ]);
+      final conn = FakeLibraryConnection(
+        online: true,
+        client: server.client,
+        origin: consoleOrigin,
+        artwork: art,
+      );
+      final novels = [
+        Novel(1, 'Indexed Work', 'managed/indexed', false, {
+          'storeCover': {
+            'store': 'store-dlsite',
+            'account': 'default',
+            'productId': 'RJ222222',
+            'available': true,
+          },
+        }),
+        Novel(2, 'Managed Title', 'managed/title-match', false, {}),
+      ];
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 900);
+      addTearDown(tester.view.reset);
+
+      Widget buildApp(ShelfSource source) => TranslationProvider(
+        child: ProviderScope(
+          overrides: [
+            isWebPlatformProvider.overrideWithValue(true),
+            hasServerConnectionProvider.overrideWithValue(true),
+            isAdminProvider.overrideWithValue(true),
+            isPrivateVaultProvider.overrideWithValue(false),
+            connectionProvider.overrideWithValue(conn),
+            gameRuntimeProvider.overrideWithValue(GameRuntime()),
+            preferencesStoreProvider.overrideWithValue(FakeLibraryDatabase()),
+            transfersControllerProvider.overrideWithBuild(
+              (ref, controller) => (
+                queue: const [],
+                active: null,
+                progress: null,
+                downloadedBytes: null,
+                totalBytes: null,
+              ),
+            ),
+            libraryProvider.overrideWithBuild(
+              (ref, controller) async => (
+                novels: novels,
+                refreshing: false,
+                stale: false,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.dark),
+            darkTheme: buildAppTheme(Brightness.dark),
+            themeMode: ThemeMode.dark,
+            home: Scaffold(body: LibraryView(source: source)),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildApp(const AllGamesSource()));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Queued Steam Title'), findsOneWidget);
+      expect(find.text('Importing Work'), findsOneWidget);
+      expect(find.text(t.downloadPhaseQueued), findsOneWidget);
+      expect(find.text(t.downloadPhaseImporting), findsOneWidget);
+      expect(find.text('Already Indexed Store'), findsNothing);
+      expect(find.text('Indexed Work'), findsOneWidget);
+      // Managed Title has no cover image so its single card renders the title
+      // on the cover placeholder and in the caption below; importing count == 1
+      // confirms j-dedup-title was deduplicated.
+      expect(find.text('Managed Title'), findsNWidgets(2));
+      expect(
+        find.byKey(const ValueKey('store:store-steam:default:220')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('store:store-dlsite:default:RJ111111')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('store:store-dlsite:default:RJ222222')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('store:store-dlsite:default:RJ333333')),
+        findsNothing,
+      );
+      expect(
+        requestedArt.any(
+          (u) => u.path == '/api/v1/artwork/steam/220/capsule',
+        ),
+        isTrue,
+      );
+      expect(
+        requestedArt.any(
+          (u) =>
+              u.path ==
+              '/api/v1/artwork/store/store-dlsite/default/RJ111111',
+        ),
+        isTrue,
+      );
+
+      // ServerSource also shows pending active downloads and deduplicates.
+      await tester.pumpWidget(buildApp(const ServerSource()));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Queued Steam Title'), findsOneWidget);
+      expect(find.text('Importing Work'), findsOneWidget);
+      expect(find.text('Already Indexed Store'), findsNothing);
+
+      // Search filters pending items.
+      await tester.enterText(find.byType(TextField), 'Queued');
+      await tester.pump();
+      expect(find.text('Queued Steam Title'), findsOneWidget);
+      expect(find.text('Importing Work'), findsNothing);
+
+      // Tapping pending item opens DetailsView.store with Cancel download.
+      await tester.tap(find.text('Queued Steam Title'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(DetailsView), findsOneWidget);
+      expect(find.text(t.cancelDownload), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DetailsView.store supports cancelling active download, shows importing state, and switches to server details when novel arrives',
+    (tester) async {
+      final entry = StoreShelfEntry(
+        storeId: 'store-dlsite',
+        accountId: 'default',
+        productId: 'RJ555555',
+        title: 'Pending Store Work',
+        owned: true,
+        installed: false,
+        hidden: false,
+        snapshot: '',
+        metadata: const {},
+      );
+      final server = ConsoleHarness(isWeb: true, isAdmin: true)
+        ..jobs.add({
+          'id': 'j-cancel',
+          'store': 'store-dlsite',
+          'account': 'default',
+          'productId': 'RJ555555',
+          'title': 'Pending Store Work',
+          'label': 'store-dlsite · RJ555555',
+          'state': 'running',
+          'progress': 0.5,
+          'canCancel': true,
+          'submittedAt': '2026-01-01T00:00:00Z',
+        });
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 900);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: ProviderScope(
+            overrides: [
+              ...server.overrides().cast(),
+              libraryProvider.overrideWithBuild(
+                (ref, controller) async => (
+                  novels: [
+                    Novel(77, 'Pending Store Work', 'managed/rj555555', true, {
+                      'storeCover': {
+                        'store': 'store-dlsite',
+                        'account': 'default',
+                        'productId': 'RJ555555',
+                        'available': true,
+                      },
+                    }),
+                  ],
+                  refreshing: false,
+                  stale: false,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(Brightness.dark),
+              darkTheme: buildAppTheme(Brightness.dark),
+              themeMode: ThemeMode.dark,
+              home: Scaffold(
+                body: DetailsView.store(
+                  entry: entry,
+                  detailsBuilder: (_, novel) => DetailsView(
+                    novel: novel,
+                    actionsBuilder: (_, item) =>
+                        Text('LAUNCHER_ACTIONS:${item.id}'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Cancel download confirmation sends cancelDownload.
+      await tapAndSettle(tester, find.text(t.cancelDownload));
+      await tapAndSettle(tester, inDialog(find.text(t.cancelDownload)).last);
+      expect(
+        server.operations.any(
+          (op) => op.$1 == 'cancelDownload' && op.$2['id'] == 'j-cancel',
+        ),
+        isTrue,
+      );
+
+      // Importing state shows indeterminate progress bar and Importing label.
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DetailsView)),
+      );
+      server.jobs[0] = {
+        ...server.jobs[0],
+        'state': 'complete',
+        'importing': true,
+        'canCancel': false,
+      };
+      container.invalidate(adminOverviewProvider);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(t.downloadPhaseImporting), findsWidgets);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+            .value,
+        isNull,
+      );
+
+      // Mount libraryProvider so DetailsView.store can jump into server details
+      // once the active job finishes.
+      await container.read(libraryProvider.future);
+      server.jobs[0] = {
+        ...server.jobs[0],
+        'state': 'complete',
+        'importing': false,
+        'canCancel': false,
+      };
+      container.invalidate(adminOverviewProvider);
+      await tester.pumpAndSettle();
+
+      final openButton = find.widgetWithText(FilledButton, t.details);
+      expect(openButton, findsOneWidget);
+      await tester.tap(openButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(DetailsView), findsOneWidget);
+      // Verify it switched from store details (no Product ID tile) to server
+      // details WITH actionsBuilder preserved (LauncherView equivalent).
+      expect(find.text('Product ID'), findsNothing);
+      expect(find.text(t.vndbMatch), findsOneWidget);
+      expect(find.text('LAUNCHER_ACTIONS:77'), findsOneWidget);
+    },
+  );
+}
+
+class _RecordingArtwork extends Fake implements ArtworkClient {
+  _RecordingArtwork(this._image, this.requested);
+  final MemoryImage _image;
+  final List<Uri> requested;
+
+  @override
+  ImageProvider image(Uri url, {Object? cacheKey}) {
+    requested.add(url);
+    return _image;
+  }
 }

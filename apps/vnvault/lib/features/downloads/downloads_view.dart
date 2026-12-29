@@ -371,16 +371,21 @@ class _ServerJobRow extends ConsumerWidget {
           .changeJob(job.id, cancel: cancel);
     }
 
-    final (icon, color) = switch (job.state) {
-      'complete' => (Icons.check_circle_outline, colors.statusReady),
-      'cancelled' => (Icons.cancel_outlined, colors.muted),
-      'failed' => (Icons.error_outline, colors.statusError),
-      'running' => (Icons.downloading_rounded, colors.ink),
-      'cancelling' => (Icons.downloading_rounded, colors.statusWarning),
-      _ => (Icons.pending_actions_outlined, colors.muted),
-    };
-    final showLiveBar = job.state == 'running' || job.state == 'cancelling';
-    final progressDetails = showLiveBar ? job.progressDetails(s) : '';
+    final (icon, color) = job.importing
+        ? (Icons.inventory_2_outlined, colors.ink)
+        : switch (job.state) {
+            'complete' => (Icons.check_circle_outline, colors.statusReady),
+            'cancelled' => (Icons.cancel_outlined, colors.muted),
+            'failed' => (Icons.error_outline, colors.statusError),
+            'running' => (Icons.downloading_rounded, colors.ink),
+            'cancelling' => (Icons.downloading_rounded, colors.statusWarning),
+            _ => (Icons.pending_actions_outlined, colors.muted),
+          };
+    final showLiveBar =
+        job.state == 'running' || job.state == 'cancelling' || job.importing;
+    final progressDetails = showLiveBar && !job.importing
+        ? job.progressDetails(s)
+        : '';
 
     return ConsoleRow(
       title: job.title ?? job.label,
@@ -396,13 +401,13 @@ class _ServerJobRow extends ConsumerWidget {
         if (job.title != null) job.label,
         if (job.state == 'failed') ?localizedDownloadFailure(job.reason, s),
         if (submitted.isNotEmpty) submitted,
-        if (finished.isNotEmpty) finished,
+        if (!job.importing && finished.isNotEmpty) finished,
         if (job.bytes != null) sizeLabel(job.bytes, unknown: s.unknownSize),
         if (job.sha256 != null) s.sha256Prefix(hash: job.sha256!),
       ].join(' · '),
       footer: showLiveBar
           ? _ProgressFooter(
-              value: job.effectiveProgress,
+              value: job.importing ? null : job.effectiveProgress,
               label: progressDetails,
               color: colors.muted,
             )

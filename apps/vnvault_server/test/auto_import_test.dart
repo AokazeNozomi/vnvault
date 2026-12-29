@@ -15,6 +15,8 @@ import 'package:vnvault_server/src/admin/operations.dart';
 import 'package:vnvault_server/src/admin/staged_item_store.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
+import 'package:vnvault_server/src/generated/protocol.dart';
+import 'package:vnvault_server/src/library/entry_source_store.dart';
 import 'package:vnvault_server/src/library/scan.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
@@ -66,6 +68,27 @@ class _InMemoryStagedItemStore implements StagedItemRepository {
   @override
   Future<int> countAttention() async =>
       rows.values.where((row) => row.attentionReason != null).length;
+}
+
+class _InMemoryEntrySourceStore implements EntrySourceRepository {
+  final rows = <int, EntrySourceRecord>{};
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> upsert(EntrySourceRecord record) async {
+    rows[record.entryId] = record;
+  }
+
+  @override
+  Future<EntrySourceRecord?> findByEntryId(int entryId) async => rows[entryId];
+
+  @override
+  Future<Set<int>> findExistingEntryIds(Iterable<int> entryIds) async => {
+    for (final id in entryIds)
+      if (rows.containsKey(id)) id,
+  };
 }
 
 List<int> _makeZip(Map<String, String> entries) {
@@ -536,6 +559,177 @@ void main() {
         ),
       ) as Map<String, dynamic>;
       expect(removed['ok'], isTrue);
+    });
+
+    test('handleStaged invokes recordEntrySource after importLibrary and before inbox cleanup, and overview tracks importing jobs', () async {
+      final zipBytes = _makeZip({'game.exe': 'MZ-game'});
+      final events = <String>[];
+      final importEntered = Completer<void>();
+      final releaseImport = Completer<void>();
+      final sourceStore = _InMemoryEntrySourceStore();
+      var stagedExistedDuringRecord = false;
+      var activeDuringRecord = false;
+
+      final downloads = DownloadQueue(
+        (_, id, cancelled, {onProgress}) => inbox.stage(id, cancelled, (stage) async {
+          final sub = await stage.createTemp('store-');
+          final digest = sha256.convert(zipBytes).toString();
+          return File('${sub.path}/$digest').writeAsBytes(zipBytes);
+        }),
+      );
+      final dlJob = downloads.enqueue('store-gog', ['12345'], snapshot).single;
+      final receipt = (await dlJob.done)!;
+      final stagedPath = '${inboxDir.path}/vnv-${dlJob.id}-${receipt.digest}';
+
+      late final AutoImporter importer;
+      importer = AutoImporter(
+        inbox: inbox,
+        libraryRoot: library,
+        scans: scans,
+        withSession: fakeWithSession,
+        stagedStoreFor: (_) => store,
+        importLibraryFn: (_, _) async {
+          events.add('import');
+          importEntered.complete();
+          await releaseImport.future;
+          return 1;
+        },
+        recordEntrySource: (_, destination, purchase) async {
+          events.add('record:$destination:${purchase.store}:${purchase.product}');
+          stagedExistedDuringRecord = File(stagedPath).existsSync();
+          activeDuringRecord = importer.isActive(dlJob.id);
+          await sourceStore.upsert(
+            EntrySourceRecord(
+              entryId: 42,
+              store: purchase.store,
+              account: purchase.account,
+              productId: purchase.product,
+            ),
+          );
+          throw StateError('best-effort failure must not block cleanup');
+        },
+      );
+
+      final service = AdminService(
+        libraryRoot: library,
+        inbox: inbox,
+        extensions: Extensions(
+          root: await Directory('${root.path}/ext2').create(),
+          bundled: await Directory('${root.path}/bundled2').create(),
+          worker: ExtensionWorker(''),
+        ),
+        broker: HostBroker('[]'),
+        downloads: downloads,
+        storageFn: (_) async => {'bytes': 100, 'freeBytes': 50},
+        autoImporter: importer,
+        stagedStoreFor: (_) => store,
+        entrySourceStoreFor: (_) => sourceStore,
+      );
+
+      final running = importer.handleStaged(
+        samplePurchase('12345'),
+        dlJob.id,
+        receipt,
+        title: 'Tracked Game',
+      );
+      await importEntered.future;
+
+      final duringOverview =
+          jsonDecode(await service.execute(_FakeSession(), 'overview', '{}'))
+              as Map<String, dynamic>;
+      final duringJob = (duringOverview['jobs'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((row) => row['id'] == dlJob.id);
+      expect(duringJob['state'], 'complete');
+      expect(duringJob['importing'], isTrue);
+      expect(duringOverview['downloadCount'], 1);
+
+      releaseImport.complete();
+      await running;
+
+      expect(events, ['import', 'record:managed/Tracked Game:store-gog:12345']);
+      expect(stagedExistedDuringRecord, isTrue);
+      expect(activeDuringRecord, isTrue);
+      expect(File(stagedPath).existsSync(), isFalse);
+      expect(sourceStore.rows[42]?.productId, '12345');
+
+      final afterOverview =
+          jsonDecode(await service.execute(_FakeSession(), 'overview', '{}'))
+              as Map<String, dynamic>;
+      final afterJob = (afterOverview['jobs'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((row) => row['id'] == dlJob.id);
+      expect(afterJob.containsKey('importing'), isFalse);
+      expect(afterOverview['downloadCount'], 0);
+    });
+
+    test('AdminService manual game promotion records entry source before deleting staged item row', () async {
+      final jobId = '1' * 31 + 'a';
+      final receipt = await stageArchive(
+        jobId,
+        _makeZip({'game.exe': 'MZ-game'}),
+      );
+      final described = await inbox.describeItem(jobId, receipt.digest);
+      final stamp = described['stamp']! as String;
+      await store.upsert(
+        StagedItemRecord(
+          jobId: jobId,
+          sha256: receipt.digest,
+          title: 'Manual Promote',
+          store: 'store-steam',
+          account: 'default',
+          productId: '400',
+        ),
+      );
+      final sourceStore = _InMemoryEntrySourceStore();
+      var deletedBeforeRecord = false;
+      final service = AdminService(
+        libraryRoot: library,
+        inbox: inbox,
+        extensions: Extensions(
+          root: await Directory('${root.path}/ext3').create(),
+          bundled: await Directory('${root.path}/bundled3').create(),
+          worker: ExtensionWorker(''),
+        ),
+        broker: HostBroker('[]'),
+        storageFn: (_) async => {'bytes': 100, 'freeBytes': 50},
+        stagedStoreFor: (_) => store,
+        entrySourceStoreFor: (_) => sourceStore,
+        importLibraryFn: (_, _) async => 1,
+        findEntriesByDestination: (_, destination) async {
+          deletedBeforeRecord = store.deleted.contains(jobId);
+          return destination == 'managed/Manual Promote'
+              ? [
+                  LibraryEntry(
+                    id: 77,
+                    folder: destination,
+                    executable: 'game.exe',
+                    title: 'Manual Promote',
+                  ),
+                ]
+              : const [];
+        },
+      );
+
+      final result =
+          jsonDecode(
+                await service.executeCommand(
+                  _FakeSession(),
+                  PromoteStagedCommand(
+                    id: jobId,
+                    sha256: receipt.digest,
+                    stamp: stamp,
+                    target: const PendingGamePromotion('Manual Promote'),
+                  ),
+                ),
+              )
+              as Map<String, dynamic>;
+      expect(result['ok'], isTrue);
+      expect(deletedBeforeRecord, isFalse);
+      expect(store.deleted, contains(jobId));
+      expect(sourceStore.rows[77]?.store, 'store-steam');
+      expect(sourceStore.rows[77]?.account, 'default');
+      expect(sourceStore.rows[77]?.productId, '400');
     });
   });
 }

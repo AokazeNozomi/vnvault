@@ -14,6 +14,7 @@ import '../extensions/runtime/provider_transport.dart';
 import '../generated/protocol.dart';
 import 'artwork_cache.dart';
 import 'cover.dart';
+import 'entry_source_store.dart' as entry_source;
 
 typedef ArtworkFetcher = Future<List<int>> Function(
   Uri uri, {
@@ -46,6 +47,11 @@ typedef StoreProductReader = Future<({
   String productId,
 );
 
+typedef EntrySourceReader = Future<entry_source.EntrySourceRecord?> Function(
+  Session session,
+  int id,
+);
+
 /// Authenticated server-side artwork proxy with per-read policy re-checks,
 /// magic-byte validation, and cache keyed by policy + canonical upstream URI.
 class ArtworkRoute extends Route {
@@ -58,12 +64,17 @@ class ArtworkRoute extends Route {
     LibraryEntryReader? readEntry,
     MetadataPayloadReader? readMetadata,
     this._readStoreProduct,
+    EntrySourceReader? readEntrySource,
+    Future<Set<String>> Function()? readExtraArtworkHosts,
   }) : _standardOnly = standardOnly ?? (() => Extensions.instance.standardOnly),
        _readReviewed = readReviewed ?? readArtwork,
        _readEntry =
            readEntry ??
            ((session, id) => LibraryEntry.db.findById(session, id)),
        _readMetadata = readMetadata ?? _defaultReadMetadata,
+       _readEntrySource = readEntrySource ?? entry_source.readEntrySource,
+       _readExtraArtworkHosts =
+           readExtraArtworkHosts ?? Extensions.instance.effectiveAllowedHosts,
        super(path: '/**', methods: const {Method.get, Method.head});
 
   static final _defaultTransport = ProviderTransport();
@@ -121,6 +132,181 @@ class ArtworkRoute extends Route {
   final LibraryEntryReader _readEntry;
   final MetadataPayloadReader _readMetadata;
   final StoreProductReader? _readStoreProduct;
+  final EntrySourceReader _readEntrySource;
+  final Future<Set<String>> Function() _readExtraArtworkHosts;
+
+  /// Policy gate shared by `/api/v1/artwork/store/...`, `/api/v1/artwork/entry/...`,
+  /// and `library.details` `storeCover` metadata.
+  static bool isStoreArtworkPermitted({
+    required String storeId,
+    required bool? isAdult,
+    required bool standardOnly,
+  }) {
+    if (!standardOnly) return true;
+    final allowsUnrated =
+        BundledStorePolicy.all[storeId]?.allowsUnratedCatalog ?? false;
+    return isAdult != true && (allowsUnrated || isAdult == false);
+  }
+
+  /// Resolves ordered, canonicalized HTTPS artwork candidate URLs for a store
+  /// product, including DLsite format/bucket and Steam capsule/header fallbacks.
+  static List<Uri> resolveStoreArtworkCandidates({
+    required String storeId,
+    required String productId,
+    String? coverUrl,
+    Set<String> extraHosts = const {},
+  }) {
+    final candidates = <Uri>[];
+    final seen = <String>{};
+    void addCandidate(Uri? raw) {
+      if (raw == null) return;
+      final canonical = _canonicalize(raw, extraHosts: extraHosts);
+      if (canonical != null && seen.add(canonical.toString())) {
+        candidates.add(canonical);
+      }
+    }
+
+    Uri? primaryDlsiteCover;
+    if (coverUrl != null && coverUrl.trim().isNotEmpty) {
+      var trimmed = coverUrl.trim();
+      if (trimmed.startsWith('//')) {
+        trimmed = 'https:$trimmed';
+      } else if (storeId == 'store-dlsite' &&
+          trimmed.toLowerCase().startsWith('http://')) {
+        final parsed = Uri.tryParse(trimmed);
+        if (parsed != null &&
+            parsed.userInfo.isEmpty &&
+            _dlsiteCoverHosts.contains(parsed.host.toLowerCase())) {
+          trimmed = 'https://${trimmed.substring(7)}';
+        }
+      }
+      final parsedCover = Uri.tryParse(trimmed);
+      final canonicalCover = parsedCover == null
+          ? null
+          : _canonicalize(parsedCover, extraHosts: extraHosts);
+      if (canonicalCover != null && seen.add(canonicalCover.toString())) {
+        candidates.add(canonicalCover);
+        if (storeId == 'store-dlsite' &&
+            _dlsiteCoverHosts.contains(canonicalCover.host)) {
+          primaryDlsiteCover = canonicalCover;
+        }
+      }
+    }
+    if (primaryDlsiteCover != null) {
+      final coverPath = primaryDlsiteCover.path;
+      String? baseStem;
+      if (coverPath.endsWith('_img_main.jpg')) {
+        baseStem = coverPath.substring(0, coverPath.length - 4);
+        addCandidate(primaryDlsiteCover.replace(path: '$baseStem.webp'));
+      } else if (coverPath.endsWith('_img_main.webp')) {
+        baseStem = coverPath.substring(0, coverPath.length - 5);
+        addCandidate(primaryDlsiteCover.replace(path: '$baseStem.jpg'));
+      }
+      if (baseStem != null && baseStem.startsWith('/modpub/images2/work/')) {
+        final resizeStem = baseStem.replaceFirst(
+          '/modpub/images2/work/',
+          '/resize/images2/work/',
+        );
+        addCandidate(
+          primaryDlsiteCover.replace(path: '${resizeStem}_240x240.jpg'),
+        );
+      }
+    }
+    if (storeId == 'store-steam' && steamAppIdPattern.hasMatch(productId)) {
+      addCandidate(_steamCapsuleUri(productId));
+      addCandidate(_steamHeaderUri(productId));
+    } else if (storeId == 'store-dlsite' &&
+        _dlsiteProductPattern.hasMatch(productId)) {
+      final prefix = productId.substring(0, 2);
+      final digits = productId.substring(2);
+      final numeric = int.tryParse(digits);
+      if (numeric != null && numeric > 0) {
+        final bucketNum = ((numeric + 999) ~/ 1000) * 1000;
+        final bucket =
+            '$prefix${bucketNum.toString().padLeft(digits.length, '0')}';
+        final category = switch (prefix) {
+          'VJ' => 'professional',
+          'BJ' => 'books',
+          _ => 'doujin',
+        };
+        addCandidate(
+          Uri.https(
+            'img.dlsite.jp',
+            '/modpub/images2/work/$category/$bucket/${productId}_img_main.jpg',
+          ),
+        );
+        addCandidate(
+          Uri.https(
+            'img.dlsite.jp',
+            '/modpub/images2/work/$category/$bucket/${productId}_img_main.webp',
+          ),
+        );
+        addCandidate(
+          Uri.https(
+            'img.dlsite.jp',
+            '/resize/images2/work/$category/$bucket/${productId}_img_main_240x240.jpg',
+          ),
+        );
+      }
+    }
+    return candidates;
+  }
+
+  /// Resolves policy-gated store cover metadata and candidates for an entry's
+  /// recorded `vv_entry_source`, consulting the live catalog cache best-effort.
+  static Future<
+    ({bool? isAdult, List<Uri> candidates, Set<String> extraHosts})?
+  >
+  resolveEffectiveStoreCover({
+    required entry_source.EntrySourceRecord source,
+    required bool standardOnly,
+    StoreProductReader? readStoreProduct,
+    required Future<Set<String>> Function() readExtraArtworkHosts,
+  }) async {
+    ({Map<String, dynamic> product, Set<String> extraArtworkHosts})? cached;
+    if (readStoreProduct != null) {
+      try {
+        cached = await readStoreProduct(
+          source.store,
+          source.account,
+          source.productId,
+        );
+      } on Object {
+        cached = null;
+      }
+    }
+    final cachedIsAdult = cached?.product['isAdult'] is bool
+        ? cached!.product['isAdult'] as bool
+        : null;
+    final bool? effectiveIsAdult = source.isAdult == true || cachedIsAdult == true
+        ? true
+        : (cachedIsAdult ?? source.isAdult);
+    final rawCachedCover = cached?.product['coverUrl'];
+    final effectiveCoverUrl =
+        rawCachedCover is String && rawCachedCover.trim().isNotEmpty
+        ? rawCachedCover.trim()
+        : source.coverUrl;
+    if (!isStoreArtworkPermitted(
+      storeId: source.store,
+      isAdult: effectiveIsAdult,
+      standardOnly: standardOnly,
+    )) {
+      return null;
+    }
+    final extraHosts = cached?.extraArtworkHosts ?? await readExtraArtworkHosts();
+    final candidates = resolveStoreArtworkCandidates(
+      storeId: source.store,
+      productId: source.productId,
+      coverUrl: effectiveCoverUrl,
+      extraHosts: extraHosts,
+    );
+    if (candidates.isEmpty) return null;
+    return (
+      isAdult: effectiveIsAdult,
+      candidates: candidates,
+      extraHosts: extraHosts,
+    );
+  }
 
   static Future<String?> _defaultReadMetadata(
     Session session,
@@ -239,107 +425,23 @@ class ArtworkRoute extends Route {
     final product = cached.product;
     final extraHosts = cached.extraArtworkHosts;
     final standardOnly = _standardOnly();
-    if (standardOnly) {
-      final allowsUnrated =
-          BundledStorePolicy.all[storeId]?.allowsUnratedCatalog ?? false;
-      if (product['isAdult'] == true ||
-          (!allowsUnrated && product['isAdult'] != false)) {
-        return Response(404);
-      }
+    final isAdult = product['isAdult'] is bool
+        ? product['isAdult'] as bool
+        : null;
+    if (!isStoreArtworkPermitted(
+      storeId: storeId,
+      isAdult: isAdult,
+      standardOnly: standardOnly,
+    )) {
+      return Response(404);
     }
-    final candidates = <Uri>[];
-    final seen = <String>{};
-    void addCandidate(Uri? raw) {
-      if (raw == null) return;
-      final canonical = _canonicalize(raw, extraHosts: extraHosts);
-      if (canonical != null && seen.add(canonical.toString())) {
-        candidates.add(canonical);
-      }
-    }
-
     final rawCover = product['coverUrl'];
-    Uri? primaryDlsiteCover;
-    if (rawCover is String && rawCover.trim().isNotEmpty) {
-      var trimmed = rawCover.trim();
-      if (trimmed.startsWith('//')) {
-        trimmed = 'https:$trimmed';
-      } else if (storeId == 'store-dlsite' &&
-          trimmed.toLowerCase().startsWith('http://')) {
-        final parsed = Uri.tryParse(trimmed);
-        if (parsed != null &&
-            parsed.userInfo.isEmpty &&
-            _dlsiteCoverHosts.contains(parsed.host.toLowerCase())) {
-          trimmed = 'https://${trimmed.substring(7)}';
-        }
-      }
-      final parsedCover = Uri.tryParse(trimmed);
-      final canonicalCover = parsedCover == null
-          ? null
-          : _canonicalize(parsedCover, extraHosts: extraHosts);
-      if (canonicalCover != null && seen.add(canonicalCover.toString())) {
-        candidates.add(canonicalCover);
-        if (storeId == 'store-dlsite' &&
-            _dlsiteCoverHosts.contains(canonicalCover.host)) {
-          primaryDlsiteCover = canonicalCover;
-        }
-      }
-    }
-    if (primaryDlsiteCover != null) {
-      final coverPath = primaryDlsiteCover.path;
-      String? baseStem;
-      if (coverPath.endsWith('_img_main.jpg')) {
-        baseStem = coverPath.substring(0, coverPath.length - 4);
-        addCandidate(primaryDlsiteCover.replace(path: '$baseStem.webp'));
-      } else if (coverPath.endsWith('_img_main.webp')) {
-        baseStem = coverPath.substring(0, coverPath.length - 5);
-        addCandidate(primaryDlsiteCover.replace(path: '$baseStem.jpg'));
-      }
-      if (baseStem != null && baseStem.startsWith('/modpub/images2/work/')) {
-        final resizeStem = baseStem.replaceFirst(
-          '/modpub/images2/work/',
-          '/resize/images2/work/',
-        );
-        addCandidate(
-          primaryDlsiteCover.replace(path: '${resizeStem}_240x240.jpg'),
-        );
-      }
-    }
-    if (storeId == 'store-steam' && steamAppIdPattern.hasMatch(productId)) {
-      addCandidate(_steamCapsuleUri(productId));
-      addCandidate(_steamHeaderUri(productId));
-    } else if (storeId == 'store-dlsite' &&
-        _dlsiteProductPattern.hasMatch(productId)) {
-      final prefix = productId.substring(0, 2);
-      final digits = productId.substring(2);
-      final numeric = int.tryParse(digits);
-      if (numeric != null && numeric > 0) {
-        final bucketNum = ((numeric + 999) ~/ 1000) * 1000;
-        final bucket = '$prefix${bucketNum.toString().padLeft(digits.length, '0')}';
-        final category = switch (prefix) {
-          'VJ' => 'professional',
-          'BJ' => 'books',
-          _ => 'doujin',
-        };
-        addCandidate(
-          Uri.https(
-            'img.dlsite.jp',
-            '/modpub/images2/work/$category/$bucket/${productId}_img_main.jpg',
-          ),
-        );
-        addCandidate(
-          Uri.https(
-            'img.dlsite.jp',
-            '/modpub/images2/work/$category/$bucket/${productId}_img_main.webp',
-          ),
-        );
-        addCandidate(
-          Uri.https(
-            'img.dlsite.jp',
-            '/resize/images2/work/$category/$bucket/${productId}_img_main_240x240.jpg',
-          ),
-        );
-      }
-    }
+    final candidates = resolveStoreArtworkCandidates(
+      storeId: storeId,
+      productId: productId,
+      coverUrl: rawCover is String ? rawCover : null,
+      extraHosts: extraHosts,
+    );
     if (candidates.isEmpty) return Response(404);
     return _fetchCached(
       candidates,
@@ -386,39 +488,60 @@ class ArtworkRoute extends Route {
 
     final entry = await _readEntry(session, entryId);
     final vndbId = entry?.vndbId;
-    if (vndbId == null || vndbId.isEmpty) return Response(404);
-    final metaKey = '${standardOnly ? "standard" : "unrestricted"}:$vndbId';
-    final rawPayload = await _readMetadata(session, metaKey);
-    if (rawPayload == null) return Response(404);
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(rawPayload);
-    } on FormatException {
-      return Response(404);
-    }
-    if (decoded is! Map<String, dynamic>) return Response(404);
-    final image = decoded['image'];
-    if (image is! Map<String, dynamic>) return Response(404);
-    if (standardOnly) {
-      final votecount = image['votecount'];
-      if (votecount is! num ||
-          votecount <= 0 ||
-          image['sexual'] != 0 ||
-          image['violence'] != 0) {
-        return Response(404);
+    if (vndbId != null && vndbId.isNotEmpty) {
+      final metaKey = '${standardOnly ? "standard" : "unrestricted"}:$vndbId';
+      final rawPayload = await _readMetadata(session, metaKey);
+      if (rawPayload != null) {
+        final Object? decoded;
+        try {
+          decoded = jsonDecode(rawPayload);
+        } on FormatException {
+          return Response(404);
+        }
+        if (decoded is! Map<String, dynamic>) return Response(404);
+        final image = decoded['image'];
+        if (image != null) {
+          if (image is! Map<String, dynamic>) return Response(404);
+          if (standardOnly) {
+            final votecount = image['votecount'];
+            if (votecount is! num ||
+                votecount <= 0 ||
+                image['sexual'] != 0 ||
+                image['violence'] != 0) {
+              return Response(404);
+            }
+          }
+          final rawUrl = image['url'] ?? image['thumbnail'];
+          if (rawUrl is! String || rawUrl.isEmpty) return Response(404);
+          final parsed = Uri.tryParse(rawUrl);
+          if (parsed == null) return Response(404);
+          final canonical = _canonicalize(parsed);
+          if (canonical == null) return Response(404);
+          return _fetchCached(
+            [canonical],
+            standardOnly: standardOnly,
+            input: input,
+            isHead: isHead,
+          );
+        }
       }
     }
-    final rawUrl = image['url'] ?? image['thumbnail'];
-    if (rawUrl is! String || rawUrl.isEmpty) return Response(404);
-    final parsed = Uri.tryParse(rawUrl);
-    if (parsed == null) return Response(404);
-    final canonical = _canonicalize(parsed);
-    if (canonical == null) return Response(404);
+
+    final source = await _readEntrySource(session, entryId);
+    if (source == null) return Response(404);
+    final resolved = await resolveEffectiveStoreCover(
+      source: source,
+      standardOnly: standardOnly,
+      readStoreProduct: _readStoreProduct,
+      readExtraArtworkHosts: _readExtraArtworkHosts,
+    );
+    if (resolved == null) return Response(404);
     return _fetchCached(
-      [canonical],
+      resolved.candidates,
       standardOnly: standardOnly,
       input: input,
       isHead: isHead,
+      extraHosts: resolved.extraHosts,
     );
   }
 

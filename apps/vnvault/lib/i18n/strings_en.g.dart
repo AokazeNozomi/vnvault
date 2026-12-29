@@ -834,6 +834,9 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Verifying'
 	String get downloadPhaseVerifying => 'Verifying';
 
+	/// en: 'Importing'
+	String get downloadPhaseImporting => 'Importing';
+
 	/// en: 'Cancelling'
 	String get downloadPhaseCancelling => 'Cancelling';
 
@@ -1876,6 +1879,7 @@ extension on Translations {
 			'downloadPhaseDownloading' => 'Downloading',
 			'downloadPhasePacking' => 'Packing archive',
 			'downloadPhaseVerifying' => 'Verifying',
+			'downloadPhaseImporting' => 'Importing',
 			'downloadPhaseCancelling' => 'Cancelling',
 			'downloadPartProgress' => ({required Object part, required Object parts}) => 'Part ${part}/${parts}',
 			'downloadBytesProgress' => ({required Object downloaded, required Object total}) => '${downloaded} / ${total}',
@@ -2125,9 +2129,9 @@ extension on Translations {
 			'saveKey' => 'Save your key',
 			'keyNameLabel' => 'Device or integration name',
 			'keySecretHelp' => 'Store this credential securely. It will disappear when you close this window.',
-			'copyToClipboard' => 'Copy to clipboard',
 			_ => null,
 		} ?? switch (path) {
+			'copyToClipboard' => 'Copy to clipboard',
 			'copied' => 'Copied',
 			'permRead' => 'Browse titles',
 			'permDownload' => 'Download files',

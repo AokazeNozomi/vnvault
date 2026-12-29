@@ -11,6 +11,8 @@ import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/generated/serverpod.dart';
 import 'package:vnvault_server/src/library/artwork_cache.dart';
 import 'package:vnvault_server/src/library/artwork_route.dart';
+import 'package:vnvault_server/src/library/entry_source_backfill.dart';
+import 'package:vnvault_server/src/library/entry_source_store.dart';
 import 'package:vnvault_server/src/library/scan.dart';
 import 'package:vnvault_server/src/play/broker.dart';
 
@@ -86,6 +88,7 @@ Future<void> main(List<String> args) async {
       authorize: access.authorize,
       cache: ArtworkCache.fromEnvironment(Platform.environment),
       readStoreProduct: extensions.readCachedStoreProduct,
+      readExtraArtworkHosts: extensions.effectiveAllowedHosts,
     ),
     '/api/v1/artwork',
   );
@@ -121,6 +124,24 @@ Future<void> main(List<String> args) async {
       enableLogging: false,
     );
     stdout.writeln('Library scan complete ($count candidates).');
+    try {
+      final backfilled = await pod.withSession(
+        (session) => backfillEntrySources(
+          session,
+          libraryRoot: root,
+          extensions: extensions,
+          sourceStore: PostgresEntrySourceStore(session),
+        ),
+        enableLogging: false,
+      );
+      if (backfilled > 0) {
+        stdout.writeln('Backfilled $backfilled store entry source(s).');
+      }
+    } on Object catch (error) {
+      stderr.writeln(
+        'Store entry source backfill skipped: ${error.runtimeType}',
+      );
+    }
     storeSyncTimer = extensions.startStoreSync();
   } catch (_) {
     storeSyncTimer?.cancel();

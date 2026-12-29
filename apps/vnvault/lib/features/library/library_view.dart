@@ -236,6 +236,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
   List<_ShelfDisplayItem> _composeItems({
     required ShelfSource source,
     required List<Novel> serverNovels,
+    required StoresState? storesState,
     required StoreCatalogSlice? storeSlice,
     required LinkedStore? linkedStore,
     required Preferences prefs,
@@ -248,6 +249,94 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
   }) {
     final online = server?.online == true;
     final items = <_ShelfDisplayItem>[];
+
+    if (source is AllGamesSource || source is ServerSource) {
+      final existingStoreKeys = <String>{};
+      final existingManagedTitles = <String>{};
+      for (final novel in serverNovels) {
+        final rawStoreCover = novel.metadata['storeCover'];
+        if (rawStoreCover is Fields) {
+          final store = rawStoreCover['store'];
+          final productId = rawStoreCover['productId'];
+          if (store is String &&
+              store.isNotEmpty &&
+              productId is String &&
+              productId.isNotEmpty) {
+            final rawAccount = rawStoreCover['account'];
+            final account = rawAccount is String && rawAccount.isNotEmpty
+                ? rawAccount
+                : defaultStoreAccountId;
+            existingStoreKeys.add('$store:$account:$productId');
+          }
+        }
+        if (novel.folder.startsWith('managed/')) {
+          existingManagedTitles.add(novel.title.toLowerCase());
+        }
+      }
+      final seenPendingKeys = <String>{};
+      for (final job in activeStoreJobs.values) {
+        final store = job.store;
+        final productId = job.productId;
+        if (store == null || productId == null) continue;
+        final account = job.account ?? defaultStoreAccountId;
+        final key = '$store:$account:$productId';
+        if (!seenPendingKeys.add(key) || existingStoreKeys.contains(key)) {
+          continue;
+        }
+        if (job.importing &&
+            job.title != null &&
+            existingManagedTitles.contains(job.title!.trim().toLowerCase())) {
+          continue;
+        }
+        final loadedEntry = storesState
+            ?.catalogFor(store)
+            .items
+            .where((i) => i.accountId == account && i.productId == productId)
+            .firstOrNull;
+        final entry =
+            loadedEntry ??
+            StoreShelfEntry(
+              storeId: store,
+              accountId: account,
+              productId: productId,
+              title: job.title ?? productId,
+              coverUrl: server == null
+                  ? null
+                  : job.storeCoverUri(server.webOrigin)?.toString(),
+              owned: true,
+              installed: false,
+              hidden: false,
+              snapshot: '',
+              metadata: const {},
+            );
+        final subtitle = job.shelfSubtitle(context.t);
+        if (!_matchesQuery(entry.title, subtitle, query)) continue;
+        ImageProvider? image;
+        if (isAdmin && online && server != null && entry.coverUrl != null) {
+          final uri = Uri.tryParse(entry.coverUrl!);
+          if (uri != null) {
+            image = server.artwork.image(
+              uri,
+              cacheKey: entry.snapshot.isNotEmpty ? entry.snapshot : job.id,
+            );
+          }
+        }
+        items.add(
+          _ShelfDisplayItem(
+            entry: entry,
+            subtitle: subtitle,
+            image: image,
+            isDownloading: true,
+            downloadProgress: job.state == 'queued'
+                ? 0
+                : job.importing
+                ? null
+                : job.effectiveProgress,
+            isCancelling: job.state == 'cancelling',
+          ),
+        );
+      }
+    }
 
     final localById = <int, LocalGame>{
       for (final game in _localGames) game.id: game,
@@ -311,7 +400,10 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                     prefs,
                     online: online,
                     proxyOrigin: server.webOrigin,
-                    resolveRemote: (url) => server.artwork.image(url),
+                    resolveRemote: (url) => server.artwork.image(
+                      url,
+                      cacheKey: novelCoverCacheKey(novel),
+                    ),
                     small: grid,
                   ),
             novel: novel,
@@ -338,7 +430,11 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 entry.accountId != defaultStoreAccountId
             ? ' · ${accountLabels[entry.accountId] ?? entry.accountId}'
             : '';
-        final subtitle = entry.hidden
+        final activeJob =
+            activeStoreJobs['${entry.storeId}:${entry.accountId}:${entry.productId}'];
+        final subtitle = activeJob != null
+            ? activeJob.shelfSubtitle(context.t)
+            : entry.hidden
             ? '${context.t.hidden} · $storeLabel'
             : '$storeLabel$accountSuffix';
         if (!_matchesQuery(entry.title, subtitle, query)) continue;
@@ -349,8 +445,6 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             image = server.artwork.image(uri, cacheKey: entry.snapshot);
           }
         }
-        final activeJob =
-            activeStoreJobs['${entry.storeId}:${entry.accountId}:${entry.productId}'];
         items.add(
           _ShelfDisplayItem(
             entry: entry,
@@ -361,7 +455,10 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                 ? null
                 : activeJob.state == 'queued'
                 ? 0
+                : activeJob.importing
+                ? null
                 : activeJob.effectiveProgress,
+            isCancelling: activeJob?.state == 'cancelling',
           ),
         );
       }
@@ -421,7 +518,10 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
 
     final libraryAsync = hasServer ? ref.watch(libraryProvider) : null;
     final catalog = libraryAsync?.asData?.value;
-    final storesState = hasServer && isAdmin && source is StoreSource
+    final storesState =
+        hasServer &&
+            isAdmin &&
+            (source is StoreSource || ref.read(storesControllerProvider.exists))
         ? ref.watch(storesControllerProvider)
         : null;
     final linkedStore = source is StoreSource
@@ -433,7 +533,12 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
         ? storesState?.catalogFor(source.storeId)
         : null;
     final activeStoreJobs = <String, AdminJob>{};
-    if (source is StoreSource && hasServer && isAdmin && online) {
+    if (hasServer &&
+        isAdmin &&
+        online &&
+        (source is AllGamesSource ||
+            source is ServerSource ||
+            source is StoreSource)) {
       final overview = ref.watch(adminOverviewProvider).asData?.value;
       if (overview != null) {
         for (final job in overview.jobs) {
@@ -441,7 +546,10 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             continue;
           }
           final account = job.account ?? defaultStoreAccountId;
-          activeStoreJobs['${job.store}:$account:${job.productId}'] = job;
+          activeStoreJobs.putIfAbsent(
+            '${job.store}:$account:${job.productId}',
+            () => job,
+          );
         }
       }
     }
@@ -456,6 +564,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
     final items = _composeItems(
       source: source,
       serverNovels: catalog?.novels ?? const [],
+      storesState: storesState,
       storeSlice: storeSlice,
       linkedStore: linkedStore,
       prefs: prefs,
@@ -489,6 +598,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
             DetailsView(novel: item.novel!),
       StoreShelfEntry() => DetailsView.store(
         entry: item.entry as StoreShelfEntry,
+        detailsBuilder: widget.detailsBuilder,
       ),
     };
 
@@ -865,6 +975,7 @@ final class _ShelfDisplayItem {
     this.localGame,
     this.isDownloading = false,
     this.downloadProgress,
+    this.isCancelling = false,
   });
 
   final ShelfEntry entry;
@@ -874,6 +985,7 @@ final class _ShelfDisplayItem {
   final LocalGame? localGame;
   final bool isDownloading;
   final double? downloadProgress;
+  final bool isCancelling;
 }
 
 class _ShelfCard extends StatefulWidget {
@@ -901,7 +1013,11 @@ class _ShelfCardState extends State<_ShelfCard> {
     final colors = AppColors.of(context);
     final item = widget.item;
     final entry = item.entry;
-    final dotColor = entry.isInstalled ? colors.statusReady : colors.muted;
+    final dotColor = item.isDownloading
+        ? (item.isCancelling ? colors.statusWarning : colors.ink)
+        : entry.isInstalled
+        ? colors.statusReady
+        : colors.muted;
 
     return InkWell(
       focusNode: widget.focusNode,

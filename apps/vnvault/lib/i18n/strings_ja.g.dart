@@ -304,6 +304,7 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get downloadPhaseDownloading => 'ダウンロード中';
 	@override String get downloadPhasePacking => 'アーカイブ作成中';
 	@override String get downloadPhaseVerifying => '検証中';
+	@override String get downloadPhaseImporting => 'インポート中';
 	@override String get downloadPhaseCancelling => 'キャンセル中';
 	@override String downloadPartProgress({required Object part, required Object parts}) => 'パート ${part}/${parts}';
 	@override String downloadBytesProgress({required Object downloaded, required Object total}) => '${downloaded} / ${total}';
@@ -833,6 +834,7 @@ extension on TranslationsJa {
 			'downloadPhaseDownloading' => 'ダウンロード中',
 			'downloadPhasePacking' => 'アーカイブ作成中',
 			'downloadPhaseVerifying' => '検証中',
+			'downloadPhaseImporting' => 'インポート中',
 			'downloadPhaseCancelling' => 'キャンセル中',
 			'downloadPartProgress' => ({required Object part, required Object parts}) => 'パート ${part}/${parts}',
 			'downloadBytesProgress' => ({required Object downloaded, required Object total}) => '${downloaded} / ${total}',
@@ -1082,9 +1084,9 @@ extension on TranslationsJa {
 			'saveKey' => 'キーを保存',
 			'keyNameLabel' => '端末または連携名',
 			'keySecretHelp' => 'この認証情報は安全に保管してください。ウィンドウを閉じると再表示できません。',
-			'copyToClipboard' => 'クリップボードにコピー',
 			_ => null,
 		} ?? switch (path) {
+			'copyToClipboard' => 'クリップボードにコピー',
 			'copied' => 'コピーしました',
 			'permRead' => 'タイトル閲覧',
 			'permDownload' => 'ファイルダウンロード',

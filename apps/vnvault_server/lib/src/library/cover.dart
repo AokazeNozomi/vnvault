@@ -195,19 +195,26 @@ Future<CoverFields?> readHero(
   standardOnly: standardOnly,
 );
 
+const storeCoverKey = 'storeCover';
+
 /// Only this server-side review can supply these reserved fields. Extension
-/// payloads cannot overwrite a manual cover/hero or revive a removed one.
+/// payloads cannot overwrite a manual cover/hero/storeCover or revive a removed one.
 String combineCover(
   String payload,
   CoverFields? cover, {
   CoverFields? hero,
+  CoverFields? storeCover,
 }) {
-  if (cover == null && hero == null && payload == '{}') return payload;
+  if (cover == null && hero == null && storeCover == null && payload == '{}') {
+    return payload;
+  }
   final details = jsonDecode(payload) as CoverFields;
   details.remove(ArtworkSlot.cover.reviewedKey);
   details.remove(ArtworkSlot.hero.reviewedKey);
+  details.remove(storeCoverKey);
   if (cover != null) details[ArtworkSlot.cover.reviewedKey] = cover;
   if (hero != null) details[ArtworkSlot.hero.reviewedKey] = hero;
+  if (storeCover != null) details[storeCoverKey] = storeCover;
   return jsonEncode(details);
 }
 
