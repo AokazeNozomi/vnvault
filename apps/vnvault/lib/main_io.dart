@@ -176,6 +176,7 @@ class _VNVaultState extends State<VNVault> {
           ),
           LocalOnlyScreen() => ProviderScope(
             key: const ValueKey('local-workspace-scope'),
+            retry: (_, _) => null,
             overrides: [
               hasServerConnectionProvider.overrideWithValue(false),
               isAdminProvider.overrideWithValue(false),
@@ -213,6 +214,7 @@ class _VNVaultState extends State<VNVault> {
             final isPrivate = session.connection.private;
             return ProviderScope(
               key: ObjectKey(session.connection),
+              retry: (_, _) => null,
               overrides: [
                 hasServerConnectionProvider.overrideWithValue(true),
                 isPrivateVaultProvider.overrideWithValue(isPrivate),

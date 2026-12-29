@@ -234,7 +234,7 @@ void main() {
       final atHash = base64Url
           .encode(sha256.convert(utf8.encode(accessToken)).bytes.sublist(0, 16))
           .replaceAll('=', '');
-      ({String owner, Set<String> groups}) check(
+      ({String owner, Set<String> groups, String? displayName}) check(
         Map<String, Object?> changes,
       ) => validateClaims(
         {...signed, ...changes},
@@ -574,7 +574,15 @@ void main() {
     );
     final ecKey = JsonWebKey.generate('ES256');
 
-    Future<({String owner, Set<String> groups, String? returnQuery})> runCase({
+    Future<
+      ({
+        String owner,
+        Set<String> groups,
+        String? displayName,
+        String? returnQuery,
+      })
+    >
+    runCase({
       required String headerAlg,
       required JsonWebKey signingKey,
       required Map<String, dynamic> jwk,
@@ -851,6 +859,139 @@ void main() {
       'extra': ['ignored'],
     });
     expect(droppedInvalid, 'pair=1');
+  });
+
+  test('validateClaims extracts displayName and Oidc.complete falls back to userinfo when displayName missing', () async {
+    const issuer = 'https://issuer.example';
+    Map<String, dynamic> base(Map<String, Object?> extra) => {
+      'iss': issuer,
+      'sub': 'subject-1',
+      'aud': 'client',
+      'nonce': 'n1',
+      'iat': 900,
+      'exp': 1100,
+      ...extra,
+    };
+    expect(
+      validateClaims(
+        base({
+          'preferred_username': '  alice\r\n ',
+          'name': 'Alice Example',
+          'email': 'alice@example.org',
+        }),
+        issuer: issuer,
+        client: 'client',
+        nonce: 'n1',
+        accessToken: null,
+        now: 1000,
+      ).displayName,
+      'alice',
+    );
+    expect(
+      validateClaims(
+        base({'name': 'Alice Example', 'email': 'alice@example.org'}),
+        issuer: issuer,
+        client: 'client',
+        nonce: 'n1',
+        accessToken: null,
+        now: 1000,
+      ).displayName,
+      'Alice Example',
+    );
+    expect(
+      validateClaims(
+        base({'email': 'a' * 80}),
+        issuer: issuer,
+        client: 'client',
+        nonce: 'n1',
+        accessToken: null,
+        now: 1000,
+      ).displayName,
+      'a' * 64,
+    );
+    expect(
+      validateClaims(
+        base({}),
+        issuer: issuer,
+        client: 'client',
+        nonce: 'n1',
+        accessToken: null,
+        now: 1000,
+      ).displayName,
+      isNull,
+    );
+
+    String b64u(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
+    String jsonB64u(Object value) => b64u(utf8.encode(jsonEncode(value)));
+    final rsaBase = JsonWebKey.generate('RS256');
+    final rsaKey = JsonWebKey.fromJson(
+      Map<String, dynamic>.from(rsaBase.toJson())..remove('alg'),
+    );
+    final jwk = {
+      'kid': 'k1',
+      'kty': 'RSA',
+      'use': 'sig',
+      'alg': 'RS256',
+      'key_ops': ['verify'],
+      'n': rsaKey['n'],
+      'e': rsaKey['e'],
+    };
+    final stateStore = _MemoryOidcStateStore();
+    var userInfoCalls = 0;
+    late String savedNonce;
+    final oidc = Oidc(
+      const {
+        'OIDC_ISSUER': issuer,
+        'OIDC_CLIENT_ID': 'fixture',
+        'OIDC_CLIENT_SECRET': 'secret',
+      },
+      Uri.parse('https://books.example'),
+      fetchJson: (url, {form, bearer}) async {
+        switch (url.path) {
+          case '/.well-known/openid-configuration':
+            return {
+              'issuer': issuer,
+              'authorization_endpoint': '$issuer/authorize',
+              'token_endpoint': '$issuer/token',
+              'jwks_uri': '$issuer/jwks',
+              'userinfo_endpoint': '$issuer/userinfo',
+            };
+          case '/jwks':
+            return {'keys': [jwk]};
+          case '/token':
+            final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+            final header = jsonB64u({'kid': 'k1', 'alg': 'RS256'});
+            final payload = jsonB64u({
+              'iss': issuer,
+              'sub': 'user-1',
+              'aud': 'fixture',
+              'iat': now,
+              'exp': now + 300,
+              'nonce': savedNonce,
+              'groups': ['admins'],
+            });
+            final body = '$header.$payload';
+            final sig = b64u(
+              rsaKey.sign(ascii.encode(body), algorithm: 'RS256'),
+            );
+            return {'id_token': '$body.$sig', 'access_token': 'tok-123'};
+          case '/userinfo':
+            userInfoCalls++;
+            return {'sub': 'user-1', 'preferred_username': 'boolean'};
+          default:
+            throw StateError('Unexpected URL: $url');
+        }
+      },
+    );
+    final authUri = await oidc.start(stateStore, 'bind-1');
+    savedNonce = authUri.queryParameters['nonce']!;
+    final result = await oidc.complete(stateStore, 'bind-1', {
+      'state': [authUri.queryParameters['state']!],
+      'code': ['code-1'],
+    });
+    expect(userInfoCalls, 1);
+    expect(result.groups, {'admins'});
+    expect(result.displayName, 'boolean');
   });
 }
 

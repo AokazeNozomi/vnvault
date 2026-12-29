@@ -3,6 +3,32 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+/// Formats a human-readable user label while ensuring raw `oidc:<hash>` IDs
+/// are never shown directly in the UI.
+String? formatUserDisplayLabel({
+  String? displayName,
+  String? user,
+  String? providerName,
+}) {
+  final trimmedName = displayName?.trim();
+  if (trimmedName != null && trimmedName.isNotEmpty) return trimmedName;
+  final raw = user?.trim();
+  if (raw == null || raw.isEmpty) return null;
+  if (raw.startsWith('local:')) {
+    final name = raw.substring(6).trim();
+    return name.isNotEmpty ? name : null;
+  }
+  if (raw.startsWith('external:')) {
+    final name = raw.substring(9).trim();
+    return name.isNotEmpty ? name : null;
+  }
+  if (raw.startsWith('oidc:')) {
+    final provider = providerName?.trim();
+    return provider != null && provider.isNotEmpty ? provider : 'SSO';
+  }
+  return raw;
+}
+
 /// Server authentication status and caller capabilities.
 class AuthStatus {
   const AuthStatus({
@@ -14,6 +40,7 @@ class AuthStatus {
     this.authenticated = false,
     this.admin = false,
     this.user,
+    this.displayName,
     this.scopes = const [],
     this.autoLogin = false,
     this.standardOnly = false,
@@ -35,6 +62,9 @@ class AuthStatus {
         : defaultAuthenticated,
     admin: json['admin'] == true,
     user: json['user'] is String ? json['user'] as String : null,
+    displayName: json['displayName'] is String
+        ? json['displayName'] as String
+        : null,
     scopes: json['scopes'] is List
         ? (json['scopes'] as List).whereType<String>().toList()
         : const [],
@@ -50,9 +80,16 @@ class AuthStatus {
   final bool authenticated;
   final bool admin;
   final String? user;
+  final String? displayName;
   final List<String> scopes;
   final bool autoLogin;
   final bool standardOnly;
+
+  String? get userDisplayLabel => formatUserDisplayLabel(
+    displayName: displayName,
+    user: user,
+    providerName: providerName,
+  );
 }
 
 /// Active native device-pairing or forward-auth handoff attempt.
@@ -92,6 +129,7 @@ class AuthApiKey {
     required this.id,
     required this.name,
     this.owner,
+    this.displayName,
     required this.scopes,
     required this.activePolicy,
     this.createdAt,
@@ -101,6 +139,9 @@ class AuthApiKey {
     id: json['id'] is String ? json['id'] as String : '',
     name: json['name'] is String ? json['name'] as String : '',
     owner: json['owner'] is String ? json['owner'] as String : null,
+    displayName: json['displayName'] is String
+        ? json['displayName'] as String
+        : null,
     scopes: json['scopes'] is List
         ? (json['scopes'] as List).whereType<String>().toList()
         : const [],
@@ -113,9 +154,13 @@ class AuthApiKey {
   final String id;
   final String name;
   final String? owner;
+  final String? displayName;
   final List<String> scopes;
   final bool activePolicy;
   final DateTime? createdAt;
+
+  String? get ownerDisplayLabel =>
+      formatUserDisplayLabel(displayName: displayName, user: owner);
 }
 
 /// Generates a 43-character unpadded base64url PKCE code verifier.

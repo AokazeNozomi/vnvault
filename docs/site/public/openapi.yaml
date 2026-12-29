@@ -39,6 +39,7 @@ paths:
                   authenticated: { type: boolean }
                   admin: { type: boolean }
                   user: { type: string, nullable: true }
+                  displayName: { type: string, nullable: true }
                   scopes: { type: array, items: { type: string } }
                   autoLogin: { type: boolean }
   /auth/oidc/login:
@@ -129,7 +130,12 @@ paths:
               schema:
                 type: object
                 properties:
-                  keys: { type: array, items: { type: object } }
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        displayName: { type: string, nullable: true }
         default: { $ref: '#/components/responses/Rejected' }
     post:
       summary: Issue a scoped key as an administrator
@@ -234,6 +240,7 @@ paths:
                   token: { type: string }
                   id: { type: string }
                   user: { type: string }
+                  displayName: { type: string, nullable: true }
                   admin: { type: boolean }
                   scopes: { type: array, items: { type: string } }
         '202':
@@ -281,6 +288,7 @@ paths:
                   token: { type: string }
                   id: { type: string }
                   user: { type: string }
+                  displayName: { type: string, nullable: true }
                   admin: { type: boolean }
                   scopes: { type: array, items: { type: string } }
         default: { $ref: '#/components/responses/Rejected' }

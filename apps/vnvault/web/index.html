@@ -3,7 +3,7 @@
   <head>
     <base href="$FLUTTER_BASE_HREF">
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="description" content="VNVault library and launcher.">
     <meta name="referrer" content="same-origin">
     <meta name="robots" content="noindex,nofollow">
@@ -13,8 +13,18 @@
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="manifest" href="manifest.json">
     <title>VNVault</title>
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: #0B0B0D;
+      }
+    </style>
   </head>
-  <body style="margin:0;background:#0B0B0D">
+  <body>
     <noscript>Enable JavaScript to open VNVault.</noscript>
     <script src="flutter_bootstrap.js" async></script>
   </body>

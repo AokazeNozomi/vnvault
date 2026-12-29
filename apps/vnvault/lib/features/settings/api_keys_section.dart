@@ -137,8 +137,9 @@ class _ApiKeysSectionState extends ConsumerState<ApiKeysSection> {
                       for (final scope in key.scopes) StatusBadge(scope),
                     ],
                     subtitle: [
-                      if (key.owner != null && key.owner!.isNotEmpty)
-                        key.owner!,
+                      if (key.ownerDisplayLabel != null &&
+                          key.ownerDisplayLabel!.isNotEmpty)
+                        key.ownerDisplayLabel!,
                       if (key.createdAt != null)
                         localTime(key.createdAt!.toIso8601String()),
                     ].where((part) => part.isNotEmpty).join(' · '),

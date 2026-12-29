@@ -6,6 +6,7 @@ import 'package:vnvault_client/vnvault_client.dart';
 import '../../core/origins.dart';
 import '../../core/preferences.dart';
 import 'artwork_client.dart';
+import 'web_rpc_transport.dart';
 
 final connectionProvider = Provider<LibraryConnection>(
   (ref) => throw StateError('No server selected'),
@@ -25,9 +26,15 @@ class LibraryConnection {
   LibraryConnection.web({
     required Uri origin,
     this.preferences = const Preferences(),
+    void Function()? onUnauthorized,
   }) : origin = parseServerOrigin(origin.toString()),
        client = Client(
          parseServerOrigin(origin.toString()).resolve('api/rpc/').toString(),
+         httpClientOverride: WebRpcTransport(
+           origin: parseServerOrigin(origin.toString()),
+           onUnauthorized: onUnauthorized,
+         ),
+         connectionTimeout: const Duration(minutes: 10),
        ),
        artwork = ArtworkClient(serverOrigin: origin);
 
@@ -54,5 +61,7 @@ class LibraryConnection {
   }
 }
 
-LibraryConnection createWebLibraryConnection(Uri origin) =>
-    LibraryConnection.web(origin: origin);
+LibraryConnection createWebLibraryConnection(
+  Uri origin, {
+  void Function()? onUnauthorized,
+}) => LibraryConnection.web(origin: origin, onUnauthorized: onUnauthorized);

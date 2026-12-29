@@ -9,6 +9,7 @@ import 'core/preferences.dart';
 import 'core/session_providers.dart';
 import 'core/theme.dart';
 import 'core/web_navigation.dart';
+import 'core/web_scroll_behavior.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/web_sign_in_view.dart';
 import 'features/connections/connection_controller.dart';
@@ -57,7 +58,10 @@ class _VNVaultState extends State<VNVault> {
   void _onAuthChanged() {
     final state = _auth.state;
     if (state.isConnected && state.origin != null && _connection == null) {
-      _connection = createWebLibraryConnection(state.origin!);
+      _connection = createWebLibraryConnection(
+        state.origin!,
+        onUnauthorized: () => unawaited(_auth.refreshStatus()),
+      );
       _database = LibraryDatabase.memory();
       _jobs = WorkDatabase.memory();
       _runtime = GameRuntime();
@@ -94,6 +98,7 @@ class _VNVaultState extends State<VNVault> {
   }) => MaterialApp(
     title: 'VNVault',
     debugShowCheckedModeBanner: false,
+    scrollBehavior: const WebScrollBehavior(),
     locale: TranslationProvider.of(context).flutterLocale,
     supportedLocales: AppLocaleUtils.supportedLocales,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -105,7 +110,7 @@ class _VNVaultState extends State<VNVault> {
       final themed = AppBackdropScope(
         child: GlassTheme(
           data: GlassThemeData(accentColor: colors.primaryBg),
-          child: child!,
+          child: WebBottomEdgeScrollGuard(child: child!),
         ),
       );
       if (!watchSolid) return themed;
@@ -151,6 +156,7 @@ class _VNVaultState extends State<VNVault> {
 
     return ProviderScope(
       key: ObjectKey(connection),
+      retry: (_, _) => null,
       overrides: [
         hasServerConnectionProvider.overrideWithValue(true),
         isAdminProvider.overrideWithValue(state.isAdmin),

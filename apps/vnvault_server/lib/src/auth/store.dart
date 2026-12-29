@@ -82,6 +82,15 @@ Future<String> _password(String password, String salt) async {
 
 typedef AuthRow = Map<String, dynamic>;
 
+final _displayNameControlChars = RegExp(r'[\x00-\x1f\x7f]');
+
+String? _sanitizeDisplayName(String? raw) {
+  if (raw == null) return null;
+  final cleaned = raw.replaceAll(_displayNameControlChars, '').trim();
+  if (cleaned.isEmpty) return null;
+  return cleaned.length > 64 ? cleaned.substring(0, 64) : cleaned;
+}
+
 class AuthStore implements OidcStateStore, DevicePairingStore {
   AuthStore(this.session, this.policyId);
   final Session session;
@@ -108,8 +117,9 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
     );
     await query('''CREATE TABLE IF NOT EXISTS vv_access(
       token_hash text PRIMARY KEY, id text UNIQUE NOT NULL, owner text NOT NULL,
-      mode text NOT NULL, label text NOT NULL, scopes text NOT NULL,
+      display_name text, mode text NOT NULL, label text NOT NULL, scopes text NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now(), expires timestamptz)''');
+    await query('ALTER TABLE vv_access ADD COLUMN IF NOT EXISTS display_name text');
     await query('''CREATE TABLE IF NOT EXISTS vv_signin(
       state_hash text PRIMARY KEY, binding_hash text NOT NULL, nonce text NOT NULL,
       verifier text NOT NULL, return_query text, expires timestamptz NOT NULL)''');
@@ -123,6 +133,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
       status text NOT NULL CHECK(status IN ('pending','approved','denied')),
       policy_id text NOT NULL DEFAULT '',
       approved_owner text,
+      approved_display_name text,
       approved_scopes text,
       approved_mode text,
       approved_session_id text,
@@ -130,6 +141,9 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
       created_at timestamptz NOT NULL DEFAULT now())''');
     await query(
       "ALTER TABLE vv_device_pairing ADD COLUMN IF NOT EXISTS policy_id text NOT NULL DEFAULT ''",
+    );
+    await query(
+      'ALTER TABLE vv_device_pairing ADD COLUMN IF NOT EXISTS approved_display_name text',
     );
     await query('DELETE FROM vv_signin WHERE expires<=now()');
     await query('DELETE FROM vv_access WHERE expires<=now()');
@@ -240,6 +254,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
     String mode,
     Set<String> scopes, {
     String? name,
+    String? displayName,
     String? verifiedHash,
     String? parentSession,
     bool skipParentSession = false,
@@ -247,6 +262,13 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
   }) async {
     final id = randomBase64UrlToken();
     final token = randomBase64UrlToken();
+    final resolvedDisplayName =
+        _sanitizeDisplayName(displayName) ??
+        (owner.startsWith('local:')
+            ? _sanitizeDisplayName(owner.substring(6))
+            : owner.startsWith('external:')
+            ? _sanitizeDisplayName(owner.substring(9))
+            : null);
     if (transaction == null) {
       await query('DELETE FROM vv_access WHERE expires<=now()');
     } else {
@@ -281,13 +303,14 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
         if (active.isEmpty) throw const AuthReject(401);
       }
       await query(
-        '''INSERT INTO vv_access(token_hash,id,owner,mode,label,scopes,expires)
-      VALUES(@hash,@id,@owner,@mode,@label,@scopes,
+        '''INSERT INTO vv_access(token_hash,id,owner,display_name,mode,label,scopes,expires)
+      VALUES(@hash,@id,@owner,@displayName,@mode,@label,@scopes,
         CASE WHEN @browser THEN now()+interval '12 hours' ELSE NULL END)''',
         {
           'hash': authDigest(token).toString(),
           'id': id,
           'owner': owner,
+          'displayName': resolvedDisplayName,
           'mode': policyId,
           'label': name ?? '',
           'scopes': scopes.join(','),
@@ -336,11 +359,30 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
     }
   }
 
+  Future<String?> displayNameFor(AuthenticationInfo identity) async {
+    final owner = identity.userIdentifier;
+    if (owner.startsWith('local:')) {
+      return _sanitizeDisplayName(owner.substring(6));
+    }
+    if (owner.startsWith('external:')) {
+      return _sanitizeDisplayName(owner.substring(9));
+    }
+    final authId = identity.authId;
+    if (const {'environment', 'host', 'proxy'}.contains(authId)) {
+      return null;
+    }
+    final row = (await query(
+      'SELECT display_name FROM vv_access WHERE id=@id',
+      {'id': authId},
+    )).firstOrNull;
+    return _sanitizeDisplayName(row?['display_name'] as String?);
+  }
+
   // An active administrator can remove abandoned keys, including credentials
   // from inactive configurations that might otherwise revive after rollback.
   Future<List<AuthRow>> keys() async {
     final rows = await query(
-      '''SELECT id,owner,mode,label,created_at,scopes FROM vv_access
+      '''SELECT id,owner,display_name,mode,label,created_at,scopes FROM vv_access
       WHERE expires IS NULL ORDER BY created_at''',
     );
     return [
@@ -349,6 +391,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
           'id': row['id'],
           'name': row['label'],
           'owner': row['owner'],
+          'displayName': row['display_name'],
           'active': row['mode'] == policyId,
           'scopes': (row['scopes'] as String).split(','),
           'createdAt': (row['created_at'] as DateTime)
@@ -384,6 +427,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
     required String status,
     required int ttlSeconds,
     String? approvedOwner,
+    String? approvedDisplayName,
     Set<String>? approvedScopes,
     String? approvedMode,
     String? approvedSessionId,
@@ -411,12 +455,12 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
       final rows = await query(
         '''INSERT INTO vv_device_pairing(
           device_code_hash,user_code,code_challenge,device_name,handoff,status,
-          policy_id,approved_owner,approved_scopes,approved_mode,
-          approved_session_id,expires)
+          policy_id,approved_owner,approved_display_name,approved_scopes,
+          approved_mode,approved_session_id,expires)
         VALUES(
           @deviceCodeHash,@userCode,@codeChallenge,@deviceName,@handoff,@status,
-          @policyId,@approvedOwner,@approvedScopes,@approvedMode,
-          @approvedSessionId,now()+make_interval(secs => @ttl))
+          @policyId,@approvedOwner,@approvedDisplayName,@approvedScopes,
+          @approvedMode,@approvedSessionId,now()+make_interval(secs => @ttl))
         ON CONFLICT(user_code) DO NOTHING
         RETURNING device_code_hash''',
         {
@@ -428,6 +472,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
           'status': status,
           'policyId': policyId,
           'approvedOwner': approvedOwner,
+          'approvedDisplayName': _sanitizeDisplayName(approvedDisplayName),
           'approvedScopes': approvedScopes?.join(','),
           'approvedMode': approvedMode,
           'approvedSessionId': approvedSessionId,
@@ -444,6 +489,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
     required String userCode,
     required bool approve,
     required String owner,
+    String? displayName,
     required Set<String> scopes,
     required String mode,
     String? sessionId,
@@ -452,6 +498,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
       '''UPDATE vv_device_pairing
       SET status=@status,
           approved_owner=@owner,
+          approved_display_name=@displayName,
           approved_scopes=@scopes,
           approved_mode=@mode,
           approved_session_id=@sessionId
@@ -464,6 +511,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
       {
         'status': approve ? 'approved' : 'denied',
         'owner': approve ? owner : null,
+        'displayName': approve ? _sanitizeDisplayName(displayName) : null,
         'scopes': approve ? scopes.join(',') : null,
         'mode': approve ? mode : null,
         'sessionId': approve ? sessionId : null,
@@ -524,12 +572,15 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
         '''DELETE FROM vv_device_pairing
         WHERE device_code_hash=@pk AND policy_id=@policyId
           AND status='approved' AND expires>now()
-        RETURNING device_name,approved_owner,approved_scopes,approved_mode,approved_session_id''',
+        RETURNING device_name,approved_owner,approved_display_name,approved_scopes,approved_mode,approved_session_id''',
         {'pk': pk, 'policyId': policyId},
         transaction,
       )).firstOrNull;
       if (deleted == null) throw const AuthReject(404);
       final approvedOwner = deleted['approved_owner'] as String?;
+      final approvedDisplayName = _sanitizeDisplayName(
+        deleted['approved_display_name'] as String?,
+      );
       final approvedScopesRaw = deleted['approved_scopes'] as String?;
       final approvedMode = deleted['approved_mode'] as String?;
       final approvedSessionId = deleted['approved_session_id'] as String?;
@@ -551,6 +602,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
         currentMode,
         scopes,
         name: deleted['device_name'] as String,
+        displayName: approvedDisplayName,
         parentSession: approvedMode == 'external' ? null : approvedSessionId,
         transaction: transaction,
       );
@@ -560,6 +612,7 @@ class AuthStore implements OidcStateStore, DevicePairingStore {
           'token': issued.token,
           'id': issued.id,
           'user': approvedOwner,
+          'displayName': ?approvedDisplayName,
           'admin': scopes.contains('admin'),
           'scopes': scopes.toList(),
         },

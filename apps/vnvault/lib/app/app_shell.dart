@@ -260,7 +260,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                       hasServer: hasServer,
                       isAdmin: isAdmin,
                       connection: connection,
-                      userLabel: auth?.state.capabilities?.user,
+                      userLabel: auth?.state.capabilities?.userDisplayLabel,
                       stores: linkedStores,
                       queueLength: queueLength,
                       onSelectSource: _selectSource,

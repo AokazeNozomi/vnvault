@@ -177,8 +177,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   Text(
                     [
                       server.online ? s.connected : s.offline,
-                      if (caps?.user != null && caps!.user!.isNotEmpty)
-                        caps.user!,
+                      if (caps?.userDisplayLabel != null &&
+                          caps!.userDisplayLabel!.isNotEmpty)
+                        caps.userDisplayLabel!,
                     ].join(' · '),
                   ),
                   StatusBadge(

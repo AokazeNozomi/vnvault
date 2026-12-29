@@ -22,6 +22,7 @@ class _FakePairingRow {
     required this.policyId,
     required this.expires,
     this.approvedOwner,
+    this.approvedDisplayName,
     this.approvedScopes,
     this.approvedMode,
     this.approvedSessionId,
@@ -36,6 +37,7 @@ class _FakePairingRow {
   String status;
   DateTime expires;
   String? approvedOwner;
+  String? approvedDisplayName;
   Set<String>? approvedScopes;
   String? approvedMode;
   String? approvedSessionId;
@@ -60,6 +62,7 @@ class _InMemoryPairingStore implements DevicePairingStore {
     required String status,
     required int ttlSeconds,
     String? approvedOwner,
+    String? approvedDisplayName,
     Set<String>? approvedScopes,
     String? approvedMode,
     String? approvedSessionId,
@@ -83,6 +86,7 @@ class _InMemoryPairingStore implements DevicePairingStore {
       policyId: policyId,
       expires: now.add(Duration(seconds: ttlSeconds)),
       approvedOwner: approvedOwner,
+      approvedDisplayName: approvedDisplayName,
       approvedScopes: approvedScopes,
       approvedMode: approvedMode,
       approvedSessionId: approvedSessionId,
@@ -95,6 +99,7 @@ class _InMemoryPairingStore implements DevicePairingStore {
     required String userCode,
     required bool approve,
     required String owner,
+    String? displayName,
     required Set<String> scopes,
     required String mode,
     String? sessionId,
@@ -107,6 +112,7 @@ class _InMemoryPairingStore implements DevicePairingStore {
           row.expires.isAfter(now)) {
         row.status = approve ? 'approved' : 'denied';
         row.approvedOwner = approve ? owner : null;
+        row.approvedDisplayName = approve ? displayName : null;
         row.approvedScopes = approve ? scopes : null;
         row.approvedMode = approve ? mode : null;
         row.approvedSessionId = approve ? sessionId : null;
@@ -159,6 +165,8 @@ class _InMemoryPairingStore implements DevicePairingStore {
       'token': 'minted-token-${found.userCode}',
       'id': 'minted-id',
       'user': approvedOwner,
+      if (found.approvedDisplayName != null)
+        'displayName': found.approvedDisplayName,
       'admin': scopes.contains('admin'),
       'scopes': scopes.toList(),
     };
@@ -594,5 +602,51 @@ void main() {
       ),
       throwsA(isA<AuthReject>().having((e) => e.status, 'status', 429)),
     );
+  });
+
+  test('threads displayName through authorize and createHandoff into poll response', () async {
+    final store = _InMemoryPairingStore();
+    final service = DevicePairingService(store);
+    final started = await service.start(
+      deviceName: 'iPad',
+      codeChallenge: validChallenge,
+      origin: origin,
+    );
+    await service.authorize(
+      userCode: started['userCode'] as String,
+      approve: true,
+      owner: 'oidc:abc',
+      displayName: 'alice',
+      scopes: {'library.read', 'admin'},
+      mode: 'oidc',
+      sessionId: 'sess-1',
+    );
+    final polled = await service.poll(
+      deviceCode: started['deviceCode'] as String,
+      codeVerifier: validVerifier,
+      currentMode: 'oidc',
+      allowLocalFallback: false,
+    );
+    expect(polled['status'], 'approved');
+    expect(polled['user'], 'oidc:abc');
+    expect(polled['displayName'], 'alice');
+
+    final handoff = await service.createHandoff(
+      deviceName: 'Deck',
+      codeChallenge: validChallenge,
+      owner: 'oidc:abc',
+      displayName: 'alice',
+      scopes: {'library.read'},
+      mode: 'oidc',
+      sessionId: 'sess-2',
+    );
+    final handoffPolled = await service.poll(
+      pairingCode: handoff['pairingCode'] as String,
+      codeVerifier: validVerifier,
+      currentMode: 'oidc',
+      allowLocalFallback: false,
+    );
+    expect(handoffPolled['status'], 'approved');
+    expect(handoffPolled['displayName'], 'alice');
   });
 }

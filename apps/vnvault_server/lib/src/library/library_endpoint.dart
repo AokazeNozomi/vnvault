@@ -27,6 +27,9 @@ class LibraryEndpoint extends Endpoint {
         access != null && access.browserEnabled && access.allowLocalFallback
         ? await AuthStore(session, access.policyId).admin() != null
         : false;
+    final displayName = access != null && access.browserEnabled
+        ? await AuthStore(session, access.policyId).displayNameFor(auth)
+        : null;
     return jsonEncode({
       'mode': access?.mode ?? 'local',
       'providerName': access?.providerName,
@@ -34,6 +37,7 @@ class LibraryEndpoint extends Endpoint {
       'hasLocalAccount': hasLocalAccount,
       'admin': admin,
       'user': auth.userIdentifier,
+      'displayName': displayName,
       'scopes': scopes,
       'standardOnly': Extensions.instance.standardOnly,
     });

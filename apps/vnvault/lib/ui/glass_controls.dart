@@ -36,6 +36,29 @@ class _FocusableGlassShell extends StatefulWidget {
 
 class _FocusableGlassShellState extends State<_FocusableGlassShell> {
   bool _focused = false;
+  late bool _traditionalHighlight =
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_handleHighlightModeChanged);
+  }
+
+  void _handleHighlightModeChanged(FocusHighlightMode mode) {
+    final next = mode == FocusHighlightMode.traditional;
+    if (mounted && _traditionalHighlight != next) {
+      setState(() => _traditionalHighlight = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(
+      _handleHighlightModeChanged,
+    );
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => FocusableActionDetector(
@@ -57,7 +80,10 @@ class _FocusableGlassShellState extends State<_FocusableGlassShell> {
     onFocusChange: (focused) {
       if (mounted && _focused != focused) setState(() => _focused = focused);
     },
-    child: widget.builder(context, _focused && widget.interactive),
+    child: widget.builder(
+      context,
+      _focused && widget.interactive && _traditionalHighlight,
+    ),
   );
 }
 
@@ -321,8 +347,11 @@ class FocusableGlassSegmentedRow extends StatelessWidget {
 BoxDecoration _rowFocusDecoration(BuildContext context, bool focused) {
   final colors = AppColors.of(context);
   return BoxDecoration(
+    borderRadius: BorderRadius.circular(10),
     color: focused ? colors.ink.withValues(alpha: 0.08) : null,
-    border: focused ? Border.all(color: colors.ink, width: 1.5) : null,
+    border: focused
+        ? Border.all(color: colors.ink.withValues(alpha: 0.7), width: 1.5)
+        : null,
   );
 }
 

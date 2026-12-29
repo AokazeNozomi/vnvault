@@ -142,6 +142,7 @@ Future<void> main() async {
               'iat': now,
               'exp': now + 300,
               'nonce': form['code'] == 'wrong-nonce' ? 'wrong' : nonce,
+              'preferred_username': 'smoke-oidc-user',
               'groups': [if (form['code'] != 'no-group') 'operators'],
             });
             final body = '$header.$payload';
@@ -265,6 +266,10 @@ Future<void> main() async {
           'Unexpected allowLocalFallback',
         );
         _require(json['hasLocalAccount'] == false, 'Unexpected hasLocalAccount');
+        _require(
+          json['displayName'] == 'smoke-oidc-user',
+          'Unexpected displayName: ${json['displayName']}',
+        );
         Future<Map<String, dynamic>> post(
           String route,
           Map<String, Object?> data,

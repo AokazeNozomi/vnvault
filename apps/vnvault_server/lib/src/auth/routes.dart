@@ -124,7 +124,12 @@ class AuthRoutes extends Route {
             );
           }
           final trackedStore = _TrackingStateStore(store);
-          final ({String owner, Set<String> groups, String? returnQuery})
+          final ({
+            String owner,
+            Set<String> groups,
+            String? displayName,
+            String? returnQuery,
+          })
           identity;
           final Set<String> granted;
           try {
@@ -155,6 +160,7 @@ class AuthRoutes extends Route {
             identity.owner,
             access.mode,
             granted,
+            displayName: identity.displayName,
           );
           final returnQuery = identity.returnQuery;
           return _redirect(
@@ -177,6 +183,9 @@ class AuthRoutes extends Route {
         if (path == '/auth/status') {
           final hasLocalAccount =
               access.allowLocalFallback && await store.admin() != null;
+          final displayName = identity == null
+              ? null
+              : await store.displayNameFor(identity);
           return _json({
             'mode': access.mode,
             'providerName': access.providerName,
@@ -186,6 +195,7 @@ class AuthRoutes extends Route {
             'authenticated': identity != null,
             'admin': admin,
             'user': identity?.userIdentifier,
+            'displayName': displayName,
             'scopes':
                 identity?.scopes.map((s) => s.name).toList() ?? <String>[],
             'autoLogin': oidc?.autoLogin ?? false,
@@ -256,12 +266,14 @@ class AuthRoutes extends Route {
           'token': issued.token,
           'id': issued.id,
           'user': owner,
+          'displayName': name,
           'admin': true,
           'scopes': adminScopes.toList(),
         });
       }
       if (path == '/auth/device/authorize') {
         if (identity == null) return Response(401);
+        final displayName = await store.displayNameFor(identity);
         final scopes = identity.scopes
             .map((s) => s.name)
             .whereType<String>()
@@ -272,6 +284,7 @@ class AuthRoutes extends Route {
             deviceName: field('deviceName'),
             codeChallenge: field('codeChallenge'),
             owner: identity.userIdentifier,
+            displayName: displayName,
             scopes: scopes,
             mode: access.mode,
             sessionId: identity.authId,
@@ -285,6 +298,7 @@ class AuthRoutes extends Route {
           userCode: field('userCode'),
           approve: approve,
           owner: identity.userIdentifier,
+          displayName: displayName,
           scopes: scopes,
           mode: access.mode,
           sessionId: identity.authId,
@@ -382,11 +396,13 @@ class AuthRoutes extends Route {
         if (scopes.contains('host.agent') && scopes.length != 1) {
           return Response(400);
         }
+        final displayName = await store.displayNameFor(identity);
         final issued = await store.issue(
           identity.userIdentifier,
           access.mode,
           scopes.contains('admin') ? adminScopes : scopes,
           name: label,
+          displayName: displayName,
           parentSession: identity.authId,
         );
         return _json({'token': issued.token, 'id': issued.id});

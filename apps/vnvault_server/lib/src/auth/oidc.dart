@@ -140,9 +140,21 @@ bool _keyMatchesAlgorithm(Map<String, dynamic> key, String alg) {
 String _url64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 String _challenge(String text) => _url64(authDigest(text).bytes);
 
+String? _parseDisplayName(Map<String, dynamic> claims) {
+  for (final key in const ['preferred_username', 'name', 'email']) {
+    final value = claims[key];
+    if (value is! String) continue;
+    final cleaned = value.replaceAll(_controlChars, '').trim();
+    if (cleaned.isNotEmpty) {
+      return cleaned.length > 64 ? cleaned.substring(0, 64) : cleaned;
+    }
+  }
+  return null;
+}
+
 /// Validate claims only after verifying the signature against the issuer's
 /// configured keys. Exposed separately for deterministic regression tests.
-({String owner, Set<String> groups}) validateClaims(
+({String owner, Set<String> groups, String? displayName}) validateClaims(
   Map<String, dynamic> claims, {
   required String issuer,
   required String client,
@@ -192,6 +204,7 @@ String _challenge(String text) => _url64(authDigest(text).bytes);
   return (
     owner: 'oidc:${authDigest(jsonEncode([issuer, subject]))}',
     groups: groups,
+    displayName: _parseDisplayName(claims),
   );
 }
 
@@ -413,7 +426,10 @@ class Oidc {
     return JsonWebKey.fromJson(normalized);
   }
 
-  Future<({String owner, Set<String> groups, String? returnQuery})> complete(
+  Future<
+    ({String owner, Set<String> groups, String? displayName, String? returnQuery})
+  >
+  complete(
     OidcStateStore store,
     String binding,
     Map<String, List<String>> params,
@@ -481,7 +497,7 @@ class Oidc {
         algorithm: alg,
         now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
-      if (identity.groups.isEmpty &&
+      if ((identity.groups.isEmpty || identity.displayName == null) &&
           rawAccessToken != null &&
           rawAccessToken.isNotEmpty &&
           discovery['userinfo_endpoint'] != null) {
@@ -495,14 +511,21 @@ class Oidc {
           throw const AuthReject(401);
         }
         final rawGroups = userInfo['groups'];
-        final groups = rawGroups is List
+        final groups = identity.groups.isNotEmpty
+            ? identity.groups
+            : rawGroups is List
             ? rawGroups.whereType<String>().toSet()
             : <String>{};
-        identity = (owner: identity.owner, groups: groups);
+        identity = (
+          owner: identity.owner,
+          groups: groups,
+          displayName: identity.displayName ?? _parseDisplayName(userInfo),
+        );
       }
       return (
         owner: identity.owner,
         groups: identity.groups,
+        displayName: identity.displayName,
         returnQuery: returnQuery,
       );
     } on AuthReject {

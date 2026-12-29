@@ -297,7 +297,7 @@ class SessionCoordinator extends ChangeNotifier {
       return;
     }
     _lastAttemptedAuthToken = token;
-    final profile = state.capabilities?.user?.trim();
+    final profile = state.capabilities?.userDisplayLabel?.trim();
     unawaited(
       connectStandard(
         origin,

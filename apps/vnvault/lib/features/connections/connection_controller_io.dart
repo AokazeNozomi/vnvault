@@ -314,5 +314,7 @@ class LibraryConnection {
   }
 }
 
-LibraryConnection createWebLibraryConnection(Uri origin) =>
-    throw UnsupportedError('Web connection is only available on web');
+LibraryConnection createWebLibraryConnection(
+  Uri origin, {
+  void Function()? onUnauthorized,
+}) => throw UnsupportedError('Web connection is only available on web');
