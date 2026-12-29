@@ -50,12 +50,76 @@ void main() {
       await tapAndSettle(tester, find.text(t.confirm));
       expect(server.available, isTrue);
 
+      // Healthy configured store hides Replace/Disconnect until Edit mode is enabled.
+      expect(find.text(t.replaceCredential), findsNothing);
+      expect(find.text(t.disconnect), findsNothing);
+      await tapAndSettle(tester, find.byKey(const ValueKey('stores-edit-button')));
       await tapAndSettle(tester, find.text(t.disconnect));
       server.revision = 'e' * 64;
       await tapAndSettle(tester, inDialog(find.text(t.clearCredential)).last);
       expect(server.available, isTrue);
+
+      // Disconnecting the last configured store inside the SAME mounted state
+      // disarms Edit mode so reconnecting does not re-expose Disconnect automatically.
+      final mountedState = tester.state(find.byType(ConnectedStoresSection));
+      await tapAndSettle(tester, find.text(t.disconnect));
+      await tapAndSettle(tester, inDialog(find.text(t.clearCredential)).last);
+      expect(server.available, isFalse);
+      expect(find.text(t.connect), findsOneWidget);
+      expect(find.byKey(const ValueKey('stores-edit-button')), findsNothing);
+      expect(
+        identical(
+          tester.state(find.byType(ConnectedStoresSection)),
+          mountedState,
+        ),
+        isTrue,
+      );
+
+      await tapAndSettle(tester, find.text(t.connect));
+      await tester.enterText(find.byType(TextField), 'reconnected');
+      await tapAndSettle(tester, find.text(t.confirm));
+      expect(server.available, isTrue);
+      expect(
+        identical(
+          tester.state(find.byType(ConnectedStoresSection)),
+          mountedState,
+        ),
+        isTrue,
+      );
+      expect(find.text(t.disconnect), findsNothing);
+      expect(find.text(t.replaceCredential), findsNothing);
+      expect(find.byKey(const ValueKey('stores-edit-button')), findsOneWidget);
     },
   );
+
+  testWidgets('invalid store credential shows Replace in view mode without exposing Disconnect', (
+    tester,
+  ) async {
+    final server = ConsoleHarness()
+      ..extraExtensions.add({
+        'id': 'store-gog',
+        'name': 'GOG',
+        'version': '1.2.1',
+        'repository': 'bundled',
+        'approval': 'a' * 64,
+        'revision': 'd' * 64,
+        'authHost': 'www.gog.com',
+        'authMode': 'oauthCode',
+        'oauthAvailable': true,
+        'configured': true,
+        'credentialInvalid': true,
+        'enabled': true,
+        'kind': 'store',
+      });
+    await server.pump(
+      tester,
+      const SingleChildScrollView(child: ConnectedStoresSection()),
+    );
+    expect(find.text(t.replaceCredential), findsOneWidget);
+    expect(find.text(t.disconnect), findsNothing);
+    await tapAndSettle(tester, find.byKey(const ValueKey('stores-edit-button')));
+    expect(find.text(t.disconnect), findsOneWidget);
+  });
 
   testWidgets(
     'Steam dialog validates inputs, saves legacy or JSON creds, and shows readiness hints',
@@ -70,6 +134,7 @@ void main() {
       );
       expect(find.textContaining(t.steamDepotUnavailable), findsOneWidget);
 
+      await tapAndSettle(tester, find.byKey(const ValueKey('stores-edit-button')));
       await tapAndSettle(tester, find.text(t.replaceCredential));
       await tester.enterText(
         inDialog(find.byKey(const ValueKey('steam-id'))),
@@ -155,6 +220,7 @@ void main() {
       expect(find.text('JP Alt (jp)'), findsOneWidget);
 
       // Edit keeping saved SteamID64 + API key while adding private App ID.
+      await tapAndSettle(tester, find.byKey(const ValueKey('stores-edit-button')));
       await tapAndSettle(tester, find.text(t.replaceCredential));
       expect(find.textContaining('/data/steam/accounts/jp'), findsOneWidget);
       await tester.enterText(
@@ -174,8 +240,9 @@ void main() {
         'privateAppIds': ['1001', '2002'],
       });
 
-      // Re-adding unoccupied 'default' succeeds.
-      await tapAndSettle(tester, find.text(t.addAccount));
+      // Re-adding unoccupied 'default' succeeds (exit Edit mode first).
+      await tapAndSettle(tester, find.byKey(const ValueKey('stores-edit-button')));
+      await tapAndSettle(tester, find.text('+ ${t.addAccount}'));
       await tester.enterText(
         inDialog(find.byKey(const ValueKey('steam-account-label'))),
         'Primary',
@@ -202,7 +269,7 @@ void main() {
 
       // RPC stale review error surfaces cleanly.
       server.revision = 'e' * 64;
-      await tapAndSettle(tester, find.text(t.addAccount));
+      await tapAndSettle(tester, find.text('+ ${t.addAccount}'));
       await tester.enterText(
         inDialog(find.byKey(const ValueKey('steam-account-label'))),
         'Extra',
@@ -473,6 +540,7 @@ void main() {
         ..jastTwoFactorState = 'st-ml-exp'
         ..jastMagicLinkPairingNumber = 42
         ..expireJastTwoFactor = true;
+      await tapAndSettle(tester, find.byKey(const ValueKey('stores-edit-button')));
       await tapAndSettle(tester, find.text(t.replaceCredential));
       await tester.enterText(
         inDialog(find.byKey(const ValueKey('store-auth-login-id'))),

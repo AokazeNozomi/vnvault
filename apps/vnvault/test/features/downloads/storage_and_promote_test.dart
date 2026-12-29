@@ -214,6 +214,8 @@ void main() {
       const SingleChildScrollView(child: StorageSection()),
     );
 
+    // Exactly one hairline Divider separates library storage and Needs Attention (no double divider).
+    expect(find.byType(Divider), findsOneWidget);
     expect(find.textContaining('capacity'), findsOneWidget);
     await tapAndSettle(tester, find.text(t.importMatches));
     await tester.enterText(

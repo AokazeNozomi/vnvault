@@ -126,6 +126,55 @@ final class ExtensionRepositoryFamily extends $Family
   String toString() => r'extensionRepositoryProvider';
 }
 
+@ProviderFor(extensionUpdates)
+final extensionUpdatesProvider = ExtensionUpdatesProvider._();
+
+final class ExtensionUpdatesProvider
+    extends
+        $FunctionalProvider<
+          Map<String, RepositoryExtension>,
+          Map<String, RepositoryExtension>,
+          Map<String, RepositoryExtension>
+        >
+    with $Provider<Map<String, RepositoryExtension>> {
+  ExtensionUpdatesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'extensionUpdatesProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$extensionUpdatesHash();
+
+  @$internal
+  @override
+  $ProviderElement<Map<String, RepositoryExtension>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  Map<String, RepositoryExtension> create(Ref ref) {
+    return extensionUpdates(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(Map<String, RepositoryExtension> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<Map<String, RepositoryExtension>>(
+        value,
+      ),
+    );
+  }
+}
+
+String _$extensionUpdatesHash() => r'857c26477a4479e47234e0fdec6e752c2b1d0cda';
+
 @ProviderFor(ExtensionsController)
 final extensionsControllerProvider = ExtensionsControllerProvider._();
 
@@ -159,7 +208,7 @@ final class ExtensionsControllerProvider
 }
 
 String _$extensionsControllerHash() =>
-    r'4092bf42e73fca4b3cc7940d9dec77b187a65b68';
+    r'5b0087e4cba3ecd5952a46384f7d642f290c9409';
 
 abstract class _$ExtensionsController extends $Notifier<void> {
   void build();

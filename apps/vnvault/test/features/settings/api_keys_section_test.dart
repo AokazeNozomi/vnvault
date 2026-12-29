@@ -47,6 +47,9 @@ void main() {
       await tapAndSettle(tester, inDialog(find.text(t.close)));
       expect(find.text('one-time-key'), findsNothing);
 
+      // Revoke is hidden in normal view and revealed only in Edit mode.
+      expect(find.text(t.revoke), findsNothing);
+      await tapAndSettle(tester, find.byKey(const ValueKey('api-keys-edit-button')));
       // Revoke does not spin while confirmation dialog is open.
       final pendingRevoke = server.pendingAction = Completer<void>();
       await tapAndSettle(tester, find.text(t.revoke));
@@ -58,6 +61,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(server.issuedKey, isNull);
       expect(find.text(t.noApiKeys), findsOneWidget);
+
+      // Re-creating a key after revoking to empty must NOT re-arm Edit mode.
+      await tapAndSettle(tester, find.text(t.newKey));
+      await tester.enterText(inDialog(find.byType(TextField)), 'SecondDevice');
+      await tapAndSettle(tester, inDialog(find.text(t.newKey)).last);
+      await tapAndSettle(tester, inDialog(find.text(t.close)));
+      expect(find.text('SecondDevice'), findsOneWidget);
+      expect(find.text(t.revoke), findsNothing);
+      expect(find.text(t.edit), findsOneWidget);
     },
   );
 
@@ -75,18 +87,23 @@ void main() {
         SettingsView(onDisconnect: () async {}),
         initAuth: true,
       );
-      expect(find.text(t.changePassword), findsWidgets);
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-security')));
+      await tapAndSettle(
+        tester,
+        find.byKey(const ValueKey('settings-open-password-dialog')),
+      );
+      expect(inDialog(find.text(t.changePassword)), findsWidgets);
       await tester.enterText(
-        find.byKey(const ValueKey('settings-current-password')),
+        inDialog(find.byKey(const ValueKey('settings-current-password'))),
         'old-password-123',
       );
       await tester.enterText(
-        find.byKey(const ValueKey('settings-new-password')),
+        inDialog(find.byKey(const ValueKey('settings-new-password'))),
         'new-password-456',
       );
       await tapAndSettle(
         tester,
-        find.byKey(const ValueKey('settings-password-submit')),
+        inDialog(find.byKey(const ValueKey('settings-password-submit'))),
       );
       expect(localServer.lastPasswordBody, {
         'password': 'new-password-456',
@@ -106,18 +123,23 @@ void main() {
         SettingsView(onDisconnect: () async {}),
         initAuth: true,
       );
-      expect(find.text(t.setFallbackPassword), findsWidgets);
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-security')));
+      await tapAndSettle(
+        tester,
+        find.byKey(const ValueKey('settings-open-password-dialog')),
+      );
+      expect(inDialog(find.text(t.setFallbackPassword)), findsWidgets);
       await tester.enterText(
-        find.byKey(const ValueKey('settings-fallback-username')),
+        inDialog(find.byKey(const ValueKey('settings-fallback-username'))),
         'emergency-admin',
       );
       await tester.enterText(
-        find.byKey(const ValueKey('settings-new-password')),
+        inDialog(find.byKey(const ValueKey('settings-new-password'))),
         'fallback-pass-789',
       );
       await tapAndSettle(
         tester,
-        find.byKey(const ValueKey('settings-password-submit')),
+        inDialog(find.byKey(const ValueKey('settings-password-submit'))),
       );
       expect(oidcServer.lastPasswordBody, {
         'password': 'fallback-pass-789',
@@ -137,12 +159,18 @@ void main() {
         SettingsView(onDisconnect: () async {}),
         initAuth: true,
       );
-      expect(find.text(t.changePassword), findsWidgets);
-      expect(find.text(t.setFallbackPassword), findsNothing);
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-security')));
+      await tapAndSettle(
+        tester,
+        find.byKey(const ValueKey('settings-open-password-dialog')),
+      );
+      expect(inDialog(find.text(t.changePassword)), findsWidgets);
+      expect(inDialog(find.text(t.setFallbackPassword)), findsNothing);
       expect(
-        find.byKey(const ValueKey('settings-current-password')),
+        inDialog(find.byKey(const ValueKey('settings-current-password'))),
         findsOneWidget,
       );
+      await tapAndSettle(tester, inDialog(find.text(t.cancel)));
 
       // Non-local/non-oidc owner hides the password card.
       final externalUser = ConsoleHarness(
@@ -157,6 +185,8 @@ void main() {
         SettingsView(onDisconnect: () async {}),
         initAuth: true,
       );
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-security')));
+      expect(find.byKey(const ValueKey('settings-open-password-dialog')), findsNothing);
       expect(find.text(t.changePassword), findsNothing);
       expect(find.text(t.setFallbackPassword), findsNothing);
     },

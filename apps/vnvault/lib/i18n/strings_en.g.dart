@@ -1014,8 +1014,8 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Repositories'
 	String get repositories => 'Repositories';
 
-	/// en: 'Choose a bundled or third-party HTTPS extension source (index.json).'
-	String get repositoriesSubtitle => 'Choose a bundled or third-party HTTPS extension source (index.json).';
+	/// en: 'Built-in and third-party HTTPS extension sources (index.json).'
+	String get repositoriesSubtitle => 'Built-in and third-party HTTPS extension sources (index.json).';
 
 	/// en: 'Add repository'
 	String get addRepository => 'Add repository';
@@ -1097,6 +1097,102 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 
 	/// en: '$action extension'
 	String extInstallTitle({required Object action}) => '${action} extension';
+
+	/// en: 'Edit'
+	String get edit => 'Edit';
+
+	/// en: 'Done'
+	String get done => 'Done';
+
+	/// en: 'Metadata'
+	String get metadata => 'Metadata';
+
+	/// en: 'Extensions'
+	String get extensions => 'Extensions';
+
+	/// en: 'Storage & Hosts'
+	String get storageAndHosts => 'Storage & Hosts';
+
+	/// en: 'Security'
+	String get security => 'Security';
+
+	/// en: 'Sign-in'
+	String get signInSection => 'Sign-in';
+
+	/// en: 'Installed'
+	String get extInstalledTab => 'Installed';
+
+	/// en: 'Browse'
+	String get extBrowseTab => 'Browse';
+
+	/// en: 'Update all'
+	String get extUpdateAll => 'Update all';
+
+	/// en: 'available'
+	String get extUpdateAvailable => 'available';
+
+	/// en: 'Update $version available'
+	String extVersionAvailable({required Object version}) => 'Update ${version} available';
+
+	/// en: 'Extension updates available'
+	String get extUpdateAvailableDot => 'Extension updates available';
+
+	/// en: 'Updated $updated. Failed: $failed'
+	String extUpdatePartialNotice({required Object updated, required Object failed}) => 'Updated ${updated}. Failed: ${failed}';
+
+	/// en: 'Update $count extensions'
+	String extUpdateAllTitle({required Object count}) => 'Update ${count} extensions';
+
+	/// en: 'Updated $count extensions.'
+	String extUpdatedNotice({required Object count}) => 'Updated ${count} extensions.';
+
+	/// en: 'Read'
+	String get scopeRead => 'Read';
+
+	/// en: 'Download'
+	String get scopeDownload => 'Download';
+
+	/// en: 'Saves'
+	String get scopeSaves => 'Saves';
+
+	/// en: 'Sessions'
+	String get scopeSessions => 'Sessions';
+
+	/// en: 'Host'
+	String get scopeHost => 'Host';
+
+	/// en: 'API key'
+	String get extApiKeyButton => 'API key';
+
+	/// en: 'API key connected'
+	String get extApiKeyConnected => 'API key connected';
+
+	/// en: 'Browse stores'
+	String get extBrowseStores => 'Browse stores';
+
+	/// en: 'Built-in'
+	String get repoBuiltIn => 'Built-in';
+
+	/// en: 'Included with server'
+	String get repoBuiltInSubtitle => 'Included with server';
+
+	/// en: 'All repositories'
+	String get repoAllSources => 'All repositories';
+
+	/// en: '$count extensions'
+	String repoExtensionCount({required Object count}) => '${count} extensions';
+
+	/// en: 'Set password…'
+	String get setPasswordAction => 'Set password…';
+
+	/// en: 'Change password…'
+	String get changePasswordAction => 'Change password…';
+
+	/// en: 'Connected accounts for installed store extensions.'
+	String get storesTabSubtitle => 'Connected accounts for installed store extensions.';
+
+	/// en: '$count accounts'
+	String storeAccountCount({required Object count}) => '${count} accounts';
 
 	/// en: 'Trust $id $version from $url? The server will run this extension.'
 	String extTrustPrompt({required Object id, required Object version, required Object url}) => 'Trust ${id} ${version} from ${url}? The server will run this extension.';
@@ -1813,7 +1909,7 @@ extension on Translations {
 			'extRemoveTitle' => 'Remove extension',
 			'extRemoveWarning' => ({required Object id, required Object version, required Object repository}) => 'Remove ${id} ${version} from this server? This also deletes its saved credential and cached purchases.\n\nRepository · ${repository}',
 			'repositories' => 'Repositories',
-			'repositoriesSubtitle' => 'Choose a bundled or third-party HTTPS extension source (index.json).',
+			'repositoriesSubtitle' => 'Built-in and third-party HTTPS extension sources (index.json).',
 			'addRepository' => 'Add repository',
 			'addRepositoryHelp' => 'Enter an HTTPS URL ending in /index.json. Repositories and hosts can also be configured via EXTENSION_REPOSITORIES and EXTENSION_HOSTS on the server.',
 			'repoReviewTitle' => 'Review repository',
@@ -1841,6 +1937,38 @@ extension on Translations {
 			'extUpdate' => 'Update',
 			'extDifferentSource' => 'Different source',
 			'extInstallTitle' => ({required Object action}) => '${action} extension',
+			'edit' => 'Edit',
+			'done' => 'Done',
+			'metadata' => 'Metadata',
+			'extensions' => 'Extensions',
+			'storageAndHosts' => 'Storage & Hosts',
+			'security' => 'Security',
+			'signInSection' => 'Sign-in',
+			'extInstalledTab' => 'Installed',
+			'extBrowseTab' => 'Browse',
+			'extUpdateAll' => 'Update all',
+			'extUpdateAvailable' => 'available',
+			'extVersionAvailable' => ({required Object version}) => 'Update ${version} available',
+			'extUpdateAvailableDot' => 'Extension updates available',
+			'extUpdatePartialNotice' => ({required Object updated, required Object failed}) => 'Updated ${updated}. Failed: ${failed}',
+			'extUpdateAllTitle' => ({required Object count}) => 'Update ${count} extensions',
+			'extUpdatedNotice' => ({required Object count}) => 'Updated ${count} extensions.',
+			'scopeRead' => 'Read',
+			'scopeDownload' => 'Download',
+			'scopeSaves' => 'Saves',
+			'scopeSessions' => 'Sessions',
+			'scopeHost' => 'Host',
+			'extApiKeyButton' => 'API key',
+			'extApiKeyConnected' => 'API key connected',
+			'extBrowseStores' => 'Browse stores',
+			'repoBuiltIn' => 'Built-in',
+			'repoBuiltInSubtitle' => 'Included with server',
+			'repoAllSources' => 'All repositories',
+			'repoExtensionCount' => ({required Object count}) => '${count} extensions',
+			'setPasswordAction' => 'Set password…',
+			'changePasswordAction' => 'Change password…',
+			'storesTabSubtitle' => 'Connected accounts for installed store extensions.',
+			'storeAccountCount' => ({required Object count}) => '${count} accounts',
 			'extTrustPrompt' => ({required Object id, required Object version, required Object url}) => 'Trust ${id} ${version} from ${url}? The server will run this extension.',
 			'extNetworkAccess' => ({required Object hosts}) => 'Network access · ${hosts}',
 			'extCredentialDestination' => ({required Object host}) => 'Credential destination · ${host}',

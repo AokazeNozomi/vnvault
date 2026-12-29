@@ -15,6 +15,7 @@ class StoreCredentialButton extends ConsumerWidget {
     this.account,
     this.existingAccountIds = const [],
     this.onCredentialChanged,
+    this.editing = false,
     super.key,
   });
 
@@ -22,6 +23,7 @@ class StoreCredentialButton extends ConsumerWidget {
   final StoreAccountEntry? account;
   final Iterable<String> existingAccountIds;
   final ValueChanged<String>? onCredentialChanged;
+  final bool editing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -32,6 +34,7 @@ class StoreCredentialButton extends ConsumerWidget {
     final purchases = extension.isJsonPurchaseExport;
     final targetAccount = account?.id ?? defaultStoreAccountId;
     final isConfigured = account?.configured ?? extension.configured;
+    final invalid = account?.credentialInvalid ?? extension.credentialInvalid;
     final isSecondary =
         account != null && targetAccount != defaultStoreAccountId;
     final description = extensionCredentialDescription(extension, s);
@@ -76,26 +79,36 @@ class StoreCredentialButton extends ConsumerWidget {
       );
     }
 
+    if (!isConfigured) {
+      return ConsoleActionButton.prepared(
+        purchases ? s.importPurchases : s.connect,
+        null,
+        () => prepareEdit(clear: false),
+      );
+    }
+    if (!editing) {
+      if (!invalid) return const SizedBox.shrink();
+      return ConsoleActionButton.prepared(
+        purchases ? s.replacePurchases : s.replaceCredential,
+        null,
+        () => prepareEdit(clear: false),
+      );
+    }
     return Wrap(
       spacing: 8,
-      runSpacing: 8,
+      runSpacing: 6,
       children: [
         ConsoleActionButton.prepared(
-          purchases
-              ? (isConfigured ? s.replacePurchases : s.importPurchases)
-              : isConfigured
-              ? s.replaceCredential
-              : s.connect,
-          Icons.key_outlined,
+          purchases ? s.replacePurchases : s.replaceCredential,
+          null,
           () => prepareEdit(clear: false),
         ),
-        if (isConfigured)
-          ConsoleActionButton.prepared(
-            isSecondary ? s.removeAccount : s.disconnect,
-            Icons.link_off,
-            () => prepareEdit(clear: true),
-            destructive: true,
-          ),
+        ConsoleActionButton.prepared(
+          isSecondary ? s.removeAccount : s.disconnect,
+          null,
+          () => prepareEdit(clear: true),
+          destructive: true,
+        ),
       ],
     );
   }

@@ -364,7 +364,7 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get extRemoveTitle => '拡張機能を削除';
 	@override String extRemoveWarning({required Object id, required Object version, required Object repository}) => '${id} ${version} をサーバーから削除しますか？保存された認証情報とキャッシュされた購入一覧も削除されます。\n\nリポジトリ · ${repository}';
 	@override String get repositories => 'リポジトリ';
-	@override String get repositoriesSubtitle => '同梱またはサードパーティの HTTPS 拡張機能ソース（index.json）を選択します。';
+	@override String get repositoriesSubtitle => '組み込みおよびサードパーティの HTTPS 拡張機能ソース（index.json）。';
 	@override String get addRepository => 'リポジトリを追加';
 	@override String get addRepositoryHelp => '/index.json で終わる HTTPS URL を入力してください。サーバーの EXTENSION_REPOSITORIES / EXTENSION_HOSTS でも設定できます。';
 	@override String get repoReviewTitle => 'リポジトリを確認';
@@ -392,6 +392,38 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get extUpdate => '更新';
 	@override String get extDifferentSource => '別のソース';
 	@override String extInstallTitle({required Object action}) => '拡張機能を${action}';
+	@override String get edit => '編集';
+	@override String get done => '完了';
+	@override String get metadata => 'メタデータ';
+	@override String get extensions => '拡張機能';
+	@override String get storageAndHosts => 'ストレージとホスト';
+	@override String get security => 'セキュリティ';
+	@override String get signInSection => 'サインイン';
+	@override String get extInstalledTab => 'インストール済み';
+	@override String get extBrowseTab => '参照';
+	@override String get extUpdateAll => 'すべて更新';
+	@override String get extUpdateAvailable => '利用可能';
+	@override String extVersionAvailable({required Object version}) => '${version} の更新があります';
+	@override String get extUpdateAvailableDot => '拡張機能の更新があります';
+	@override String extUpdatePartialNotice({required Object updated, required Object failed}) => '${updated} 件更新しました。失敗: ${failed}';
+	@override String extUpdateAllTitle({required Object count}) => '${count} 件の拡張機能を更新';
+	@override String extUpdatedNotice({required Object count}) => '${count} 件の拡張機能を更新しました。';
+	@override String get scopeRead => '閲覧';
+	@override String get scopeDownload => 'ダウンロード';
+	@override String get scopeSaves => 'セーブ';
+	@override String get scopeSessions => 'セッション';
+	@override String get scopeHost => 'ホスト';
+	@override String get extApiKeyButton => 'API キー';
+	@override String get extApiKeyConnected => 'API キー接続済み';
+	@override String get extBrowseStores => 'ストアを探す';
+	@override String get repoBuiltIn => '組み込み';
+	@override String get repoBuiltInSubtitle => 'サーバーに同梱';
+	@override String get repoAllSources => 'すべてのリポジトリ';
+	@override String repoExtensionCount({required Object count}) => '${count} 件の拡張機能';
+	@override String get setPasswordAction => 'パスワードを設定…';
+	@override String get changePasswordAction => 'パスワードを変更…';
+	@override String get storesTabSubtitle => 'インストール済みストア拡張機能の接続アカウントを管理します。';
+	@override String storeAccountCount({required Object count}) => '${count} アカウント';
 	@override String extTrustPrompt({required Object url, required Object id, required Object version}) => '${url} の ${id} ${version} を信頼しますか？サーバーがこの拡張機能を実行します。';
 	@override String extNetworkAccess({required Object hosts}) => 'ネットワークアクセス · ${hosts}';
 	@override String extCredentialDestination({required Object host}) => '認証情報の送信先 · ${host}';
@@ -852,7 +884,7 @@ extension on TranslationsJa {
 			'extRemoveTitle' => '拡張機能を削除',
 			'extRemoveWarning' => ({required Object id, required Object version, required Object repository}) => '${id} ${version} をサーバーから削除しますか？保存された認証情報とキャッシュされた購入一覧も削除されます。\n\nリポジトリ · ${repository}',
 			'repositories' => 'リポジトリ',
-			'repositoriesSubtitle' => '同梱またはサードパーティの HTTPS 拡張機能ソース（index.json）を選択します。',
+			'repositoriesSubtitle' => '組み込みおよびサードパーティの HTTPS 拡張機能ソース（index.json）。',
 			'addRepository' => 'リポジトリを追加',
 			'addRepositoryHelp' => '/index.json で終わる HTTPS URL を入力してください。サーバーの EXTENSION_REPOSITORIES / EXTENSION_HOSTS でも設定できます。',
 			'repoReviewTitle' => 'リポジトリを確認',
@@ -880,6 +912,38 @@ extension on TranslationsJa {
 			'extUpdate' => '更新',
 			'extDifferentSource' => '別のソース',
 			'extInstallTitle' => ({required Object action}) => '拡張機能を${action}',
+			'edit' => '編集',
+			'done' => '完了',
+			'metadata' => 'メタデータ',
+			'extensions' => '拡張機能',
+			'storageAndHosts' => 'ストレージとホスト',
+			'security' => 'セキュリティ',
+			'signInSection' => 'サインイン',
+			'extInstalledTab' => 'インストール済み',
+			'extBrowseTab' => '参照',
+			'extUpdateAll' => 'すべて更新',
+			'extUpdateAvailable' => '利用可能',
+			'extVersionAvailable' => ({required Object version}) => '${version} の更新があります',
+			'extUpdateAvailableDot' => '拡張機能の更新があります',
+			'extUpdatePartialNotice' => ({required Object updated, required Object failed}) => '${updated} 件更新しました。失敗: ${failed}',
+			'extUpdateAllTitle' => ({required Object count}) => '${count} 件の拡張機能を更新',
+			'extUpdatedNotice' => ({required Object count}) => '${count} 件の拡張機能を更新しました。',
+			'scopeRead' => '閲覧',
+			'scopeDownload' => 'ダウンロード',
+			'scopeSaves' => 'セーブ',
+			'scopeSessions' => 'セッション',
+			'scopeHost' => 'ホスト',
+			'extApiKeyButton' => 'API キー',
+			'extApiKeyConnected' => 'API キー接続済み',
+			'extBrowseStores' => 'ストアを探す',
+			'repoBuiltIn' => '組み込み',
+			'repoBuiltInSubtitle' => 'サーバーに同梱',
+			'repoAllSources' => 'すべてのリポジトリ',
+			'repoExtensionCount' => ({required Object count}) => '${count} 件の拡張機能',
+			'setPasswordAction' => 'パスワードを設定…',
+			'changePasswordAction' => 'パスワードを変更…',
+			'storesTabSubtitle' => 'インストール済みストア拡張機能の接続アカウントを管理します。',
+			'storeAccountCount' => ({required Object count}) => '${count} アカウント',
 			'extTrustPrompt' => ({required Object url, required Object id, required Object version}) => '${url} の ${id} ${version} を信頼しますか？サーバーがこの拡張機能を実行します。',
 			'extNetworkAccess' => ({required Object hosts}) => 'ネットワークアクセス · ${hosts}',
 			'extCredentialDestination' => ({required Object host}) => '認証情報の送信先 · ${host}',

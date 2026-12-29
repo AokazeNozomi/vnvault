@@ -10,6 +10,7 @@ import '../../ui/admin_error.dart';
 import '../../ui/console_chrome.dart';
 import '../auth/auth_controller.dart';
 import '../auth/auth_model.dart';
+import 'settings_chrome.dart';
 
 enum ApiKeyPermission {
   read('library.read'),
@@ -35,11 +36,32 @@ String _permissionLabel(BuildContext context, ApiKeyPermission permission) {
   };
 }
 
+String _scopeSummary(BuildContext context, List<String> scopes) {
+  final s = context.t;
+  final byScope = {for (final p in ApiKeyPermission.values) p.scope: p};
+  return scopes
+      .map((scope) {
+        final match = byScope[scope];
+        return switch (match) {
+          ApiKeyPermission.read => s.scopeRead,
+          ApiKeyPermission.download => s.scopeDownload,
+          ApiKeyPermission.saves => s.scopeSaves,
+          ApiKeyPermission.sessions => s.scopeSessions,
+          ApiKeyPermission.admin => s.admin,
+          ApiKeyPermission.host => s.scopeHost,
+          null => scope,
+        };
+      })
+      .join(', ');
+}
+
 /// Web-only admin section for managing paired devices & machine API keys.
 /// `/auth/api-keys` accepts interactive browser sessions ONLY, so this widget
 /// renders nothing unless `isWebPlatformProvider && isAdminProvider`.
 class ApiKeysSection extends ConsumerStatefulWidget {
-  const ApiKeysSection({super.key});
+  const ApiKeysSection({this.first = false, super.key});
+
+  final bool first;
 
   @override
   ConsumerState<ApiKeysSection> createState() => _ApiKeysSectionState();
@@ -48,11 +70,27 @@ class ApiKeysSection extends ConsumerStatefulWidget {
 class _ApiKeysSectionState extends ConsumerState<ApiKeysSection> {
   Future<List<AuthApiKey>>? _keysFuture;
   AuthController? _boundAuth;
+  bool _editing = false;
+  bool _disarmScheduled = false;
 
   void _reload(AuthController auth) {
     _boundAuth = auth;
     setState(() {
-      _keysFuture = auth.listApiKeys();
+      _keysFuture = auth.listApiKeys().then((keys) {
+        if (mounted && keys.isEmpty && _editing) {
+          setState(() => _editing = false);
+        }
+        return keys;
+      });
+    });
+  }
+
+  void _disarmIfEmpty() {
+    if (!_editing || _disarmScheduled) return;
+    _disarmScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _disarmScheduled = false;
+      if (mounted && _editing) setState(() => _editing = false);
     });
   }
 
@@ -71,99 +109,99 @@ class _ApiKeysSectionState extends ConsumerState<ApiKeysSection> {
     final s = context.t;
     final colors = AppColors.of(context);
 
-    return ConsoleSectionCard(
-      title: s.devicesAndApiKeys,
-      subtitle: s.apiKeysSubtitle,
-      actions: [
-        FilledButton.icon(
-          onPressed: () async {
-            await showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (_) => _CreateApiKeyDialog(auth: auth),
-            );
-            if (mounted) _reload(auth);
-          },
-          icon: const Icon(Icons.add, size: 16),
-          label: Text(s.newKey),
-        ),
-      ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SettingsGroupLabel(s.devicesAndApiKeys, first: widget.first),
         FutureBuilder<List<AuthApiKey>>(
           future: _keysFuture,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting &&
-                !snapshot.hasData) {
-              return const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: LinearProgressIndicator(),
-              );
-            }
-            if (snapshot.hasError) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      errorReason(snapshot.error!, s),
-                      style: TextStyle(color: colors.statusError, fontSize: 13),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => _reload(auth),
-                      child: Text(s.retry),
-                    ),
+            final loading = snapshot.connectionState == ConnectionState.waiting;
+            final keys = loading
+                ? const <AuthApiKey>[]
+                : (snapshot.data ?? const <AuthApiKey>[]);
+            if (!loading && keys.isEmpty && _editing) _disarmIfEmpty();
+            final editing = _editing && keys.isNotEmpty;
+            return SettingsCard(
+              editing: editing,
+              children: [
+                SettingsRow(
+                  title: s.apiKeysSubtitle,
+                  actions: [
+                    if (keys.isNotEmpty)
+                      SettingsEditButton(
+                        key: const ValueKey('api-keys-edit-button'),
+                        editing: editing,
+                        onPressed: () => setState(() => _editing = !editing),
+                      ),
+                    if (!editing)
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await showDialog<void>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => _CreateApiKeyDialog(auth: auth),
+                          );
+                          if (mounted) _reload(auth);
+                        },
+                        icon: const Icon(Icons.add, size: 16),
+                        label: Text(s.newKey),
+                      ),
                   ],
                 ),
-              );
-            }
-            final keys = snapshot.data ?? const [];
-            if (keys.isEmpty) {
-              return Text(
-                s.noApiKeys,
-                style: TextStyle(color: colors.muted, fontSize: 13),
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final key in keys)
-                  ConsoleRow(
-                    title: key.name,
-                    icon: Icons.vpn_key_outlined,
-                    badges: [
-                      for (final scope in key.scopes) StatusBadge(scope),
-                    ],
-                    subtitle: [
-                      if (key.ownerDisplayLabel != null &&
-                          key.ownerDisplayLabel!.isNotEmpty)
-                        key.ownerDisplayLabel!,
-                      if (key.createdAt != null)
-                        localTime(key.createdAt!.toIso8601String()),
-                    ].where((part) => part.isNotEmpty).join(' · '),
+                if (loading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: LinearProgressIndicator(),
+                  )
+                else if (snapshot.hasError)
+                  SettingsRow(
+                    title: errorReason(snapshot.error!, s),
+                    statusDotColor: colors.statusError,
                     actions: [
-                      ConsoleActionButton.prepared(
-                        s.revoke,
-                        Icons.key_off_outlined,
-                        () async {
-                          final approved = await confirmAction(
-                            context,
-                            title: s.revokeTitle,
-                            message: s.revokeWarning(name: key.name),
-                            destructive: true,
-                          );
-                          if (!approved) return null;
-                          return () async {
-                            await auth.revokeApiKey(key.id);
-                            if (mounted) _reload(auth);
-                          };
-                        },
-                        destructive: true,
+                      OutlinedButton(
+                        onPressed: () => _reload(auth),
+                        child: Text(s.retry),
                       ),
                     ],
-                  ),
+                  )
+                else if (keys.isEmpty)
+                  SettingsRow(title: s.noApiKeys)
+                else
+                  for (final key in keys)
+                    SettingsRow(
+                      title: key.name,
+                      subtitle: [
+                        if (key.scopes.isNotEmpty)
+                          _scopeSummary(context, key.scopes),
+                        if (key.ownerDisplayLabel != null &&
+                            key.ownerDisplayLabel!.isNotEmpty)
+                          key.ownerDisplayLabel!,
+                        if (key.createdAt != null)
+                          localTime(key.createdAt!.toIso8601String()),
+                      ].where((part) => part.isNotEmpty).join(' · '),
+                      actions: [
+                        if (editing)
+                          ConsoleActionButton.prepared(
+                            s.revoke,
+                            null,
+                            () async {
+                              final approved = await confirmAction(
+                                context,
+                                title: s.revokeTitle,
+                                message: s.revokeWarning(name: key.name),
+                                destructive: true,
+                              );
+                              if (!approved) return null;
+                              return () async {
+                                await auth.revokeApiKey(key.id);
+                                if (mounted) _reload(auth);
+                              };
+                            },
+                            destructive: true,
+                          ),
+                      ],
+                    ),
               ],
             );
           },
@@ -308,7 +346,8 @@ class _CreateApiKeyDialogState extends State<_CreateApiKeyDialog> {
           ),
           if (_token == null)
             FilledButton(
-              onPressed: !_pending && _scopes.isNotEmpty && _name.trim().isNotEmpty
+              onPressed:
+                  !_pending && _scopes.isNotEmpty && _name.trim().isNotEmpty
                   ? _create
                   : null,
               child: Text(s.newKey),

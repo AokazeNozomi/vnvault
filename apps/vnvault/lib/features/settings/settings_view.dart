@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/platform.dart';
@@ -9,16 +8,16 @@ import '../../core/preferences.dart';
 import '../../core/session_providers.dart';
 import '../../core/theme.dart';
 import '../../i18n/strings.g.dart';
-import '../../ui/console_chrome.dart';
-import '../../ui/glass_controls.dart';
 import '../auth/auth_controller.dart';
 import '../auth/connect_server_dialog.dart';
 import '../connections/connection_controller.dart';
+import '../extensions/extensions_controller.dart';
 import '../launcher/runtime.dart';
 import '../launcher/steam_view.dart';
 import 'api_keys_section.dart';
 import 'extensions_section.dart';
 import 'hosts_section.dart';
+import 'settings_chrome.dart';
 import 'settings_controller.dart';
 import 'storage_section.dart';
 import 'stores_section.dart';
@@ -81,7 +80,7 @@ class _ProtonPathFieldState extends State<ProtonPathField> {
   );
 }
 
-enum _SettingsGroup { general, serverAdmin }
+enum SettingsTab { general, stores, extensions, storageAndHosts, security }
 
 class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({super.key, required this.onDisconnect});
@@ -93,7 +92,17 @@ class SettingsView extends ConsumerStatefulWidget {
 }
 
 class _SettingsViewState extends ConsumerState<SettingsView> {
-  _SettingsGroup _narrowGroup = _SettingsGroup.general;
+  SettingsTab _tab = SettingsTab.general;
+  ExtensionsSubTab _extensionsSubTab = ExtensionsSubTab.installed;
+  int _extensionsNavVersion = 0;
+
+  void _openExtensions(ExtensionsSubTab subTab) {
+    setState(() {
+      _tab = SettingsTab.extensions;
+      _extensionsSubTab = subTab;
+      _extensionsNavVersion++;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -115,37 +124,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ? null
             : () => ConnectServerDialog.show(context, auth: auth));
 
-    final segments = [
-      GlassSegment(label: s.none),
-      GlassSegment(label: s.mild),
-      GlassSegment(label: s.all),
-    ];
-    final themeSegments = [
-      GlassSegment(label: s.themeDark),
-      GlassSegment(label: s.themeLight),
-      GlassSegment(label: s.themeSystem),
-    ];
-
-    Widget toggle(
-      String title,
-      bool value,
-      void Function(bool value) onChanged, {
-      bool autofocus = false,
-    }) => FocusableGlassSwitchRow(
-      title: Text(title),
-      value: value,
-      onChanged: onChanged,
-      autofocus: autofocus,
-    );
-
-    Widget level(String title, int value, void Function(int value) onChanged) =>
-        FocusableGlassSegmentedRow(
-          title: Text(title),
-          segments: segments,
-          selectedIndex: value,
-          onChanged: onChanged,
-        );
-
     final caps = auth?.state.capabilities;
     final owner = caps?.user ?? '';
     final isLocalOwner = owner.startsWith('local:');
@@ -157,303 +135,412 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         caps != null &&
         caps.allowLocalFallback &&
         (isLocalOwner || isOidcOwner);
-    final showRemotePlay = true;
+    final showSecurityTab = showAdmin && (isWebPlatform || showPasswordCard);
+    final hasExtUpdates =
+        showAdmin && ref.watch(extensionUpdatesProvider).isNotEmpty;
 
-    final generalWidgets = <Widget>[
-      _GroupHeader(s.general),
-      GlassGroupedSection(
-        margin: const EdgeInsets.only(bottom: 12),
-        surfaceStyle: GlassSurfaceStyle.solid,
-        header: Text(s.server),
+    final visibleTabs = showAdmin
+        ? [
+            SettingsTab.general,
+            SettingsTab.stores,
+            SettingsTab.extensions,
+            SettingsTab.storageAndHosts,
+            if (showSecurityTab) SettingsTab.security,
+          ]
+        : const [SettingsTab.general];
+    final activeTab = visibleTabs.contains(_tab) ? _tab : SettingsTab.general;
+
+    final levelLabels = [s.none, s.mild, s.all];
+    final themeLabels = [s.themeDark, s.themeLight, s.themeSystem];
+
+    final generalChildren = <Widget>[
+      SettingsGroupLabel(s.server, first: true),
+      SettingsCard(
         children: [
           if (server != null)
-            GlassListTile(
-              title: Text(server.origin.host),
-              subtitle: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    [
-                      server.online ? s.connected : s.offline,
-                      if (caps?.userDisplayLabel != null &&
-                          caps!.userDisplayLabel!.isNotEmpty)
-                        caps.userDisplayLabel!,
-                    ].join(' · '),
-                  ),
-                  StatusBadge(
-                    isAdmin ? s.admin : s.player,
-                    color: isAdmin ? colors.ink : colors.muted,
-                  ),
-                ],
-              ),
-              trailing: FocusableGlassButton(
-                style: GlassButtonStyle.plain,
-                surfaceStyle: GlassSurfaceStyle.solid,
-                height: 36,
-                label: isWebPlatform ? s.signOut : s.disconnect,
-                onPressed: widget.onDisconnect,
-              ),
+            SettingsRow(
+              title: server.origin.host,
+              statusDotColor: server.online
+                  ? colors.statusReady
+                  : colors.muted,
+              subtitle: [
+                server.online ? s.connected : s.offline,
+                if (caps?.userDisplayLabel != null &&
+                    caps!.userDisplayLabel!.isNotEmpty)
+                  caps.userDisplayLabel!,
+                isAdmin ? s.admin : s.player,
+              ].join(' · '),
+              actions: [
+                OutlinedButton(
+                  onPressed: widget.onDisconnect,
+                  child: Text(isWebPlatform ? s.signOut : s.disconnect),
+                ),
+              ],
             )
           else
-            GlassListTile(
-              title: Text(s.notConnected),
-              trailing: openConnect == null
-                  ? null
-                  : FocusableGlassButton(
-                      style: GlassButtonStyle.prominent,
-                      surfaceStyle: GlassSurfaceStyle.solid,
-                      height: 36,
-                      label: s.connectServer,
-                      onPressed: openConnect,
-                    ),
+            SettingsRow(
+              title: s.notConnected,
+              actions: [
+                if (openConnect != null)
+                  FilledButton(
+                    onPressed: openConnect,
+                    child: Text(s.connectServer),
+                  ),
+              ],
             ),
         ],
       ),
-      if (showPasswordCard)
-        _PasswordCard(
-          auth: auth,
-          isOidcFallback: isOidcOwner,
-        ),
-      GlassGroupedSection(
-        margin: const EdgeInsets.only(bottom: 12),
-        surfaceStyle: GlassSurfaceStyle.solid,
-        header: Text(s.appearance),
+      SettingsGroupLabel(s.appearance),
+      SettingsCard(
         children: [
-          FocusableGlassSegmentedRow(
-            title: Text(s.theme),
-            segments: themeSegments,
+          SettingsSegmentRow(
+            title: s.theme,
+            labels: themeLabels,
             selectedIndex: p.theme.index,
             onChanged: (index) => update(
               (current) =>
                   current.copyWith(theme: ThemePreference.values[index]),
             ),
           ),
-          toggle(
-            s.reduceTransparency,
-            p.solid,
-            (v) => update((current) => current.copyWith(solid: v)),
+          SettingsToggleRow(
+            title: s.reduceTransparency,
+            value: p.solid,
             autofocus: true,
+            onChanged: (v) => update((current) => current.copyWith(solid: v)),
           ),
         ],
       ),
-      GlassGroupedSection(
-        margin: const EdgeInsets.only(bottom: 12),
-        surfaceStyle: GlassSurfaceStyle.solid,
-        header: Text(s.contentAndSpoilers),
+      SettingsGroupLabel(s.contentAndSpoilers),
+      SettingsCard(
         children: [
-          toggle(
-            s.contentTags,
-            p.content,
-            (v) => update((current) => current.copyWith(content: v)),
+          SettingsToggleRow(
+            title: s.contentTags,
+            value: p.content,
+            onChanged: (v) => update((current) => current.copyWith(content: v)),
           ),
-          toggle(
-            s.technicalTags,
-            p.technical,
-            (v) => update((current) => current.copyWith(technical: v)),
+          SettingsToggleRow(
+            title: s.technicalTags,
+            value: p.technical,
+            onChanged: (v) =>
+                update((current) => current.copyWith(technical: v)),
           ),
-          toggle(
-            s.sexualTags,
-            p.sensitive,
-            (v) => update((current) => current.copyWith(sensitive: v)),
+          SettingsToggleRow(
+            title: s.sexualTags,
+            value: p.sensitive,
+            onChanged: (v) =>
+                update((current) => current.copyWith(sensitive: v)),
           ),
-          level(
-            s.spoilers,
-            p.spoiler,
-            (v) => update((current) => current.copyWith(spoiler: v)),
+          SettingsSegmentRow(
+            title: s.spoilers,
+            labels: levelLabels,
+            selectedIndex: p.spoiler,
+            onChanged: (v) => update((current) => current.copyWith(spoiler: v)),
           ),
-          level(
-            s.sexualImages,
-            p.sexual,
-            (v) => update((current) => current.copyWith(sexual: v)),
+          SettingsSegmentRow(
+            title: s.sexualImages,
+            labels: levelLabels,
+            selectedIndex: p.sexual,
+            onChanged: (v) => update((current) => current.copyWith(sexual: v)),
           ),
-          level(
-            s.violentImages,
-            p.violence,
-            (v) => update((current) => current.copyWith(violence: v)),
+          SettingsSegmentRow(
+            title: s.violentImages,
+            labels: levelLabels,
+            selectedIndex: p.violence,
+            onChanged: (v) =>
+                update((current) => current.copyWith(violence: v)),
           ),
         ],
       ),
-      if (isDesktop || showRemotePlay)
-        GlassGroupedSection(
-          margin: const EdgeInsets.only(bottom: 12),
-          surfaceStyle: GlassSurfaceStyle.solid,
-          header: Text(isDesktop ? s.runner : s.remotePlay),
-          children: [
-            if (isDesktop)
-              toggle(
-                s.syncAutomatically,
-                p.sync,
-                (v) => update((current) => current.copyWith(sync: v)),
+      SettingsGroupLabel(isDesktop ? s.runner : s.remotePlay),
+      SettingsCard(
+        children: [
+          if (isDesktop)
+            SettingsToggleRow(
+              title: s.syncAutomatically,
+              value: p.sync,
+              onChanged: (v) => update((current) => current.copyWith(sync: v)),
+            ),
+          if (isDesktop && isLinux) ...[
+            SettingsToggleRow(
+              title: s.useWine,
+              value: p.wine,
+              onChanged: (v) => update((current) => current.copyWith(wine: v)),
+            ),
+            SettingsToggleRow(
+              title: s.japaneseLocale,
+              value: p.japanese,
+              onChanged: (v) =>
+                  update((current) => current.copyWith(japanese: v)),
+            ),
+            SettingsToggleRow(
+              title: 'DXVK',
+              value: p.dxvk,
+              onChanged: (v) => update((current) => current.copyWith(dxvk: v)),
+            ),
+            SettingsToggleRow(
+              title: 'Gamescope',
+              value: p.gamescope,
+              onChanged: (v) =>
+                  update((current) => current.copyWith(gamescope: v)),
+            ),
+            if (!p.wine)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: ProtonPathField(
+                  initialValue: p.protonPath,
+                  label: s.protonPath,
+                  onCommit: (path) => unawaited(
+                    update((current) => current.copyWith(protonPath: path)),
+                  ),
+                ),
               ),
-            if (isDesktop && isLinux) ...[
-              toggle(
-                s.useWine,
-                p.wine,
-                (v) => update((current) => current.copyWith(wine: v)),
+          ],
+          SettingsToggleRow(
+            title: s.preferWebRtc,
+            value: p.webRtc,
+            onChanged: (v) => update((current) => current.copyWith(webRtc: v)),
+          ),
+          SettingsToggleRow(
+            title: s.highFrameRate,
+            value: p.highFrameRate,
+            onChanged: (v) =>
+                update((current) => current.copyWith(highFrameRate: v)),
+          ),
+          if (!p.webRtc)
+            SettingsToggleRow(
+              title: s.softwareDecode,
+              value: p.software,
+              onChanged: (v) =>
+                  update((current) => current.copyWith(software: v)),
+            ),
+          if (isDesktop && !runtime.private && !isPrivate)
+            SettingsRow(
+              title: s.steamLibrary,
+              trailing: Icon(Icons.chevron_right_rounded, color: colors.muted),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SteamLibrary(runtime: runtime),
+                ),
               ),
-              toggle(
-                s.japaneseLocale,
-                p.japanese,
-                (v) => update((current) => current.copyWith(japanese: v)),
-              ),
-              toggle(
-                'DXVK',
-                p.dxvk,
-                (v) => update((current) => current.copyWith(dxvk: v)),
-              ),
-              toggle(
-                'Gamescope',
-                p.gamescope,
-                (v) => update((current) => current.copyWith(gamescope: v)),
-              ),
-              if (!p.wine)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: ProtonPathField(
-                    initialValue: p.protonPath,
-                    label: s.protonPath,
-                    onCommit: (path) => unawaited(
-                      update((current) => current.copyWith(protonPath: path)),
+            ),
+        ],
+      ),
+    ];
+
+    final tabChildren = switch (activeTab) {
+      SettingsTab.general => generalChildren,
+      SettingsTab.stores => [
+        ConnectedStoresSection(
+          onBrowseStores: () => _openExtensions(ExtensionsSubTab.browse),
+          onOpenUpdates: () => _openExtensions(ExtensionsSubTab.installed),
+        ),
+      ],
+      SettingsTab.extensions => [
+        ExtensionsSection(
+          key: ValueKey('ext-tab-$_extensionsNavVersion'),
+          initialSubTab: _extensionsSubTab,
+        ),
+      ],
+      SettingsTab.storageAndHosts => const [StorageSection(), HostsSection()],
+      SettingsTab.security => [
+        if (showPasswordCard) ...[
+          SettingsGroupLabel(s.signInSection, first: true),
+          SettingsCard(
+            children: [
+              SettingsRow(
+                title: isOidcOwner ? s.setFallbackPassword : s.changePassword,
+                subtitle: isOidcOwner
+                    ? s.fallbackPasswordDescription
+                    : s.passwordDescription,
+                actions: [
+                  OutlinedButton(
+                    key: const ValueKey('settings-open-password-dialog'),
+                    onPressed: () => _PasswordDialog.show(
+                      context,
+                      auth: auth,
+                      isOidcFallback: isOidcOwner,
                     ),
+                    child: Text(
+                      isOidcOwner
+                          ? s.setPasswordAction
+                          : s.changePasswordAction,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+        if (isWebPlatform) ApiKeysSection(first: !showPasswordCard),
+      ],
+    };
+
+    String tabLabel(SettingsTab tab) => switch (tab) {
+      SettingsTab.general => s.general,
+      SettingsTab.stores => s.stores,
+      SettingsTab.extensions => s.extensions,
+      SettingsTab.storageAndHosts => s.storageAndHosts,
+      SettingsTab.security => s.security,
+    };
+
+    Key tabKey(SettingsTab tab) => ValueKey(
+      switch (tab) {
+        SettingsTab.general => 'settings-tab-general',
+        SettingsTab.stores => 'settings-tab-stores',
+        SettingsTab.extensions => 'settings-tab-extensions',
+        SettingsTab.storageAndHosts => 'settings-tab-server',
+        SettingsTab.security => 'settings-tab-security',
+      },
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            border: showAdmin
+                ? Border(bottom: BorderSide(color: colors.hairline))
+                : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(4, 0, 4, showAdmin ? 8 : 12),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 6,
+                  children: [
+                    Text(
+                      s.settings,
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        color: colors.ink,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    if (RegExp(r'^[0-9a-f]{40}$').hasMatch(SettingsView._revision))
+                      Tooltip(
+                        message: SettingsView._revision,
+                        child: Text(
+                          'VNVault · ${SettingsView._revision.substring(0, 12)}',
+                          style: TextStyle(
+                            color: colors.muted,
+                            fontSize: 11.5,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (showAdmin)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final tab in visibleTabs)
+                        _SettingsTopTabButton(
+                          key: tabKey(tab),
+                          label: tabLabel(tab),
+                          selected: tab == activeTab,
+                          showDot:
+                              tab == SettingsTab.extensions && hasExtUpdates,
+                          dotSemanticLabel:
+                              tab == SettingsTab.extensions && hasExtUpdates
+                              ? s.extUpdateAvailableDot
+                              : null,
+                          onTap: () => setState(() => _tab = tab),
+                        ),
+                    ],
                   ),
                 ),
             ],
-            toggle(
-              s.preferWebRtc,
-              p.webRtc,
-              (v) => update((current) => current.copyWith(webRtc: v)),
-            ),
-            toggle(
-              s.highFrameRate,
-              p.highFrameRate,
-              (v) => update((current) => current.copyWith(highFrameRate: v)),
-            ),
-            if (!p.webRtc)
-              toggle(
-                s.softwareDecode,
-                p.software,
-                (v) => update((current) => current.copyWith(software: v)),
-              ),
-            if (isDesktop && !runtime.private && !isPrivate)
-              GlassListTile(
-                title: Text(s.steamLibrary),
-                leading: Icon(Icons.sports_esports_outlined, color: colors.ink),
-                trailing: Icon(
-                  Icons.chevron_right_rounded,
-                  color: colors.muted,
-                ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SteamLibrary(runtime: runtime),
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
-    ];
-
-    final adminWidgets = <Widget>[
-      _GroupHeader(s.serverAdmin),
-      const ConnectedStoresSection(),
-      const ExtensionsSection(),
-      const StorageSection(),
-      const HostsSection(),
-      if (isWebPlatform) const ApiKeysSection(),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final narrow = constraints.maxWidth < 680;
-        final visibleChildren = showAdmin
-            ? (narrow
-                  ? (_narrowGroup == _SettingsGroup.general
-                        ? generalWidgets
-                        : adminWidgets)
-                  : [...generalWidgets, const SizedBox(height: 12), ...adminWidgets])
-            : generalWidgets;
-
-        return ListView(
-          padding: const EdgeInsets.only(bottom: 96),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 6,
-                children: [
-                  Text(
-                    s.settings,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: colors.ink,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  if (RegExp(r'^[0-9a-f]{40}$').hasMatch(SettingsView._revision))
-                    Tooltip(
-                      message: SettingsView._revision,
-                      child: Text(
-                        'VNVault · ${SettingsView._revision.substring(0, 12)}',
-                        style: Theme.of(
-                          context,
-                        ).textTheme.labelMedium?.copyWith(color: colors.muted),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (showAdmin && narrow)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: SegmentedButton<_SettingsGroup>(
-                  segments: [
-                    ButtonSegment(
-                      value: _SettingsGroup.general,
-                      label: Text(s.general),
-                    ),
-                    ButtonSegment(
-                      value: _SettingsGroup.serverAdmin,
-                      label: Text(s.serverAdmin),
-                    ),
-                  ],
-                  selected: {_narrowGroup},
-                  onSelectionChanged: (selection) =>
-                      setState(() => _narrowGroup = selection.first),
-                ),
-              ),
-            ...visibleChildren,
-          ],
-        );
-      },
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(top: 16, bottom: 96),
+            children: tabChildren,
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _GroupHeader extends StatelessWidget {
-  const _GroupHeader(this.text);
-  final String text;
+class _SettingsTopTabButton extends StatelessWidget {
+  const _SettingsTopTabButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.showDot = false,
+    this.dotSemanticLabel,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final bool showDot;
+  final String? dotSemanticLabel;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-    child: Text(
-      text.toUpperCase(),
-      style: TextStyle(
-        color: AppColors.of(context).muted,
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.0,
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      label: dotSemanticLabel != null ? '$label, $dotSemanticLabel' : null,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(11, 7, 11, 9),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? colors.ink : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? colors.ink : colors.muted,
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+              if (showDot) ...[
+                const SizedBox(width: 6),
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: colors.statusWarning,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-class _PasswordCard extends StatefulWidget {
-  const _PasswordCard({
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({
     required this.auth,
     required this.isOidcFallback,
   });
@@ -461,16 +548,29 @@ class _PasswordCard extends StatefulWidget {
   final AuthController auth;
   final bool isOidcFallback;
 
+  static Future<void> show(
+    BuildContext context, {
+    required AuthController auth,
+    required bool isOidcFallback,
+  }) => showDialog<void>(
+    context: context,
+    builder: (_) => _PasswordDialog(
+      auth: auth,
+      isOidcFallback: isOidcFallback,
+    ),
+  );
+
   @override
-  State<_PasswordCard> createState() => _PasswordCardState();
+  State<_PasswordDialog> createState() => _PasswordDialogState();
 }
 
-class _PasswordCardState extends State<_PasswordCard> {
+class _PasswordDialogState extends State<_PasswordDialog> {
   final _formKey = GlobalKey<FormState>();
   final _currentPasswordController = TextEditingController();
   final _usernameController = TextEditingController();
   final _newPasswordController = TextEditingController();
   bool _saving = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -482,7 +582,10 @@ class _PasswordCardState extends State<_PasswordCard> {
 
   Future<void> _submit() async {
     if (_saving || !_formKey.currentState!.validate()) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       final ok = await widget.auth.changePassword(
         password: _newPasswordController.text,
@@ -494,11 +597,22 @@ class _PasswordCardState extends State<_PasswordCard> {
       if (!mounted) return;
       final s = context.t;
       if (ok) {
-        _currentPasswordController.clear();
-        _newPasswordController.clear();
-        notifyMessage(context, s.passwordUpdated);
+        final messenger = ScaffoldMessenger.of(context);
+        final colors = AppColors.of(context);
+        Navigator.pop(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: colors.elevated,
+              content: Text(
+                s.passwordUpdated,
+                style: TextStyle(color: colors.ink),
+              ),
+            ),
+          );
       } else {
-        notifyMessage(context, s.passwordUpdateFailed, error: true);
+        setState(() => _error = s.passwordUpdateFailed);
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -508,71 +622,96 @@ class _PasswordCardState extends State<_PasswordCard> {
   @override
   Widget build(BuildContext context) {
     final s = context.t;
+    final colors = AppColors.of(context);
     final title = widget.isOidcFallback
         ? s.setFallbackPassword
         : s.changePassword;
-    return ConsoleSectionCard(
-      title: title,
-      subtitle: widget.isOidcFallback
-          ? s.fallbackPasswordDescription
-          : s.passwordDescription,
-      children: [
-        Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.isOidcFallback)
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text(title),
+        content: SizedBox(
+          width: 420,
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  widget.isOidcFallback
+                      ? s.fallbackPasswordDescription
+                      : s.passwordDescription,
+                  style: TextStyle(color: colors.muted, fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                if (widget.isOidcFallback)
+                  TextFormField(
+                    key: const ValueKey('settings-fallback-username'),
+                    controller: _usernameController,
+                    autofocus: true,
+                    enabled: !_saving,
+                    decoration: InputDecoration(labelText: s.username),
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    validator: (value) =>
+                        (value?.trim().isEmpty ?? true) ? s.valueRequired : null,
+                  )
+                else
+                  TextFormField(
+                    key: const ValueKey('settings-current-password'),
+                    controller: _currentPasswordController,
+                    autofocus: true,
+                    enabled: !_saving,
+                    decoration: InputDecoration(labelText: s.currentPassword),
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    validator: (value) =>
+                        (value?.isEmpty ?? true) ? s.valueRequired : null,
+                  ),
+                const SizedBox(height: 12),
                 TextFormField(
-                  key: const ValueKey('settings-fallback-username'),
-                  controller: _usernameController,
-                  decoration: InputDecoration(labelText: s.username),
-                  enableSuggestions: false,
-                  autocorrect: false,
-                  validator: (value) =>
-                      (value?.trim().isEmpty ?? true) ? s.valueRequired : null,
-                )
-              else
-                TextFormField(
-                  key: const ValueKey('settings-current-password'),
-                  controller: _currentPasswordController,
-                  decoration: InputDecoration(labelText: s.currentPassword),
+                  key: const ValueKey('settings-new-password'),
+                  controller: _newPasswordController,
+                  enabled: !_saving,
+                  decoration: InputDecoration(labelText: s.newPassword),
                   obscureText: true,
                   enableSuggestions: false,
                   autocorrect: false,
-                  validator: (value) =>
-                      (value?.isEmpty ?? true) ? s.valueRequired : null,
+                  validator: (value) => (value == null || value.length < 12)
+                      ? s.passwordMinimum
+                      : null,
                 ),
-              const SizedBox(height: 12),
-              TextFormField(
-                key: const ValueKey('settings-new-password'),
-                controller: _newPasswordController,
-                decoration: InputDecoration(labelText: s.newPassword),
-                obscureText: true,
-                enableSuggestions: false,
-                autocorrect: false,
-                validator: (value) => (value == null || value.length < 12)
-                    ? s.passwordMinimum
-                    : null,
-              ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton(
-                  key: const ValueKey('settings-password-submit'),
-                  onPressed: _saving ? null : _submit,
-                  child: _saving
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(title),
-                ),
-              ),
-            ],
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _error!,
+                    style: TextStyle(color: colors.statusError, fontSize: 12.5),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-password-submit'),
+            onPressed: _saving ? null : _submit,
+            child: _saving
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(title),
+          ),
+        ],
+      ),
     );
   }
 }

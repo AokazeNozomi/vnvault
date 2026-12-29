@@ -10,6 +10,7 @@ import '../extensions/extensions_controller.dart';
 import '../extensions/extensions_model.dart';
 import '../stores/store_credential_button.dart';
 import '../stores/store_credential_dialog.dart';
+import 'settings_chrome.dart';
 
 String? _storeReadinessHint(
   BuildContext context,
@@ -57,15 +58,40 @@ String _accountSubtitle(
   ].join(' · ');
 }
 
-/// Admin Settings section for linking and managing multi-account store
+/// Tag-free Settings tab for linking and managing multi-account store
 /// extensions (Steam QR/credentials, GOG OAuth, JAST 2FA/magic-link, DLsite,
 /// itch.io, purchase export JSON, bearer tokens).
-class ConnectedStoresSection extends ConsumerWidget {
-  const ConnectedStoresSection({super.key});
+class ConnectedStoresSection extends ConsumerStatefulWidget {
+  const ConnectedStoresSection({
+    this.onBrowseStores,
+    this.onOpenUpdates,
+    super.key,
+  });
+
+  final VoidCallback? onBrowseStores;
+  final VoidCallback? onOpenUpdates;
+
+  @override
+  ConsumerState<ConnectedStoresSection> createState() =>
+      _ConnectedStoresSectionState();
+}
+
+class _ConnectedStoresSectionState
+    extends ConsumerState<ConnectedStoresSection> {
+  bool _editing = false;
+  bool _disarmScheduled = false;
+
+  void _disarmIfEmpty() {
+    if (!_editing || _disarmScheduled) return;
+    _disarmScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _disarmScheduled = false;
+      if (mounted && _editing) setState(() => _editing = false);
+    });
+  }
 
   Future<Future<void> Function()?> _prepareAddAccount(
     BuildContext context,
-    WidgetRef ref,
     InstalledExtension store,
   ) {
     if (!extensionCanConfigureCredential(store)) return Future.value();
@@ -83,38 +109,93 @@ class ConnectedStoresSection extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final s = context.t;
     final colors = AppColors.of(context);
-    return ConsoleSectionCard(
-      title: s.connectedStores,
-      children: [
-        ConsoleFetch(
-          value: ref.watch(extensionCatalogProvider),
-          onRetry: () => ref.invalidate(extensionCatalogProvider),
-          builder: (data) {
-            final stores = data.extensions
-                .where((e) => e.kind == 'store')
-                .toList(growable: false);
-            if (stores.isEmpty) {
-              return Text(
-                s.noStoresInstalled,
-                style: TextStyle(color: colors.muted, fontSize: 13),
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final store in stores)
-                  _StoreExtensionEntry(
-                    store: store,
-                    onAddAccount: () => _prepareAddAccount(context, ref, store),
+    final updates = ref.watch(extensionUpdatesProvider);
+
+    return ConsoleFetch(
+      value: ref.watch(extensionCatalogProvider),
+      onRetry: () => ref.invalidate(extensionCatalogProvider),
+      builder: (data) {
+        final stores = data.extensions
+            .where((e) => e.kind == 'store')
+            .toList(growable: false);
+        final hasConfigured = stores.any(
+          (store) =>
+              store.configured ||
+              store.accounts.any((account) => account.configured),
+        );
+        if (!hasConfigured && _editing) _disarmIfEmpty();
+        final editing = _editing && hasConfigured;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    s.storesTabSubtitle,
+                    style: TextStyle(color: colors.muted, fontSize: 12.5),
                   ),
-              ],
-            );
-          },
-        ),
-      ],
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (hasConfigured)
+                        SettingsEditButton(
+                          key: const ValueKey('stores-edit-button'),
+                          editing: editing,
+                          onPressed: () =>
+                              setState(() => _editing = !editing),
+                        ),
+                      if (!editing && widget.onBrowseStores != null)
+                        OutlinedButton(
+                          onPressed: widget.onBrowseStores,
+                          child: Text(s.extBrowseStores),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (stores.isEmpty)
+              SettingsCard(
+                children: [
+                  SettingsRow(
+                    title: s.noStoresInstalled,
+                    actions: [
+                      if (widget.onBrowseStores != null)
+                        FilledButton(
+                          onPressed: widget.onBrowseStores,
+                          child: Text(s.extBrowseStores),
+                        ),
+                    ],
+                  ),
+                ],
+              )
+            else
+              SettingsCard(
+                editing: editing,
+                children: [
+                  for (final store in stores)
+                    _StoreExtensionEntry(
+                      store: store,
+                      update: updates[store.id],
+                      editing: editing,
+                      onOpenUpdates: widget.onOpenUpdates,
+                      onAddAccount: () => _prepareAddAccount(context, store),
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -122,11 +203,46 @@ class ConnectedStoresSection extends ConsumerWidget {
 class _StoreExtensionEntry extends StatelessWidget {
   const _StoreExtensionEntry({
     required this.store,
+    required this.update,
+    required this.editing,
     required this.onAddAccount,
+    this.onOpenUpdates,
   });
 
   final InstalledExtension store;
+  final RepositoryExtension? update;
+  final bool editing;
+  final VoidCallback? onOpenUpdates;
   final Future<Future<void> Function()?> Function() onAddAccount;
+
+  Widget _subtitleWithUpdate(
+    BuildContext context,
+    String base,
+  ) {
+    final colors = AppColors.of(context);
+    final available = update;
+    if (available == null) {
+      return Text(
+        base,
+        style: TextStyle(color: colors.muted, fontSize: 12),
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(color: colors.muted, fontSize: 12),
+        children: [
+          TextSpan(text: '$base · '),
+          TextSpan(
+            text: context.t.extVersionAvailable(version: available.version),
+            style: TextStyle(
+              color: colors.statusWarning,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -138,34 +254,35 @@ class _StoreExtensionEntry extends StatelessWidget {
         store.accounts.length < maxStoreAccounts;
 
     Widget addButton() => ConsoleActionButton.prepared(
-      s.addAccount,
-      Icons.person_add_outlined,
+      '+ ${s.addAccount}',
+      null,
       onAddAccount,
     );
 
     if (store.accounts.isEmpty) {
       final invalid = store.credentialInvalid;
-      final statusColor = !store.enabled
+      final dotColor = !store.enabled
           ? colors.muted
           : invalid
           ? colors.statusError
           : store.configured
           ? colors.statusReady
           : colors.muted;
-      return ConsoleRow(
+      return SettingsRow(
         title: store.name,
-        icon: Icons.storefront_outlined,
-        iconColor: statusColor,
-        badges: [
-          if (store.configured && !invalid && store.enabled)
-            StatusBadge(s.connected, color: colors.statusReady)
-          else if (invalid)
-            StatusBadge(s.invalidCredential, color: colors.statusError),
-        ],
-        subtitle: _accountSubtitle(context, store),
+        statusDotColor: dotColor,
+        subtitleWidget: _subtitleWithUpdate(
+          context,
+          _accountSubtitle(context, store),
+        ),
         actions: [
-          StoreCredentialButton(store),
-          if (canAdd && store.configured) addButton(),
+          if (!editing && update != null && onOpenUpdates != null)
+            FilledButton(
+              onPressed: onOpenUpdates,
+              child: Text(s.extUpdate),
+            ),
+          StoreCredentialButton(store, editing: editing),
+          if (!editing && canAdd && store.configured) addButton(),
         ],
       );
     }
@@ -173,51 +290,52 @@ class _StoreExtensionEntry extends StatelessWidget {
     final existingIds = store.accounts.map((item) => item.id).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        ConsoleRow(
+        SettingsRow(
           title: store.name,
-          icon: Icons.storefront_outlined,
-          subtitle: !store.enabled
-              ? s.extDisabled
-              : '${store.accounts.length} accounts',
-          badges: [
-            StatusBadge('${store.accounts.length}'),
+          subtitleWidget: _subtitleWithUpdate(
+            context,
+            !store.enabled
+                ? s.extDisabled
+                : s.storeAccountCount(count: store.accounts.length),
+          ),
+          actions: [
+            if (!editing && update != null && onOpenUpdates != null)
+              FilledButton(
+                onPressed: onOpenUpdates,
+                child: Text(s.extUpdate),
+              ),
+            if (!editing && canAdd) addButton(),
           ],
-          actions: [if (canAdd) addButton()],
         ),
-        for (final account in store.accounts)
+        for (final account in store.accounts) ...[
+          Divider(height: 1, thickness: 1, color: colors.hairline),
           Padding(
-            padding: const EdgeInsets.only(left: 20),
-            child: ConsoleRow(
+            padding: const EdgeInsets.only(left: 16),
+            child: SettingsRow(
               title: account.label.isNotEmpty
                   ? '${account.label} (${account.id})'
                   : account.id == defaultStoreAccountId
                   ? s.defaultAccount
                   : account.id,
-              icon: Icons.account_circle_outlined,
-              iconColor: account.credentialInvalid
+              statusDotColor: account.credentialInvalid
                   ? colors.statusError
                   : account.configured && store.enabled
                   ? colors.statusReady
                   : colors.muted,
-              badges: [
-                if (account.configured &&
-                    !account.credentialInvalid &&
-                    store.enabled)
-                  StatusBadge(s.connected, color: colors.statusReady)
-                else if (account.credentialInvalid)
-                  StatusBadge(s.invalidCredential, color: colors.statusError),
-              ],
               subtitle: _accountSubtitle(context, store, account: account),
               actions: [
                 StoreCredentialButton(
                   store,
                   account: account,
                   existingAccountIds: existingIds,
+                  editing: editing,
                 ),
               ],
             ),
           ),
+        ],
       ],
     );
   }

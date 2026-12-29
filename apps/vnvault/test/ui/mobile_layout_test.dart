@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 import 'package:vnvault/main.dart';
-import 'package:vnvault/ui/glass_controls.dart';
+import 'package:vnvault/features/settings/settings_chrome.dart';
 
 import '../support/test_folder.dart';
 
@@ -77,10 +77,10 @@ void main() {
         }
         await press(find.text('Reduce transparency'));
         final toggle = find.widgetWithText(
-          FocusableGlassSwitchRow,
+          SettingsToggleRow,
           'Reduce transparency',
         );
-        expect(tester.widget<FocusableGlassSwitchRow>(toggle).value, isTrue);
+        expect(tester.widget<SettingsToggleRow>(toggle).value, isTrue);
         expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),

@@ -218,6 +218,7 @@ class RepositoryExtension {
   const RepositoryExtension({
     required this.id,
     required this.name,
+    required this.kind,
     required this.version,
     required this.sha256,
     required this.approval,
@@ -225,18 +226,29 @@ class RepositoryExtension {
     this.authHost,
   });
 
-  factory RepositoryExtension.fromJson(Json json) => RepositoryExtension(
-    id: json.field('id'),
-    name: json.field('name'),
-    version: json.field('version'),
-    sha256: json.field('sha256'),
-    approval: json.field('approval'),
-    authHost: json['authHost'] is String ? json['authHost'] as String : null,
-    hosts: json.stringifiedList('hosts'),
-  );
+  factory RepositoryExtension.fromJson(Json json) {
+    final id = json.field('id');
+    final rawKind = json['kind'];
+    final kind = rawKind == 'store' || rawKind == 'metadata'
+        ? rawKind as String
+        : id.startsWith('store-')
+        ? 'store'
+        : 'metadata';
+    return RepositoryExtension(
+      id: id,
+      name: json.field('name'),
+      kind: kind,
+      version: json.field('version'),
+      sha256: json.field('sha256'),
+      approval: json.field('approval'),
+      authHost: json['authHost'] is String ? json['authHost'] as String : null,
+      hosts: json.stringifiedList('hosts'),
+    );
+  }
 
   final String id;
   final String name;
+  final String kind;
   final String version;
   final String sha256;
   final String approval;

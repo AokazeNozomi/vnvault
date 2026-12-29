@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,9 +9,11 @@ import 'package:vnvault/core/session_providers.dart';
 import 'package:vnvault/core/theme.dart';
 import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/launcher/runtime.dart';
+import 'package:vnvault/features/settings/settings_chrome.dart';
 import 'package:vnvault/features/settings/settings_controller.dart';
 import 'package:vnvault/features/settings/settings_view.dart';
 import 'package:vnvault/i18n/strings.g.dart';
+import 'package:vnvault/ui/console_chrome.dart';
 
 import '../../support/admin_console_harness.dart';
 import '../../support/fakes.dart';
@@ -95,17 +99,21 @@ void main() {
     },
   );
 
-  testWidgets('SettingsView hides Server (Admin) for non-admin and disconnected sessions', (
+  testWidgets('SettingsView hides admin tabs for non-admin and disconnected sessions', (
     tester,
   ) async {
     final player = ConsoleHarness(isWeb: true, isAdmin: false);
     await player.pump(tester, SettingsView(onDisconnect: () async {}));
-    expect(find.text(t.general.toUpperCase()), findsOneWidget);
-    expect(find.text(t.appearance), findsOneWidget);
-    expect(find.text(t.contentAndSpoilers), findsOneWidget);
-    expect(find.text(t.serverAdmin.toUpperCase()), findsNothing);
-    expect(find.text(t.connectedStores), findsNothing);
-    expect(find.text(t.devicesAndApiKeys), findsNothing);
+    expect(find.text(t.server.toUpperCase()), findsOneWidget);
+    expect(find.text(t.appearance.toUpperCase()), findsOneWidget);
+    expect(find.text(t.contentAndSpoilers.toUpperCase()), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-tab-stores')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-tab-extensions')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-tab-server')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-tab-security')), findsNothing);
+    expect(find.byType(StatusBadge), findsNothing);
+    expect(player.extensionCatalogCalls, 0);
+    expect(player.extensionInvokeCalls, 0);
 
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 900);
@@ -133,41 +141,141 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(t.serverAdmin.toUpperCase()), findsNothing);
+    expect(find.byKey(const ValueKey('settings-tab-stores')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-tab-security')), findsNothing);
     expect(find.text(t.notConnected), findsOneWidget);
     expect(find.text('Access token'), findsNothing);
+    expect(find.byType(StatusBadge), findsNothing);
   });
 
   testWidgets(
-    'SettingsView shows Server (Admin) sections for Web admin and omits Devices & API Keys on native admin',
+    'SettingsView shows tabbed admin views cleanly, omits Security on native admin, and renders zero StatusBadge tags',
     (tester) async {
       final nativeAdmin = ConsoleHarness(isWeb: false, isAdmin: true);
       await nativeAdmin.pump(tester, SettingsView(onDisconnect: () async {}));
-      await tester.scrollUntilVisible(
-        find.text(t.serverAdmin.toUpperCase()),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text(t.serverAdmin.toUpperCase()), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text(t.hostsAndSessions),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text(t.connectedStores), findsOneWidget);
-      expect(find.text(t.extensionsAndMetadata), findsOneWidget);
-      expect(find.text(t.storage), findsOneWidget);
-      expect(find.text(t.hostsAndSessions), findsOneWidget);
-      expect(find.text(t.devicesAndApiKeys), findsNothing);
+      expect(find.byKey(const ValueKey('settings-tab-general')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-stores')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-extensions')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-server')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-security')), findsNothing);
+      expect(find.byType(StatusBadge), findsNothing);
 
-    final webAdmin = ConsoleHarness(isWeb: true, isAdmin: true);
-    await webAdmin.pump(tester, SettingsView(onDisconnect: () async {}));
-    await tester.scrollUntilVisible(
-      find.text(t.devicesAndApiKeys),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text(t.devicesAndApiKeys), findsOneWidget);
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-stores')));
+      expect(find.text(t.noStoresInstalled), findsOneWidget);
+      expect(find.byType(StatusBadge), findsNothing);
+
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-extensions')));
+      expect(find.byKey(const ValueKey('ext-subtab-installed')), findsOneWidget);
+      expect(find.byType(StatusBadge), findsNothing);
+
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-server')));
+      expect(find.text(t.storage.toUpperCase()), findsOneWidget);
+      expect(find.text(t.hostsAndSessions.toUpperCase()), findsOneWidget);
+      expect(find.byType(StatusBadge), findsNothing);
+
+      final webAdmin = ConsoleHarness(isWeb: true, isAdmin: true);
+      await webAdmin.pump(tester, SettingsView(onDisconnect: () async {}));
+      expect(find.byKey(const ValueKey('settings-tab-security')), findsOneWidget);
+      await tapAndSettle(tester, find.byKey(const ValueKey('settings-tab-security')));
+      expect(find.text(t.devicesAndApiKeys.toUpperCase()), findsOneWidget);
+      expect(find.byType(StatusBadge), findsNothing);
     },
   );
+
+  testWidgets('SettingsCard and SettingsSubTabBar use Material, SettingsRow wraps cleanly at 520px, and SettingsSegmentRow exposes Semantics', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.dark),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 520,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SettingsSubTabBar<int>(
+                        items: const [
+                          (0, 'Installed', ValueKey('sub-0')),
+                          (1, 'Browse', ValueKey('sub-1')),
+                        ],
+                        selected: 0,
+                        onSelected: (_) {},
+                      ),
+                      const SizedBox(height: 12),
+                      SettingsCard(
+                        children: [
+                          SettingsRow(
+                            title: 'Long extension name',
+                            subtitle: '2.0.0 · Built-in',
+                            actions: [
+                              OutlinedButton(
+                                onPressed: () {},
+                                child: const Text('Disable'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () {},
+                                child: const Text('API key'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () {},
+                                child: const Text('Remove'),
+                              ),
+                            ],
+                          ),
+                          SettingsSegmentRow(
+                            title: 'Theme',
+                            labels: const ['Dark', 'Light', 'System'],
+                            selectedIndex: 1,
+                            onChanged: (_) {},
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .widget<Material>(
+              find
+                  .descendant(
+                    of: find.byType(SettingsSubTabBar<int>),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .color,
+        AppColors.dark.surface,
+      );
+      expect(
+        tester
+            .widget<Material>(
+              find
+                  .descendant(
+                    of: find.byType(SettingsCard),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .color,
+        AppColors.dark.surface,
+      );
+      final lightSemantics = tester.getSemantics(find.text('Light'));
+      expect(lightSemantics.flagsCollection.isSelected, Tristate.isTrue);
+      expect(lightSemantics.flagsCollection.isButton, isTrue);
+    } finally {
+      handle.dispose();
+    }
+  });
 }

@@ -41,7 +41,7 @@ final class StoresControllerProvider
   }
 }
 
-String _$storesControllerHash() => r'da1d601e928374982807d52f68b6ea6b61048146';
+String _$storesControllerHash() => r'6184ee9cc737677c74a42a141ea4e34467c226b1';
 
 abstract class _$StoresController extends $Notifier<StoresState> {
   StoresState build();

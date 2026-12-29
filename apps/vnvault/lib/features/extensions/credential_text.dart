@@ -16,6 +16,22 @@ bool extensionCanConfigureCredential(InstalledExtension extension) {
       (purchases || metadata || host.isNotEmpty);
 }
 
+/// Short display label for an extension repository (`Built-in` for `'bundled'`,
+/// hostname for third-party HTTPS URLs).
+String repositoryShortName(String url, [Translations? strings]) {
+  final s = strings ?? t;
+  if (url == 'bundled') return s.repoBuiltIn;
+  final host = Uri.tryParse(url)?.host ?? '';
+  return host.isNotEmpty ? host : url;
+}
+
+/// Full display label for security/trust confirmation dialogs (`Built-in` for
+/// `'bundled'`, full HTTPS URL for third-party repositories).
+String repositorySourceLabel(String url, [Translations? strings]) {
+  final s = strings ?? t;
+  return url == 'bundled' ? s.repoBuiltIn : url;
+}
+
 /// Formats the reviewed repository and credential destination summary shown in
 /// connect, add-account, and removal dialogs.
 String extensionCredentialDescription(
@@ -25,7 +41,9 @@ String extensionCredentialDescription(
   final s = strings ?? t;
   final host = extension.authHost ?? '';
   return [
-    s.extRepositoryLine(repository: extension.repository),
+    s.extRepositoryLine(
+      repository: repositorySourceLabel(extension.repository, s),
+    ),
     s.extCredentialDestination(host: host.isEmpty ? s.jsonImportOnly : host),
   ].join('\n');
 }

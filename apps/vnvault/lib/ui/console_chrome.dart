@@ -221,7 +221,7 @@ class ConsoleActionButton extends StatefulWidget {
   }) : action = null;
 
   final String label;
-  final IconData icon;
+  final IconData? icon;
   final Future<void> Function()? action;
   final Future<Future<void> Function()?> Function()? prepare;
   final bool primary;
@@ -275,20 +275,54 @@ class _ConsoleActionButtonState extends State<ConsoleActionButton> {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final enabled = widget.action != null || widget.prepare != null;
+    final onPressed = (_active || !enabled) ? null : _run;
+    final spinnerColor = widget.primary
+        ? colors.ink.withValues(alpha: 0.72)
+        : widget.destructive
+        ? colors.statusError
+        : colors.ink;
+    final destructiveStyle = widget.destructive
+        ? OutlinedButton.styleFrom(
+            foregroundColor: colors.statusError,
+            side: BorderSide(
+              color: colors.statusError.withValues(alpha: 0.45),
+            ),
+          )
+        : null;
+    if (widget.icon == null) {
+      final child = _active
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: spinnerColor,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(widget.label),
+              ],
+            )
+          : Text(widget.label);
+      return widget.primary
+          ? FilledButton(onPressed: onPressed, child: child)
+          : OutlinedButton(
+              onPressed: onPressed,
+              style: destructiveStyle,
+              child: child,
+            );
+    }
     final icon = _active
         ? SizedBox.square(
             dimension: 14,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: widget.primary
-                  ? colors.primaryFg
-                  : widget.destructive
-                  ? colors.statusError
-                  : colors.ink,
+              color: spinnerColor,
             ),
           )
         : Icon(widget.icon, size: 16);
-    final onPressed = (_active || !enabled) ? null : _run;
     return widget.primary
         ? FilledButton.icon(
             onPressed: onPressed,
@@ -299,14 +333,7 @@ class _ConsoleActionButtonState extends State<ConsoleActionButton> {
             onPressed: onPressed,
             icon: icon,
             label: Text(widget.label),
-            style: widget.destructive
-                ? OutlinedButton.styleFrom(
-                    foregroundColor: colors.statusError,
-                    side: BorderSide(
-                      color: colors.statusError.withValues(alpha: 0.45),
-                    ),
-                  )
-                : null,
+            style: destructiveStyle,
           );
   }
 }

@@ -47,6 +47,37 @@ Future<RepositoryCatalog> extensionRepository(Ref ref, String url) async {
   return RepositoryCatalog.fromJson(decodeJsonObject(raw));
 }
 
+@riverpod
+Map<String, RepositoryExtension> extensionUpdates(Ref ref) {
+  final catalog = ref.watch(extensionCatalogProvider).asData?.value;
+  if (catalog == null || catalog.extensions.isEmpty) return const {};
+  final allowedRepos = catalog.repositories.toSet();
+  final reposToCheck = {
+    for (final ext in catalog.extensions)
+      if (allowedRepos.contains(ext.repository)) ext.repository,
+  };
+  final byRepo = <String, Map<String, RepositoryExtension>>{};
+  for (final repoUrl in reposToCheck) {
+    final repoCatalog = ref
+        .watch(extensionRepositoryProvider(repoUrl))
+        .asData
+        ?.value;
+    if (repoCatalog == null) continue;
+    byRepo[repoUrl] = {for (final item in repoCatalog.extensions) item.id: item};
+  }
+  final updates = <String, RepositoryExtension>{};
+  for (final installed in catalog.extensions) {
+    final candidate = byRepo[installed.repository]?[installed.id];
+    if (candidate != null &&
+        candidate.approval.isNotEmpty &&
+        installed.approval.isNotEmpty &&
+        candidate.approval != installed.approval) {
+      updates[installed.id] = candidate;
+    }
+  }
+  return updates;
+}
+
 @Riverpod(keepAlive: true)
 class ExtensionsController extends _$ExtensionsController {
   @override
