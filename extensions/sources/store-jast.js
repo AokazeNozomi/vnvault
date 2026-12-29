@@ -24,6 +24,91 @@
     }
     return null;
   }
+  function normalizeCoverUrl(raw, cdnBase) {
+    if (typeof raw !== 'string') return null;
+    let value = raw.trim();
+    if (!value || value.length > 2048 || /[\x00-\x20\x7f\\]/.test(value)) return null;
+    if (value.startsWith('//')) {
+      value = 'https:' + value;
+    } else if (!value.startsWith('https://')) {
+      if (value.includes('://') || value.startsWith('data:') || value.startsWith('javascript:')) {
+        return null;
+      }
+      const base = (typeof cdnBase === 'string' && cdnBase.trim().startsWith('https://'))
+        ? cdnBase.trim().replace(/\/+$/, '') + '/'
+        : 'https://app.jaststore.com/media/image/';
+      const path = value.replace(/^\/+/, '');
+      if (!path) return null;
+      value = base + path;
+    }
+    if (value.length > 2048 || /[\x00-\x20\x7f\\]/.test(value)) return null;
+    if (!value.startsWith('https://')) return null;
+    return value;
+  }
+  function extractCoverUrl(row, variant) {
+    const cdnBase = variant?.imageCdnUrl ?? row?.imageCdnUrl ?? null;
+    const productImages = variant?.productImages ?? row?.productImages;
+    const preferredKeys = [
+      'PRODUCT_LIBRARY_CAPSULE',
+      'PRODUCT_VERTICAL_CAPSULE',
+      'PRODUCT_MAIN_CAPSULE',
+      'main',
+      'cover',
+      'tall',
+      'tallCatalog',
+    ];
+    const pickFromImage = img => {
+      if (!img) return null;
+      if (typeof img === 'string') return normalizeCoverUrl(img, cdnBase);
+      if (typeof img !== 'object') return null;
+      const thumbs = img.thumbnails && typeof img.thumbnails === 'object' ? img.thumbnails : null;
+      for (const candidate of [
+        thumbs?.tall,
+        thumbs?.tallCatalog,
+        thumbs?.main,
+        img.url,
+        img.thumbnailUrl,
+        img.path,
+      ]) {
+        const normalized = normalizeCoverUrl(candidate, cdnBase);
+        if (normalized) return normalized;
+      }
+      return null;
+    };
+    if (productImages && typeof productImages === 'object' && !Array.isArray(productImages)) {
+      for (const key of preferredKeys) {
+        if (Object.prototype.hasOwnProperty.call(productImages, key)) {
+          const url = pickFromImage(productImages[key]);
+          if (url) return url;
+        }
+      }
+      for (const [key, value] of Object.entries(productImages)) {
+        if (/background/i.test(key)) continue;
+        const url = pickFromImage(value);
+        if (url) return url;
+      }
+    } else if (Array.isArray(productImages)) {
+      for (const key of preferredKeys) {
+        const match = productImages.find(img => img && (img.type === key || img.imageType === key));
+        const url = pickFromImage(match);
+        if (url) return url;
+      }
+      const fallback = productImages.find(img => img && !/background/i.test(String(img.type ?? img.imageType ?? '')));
+      const url = pickFromImage(fallback);
+      if (url) return url;
+    }
+    const rawImages = Array.isArray(row?.images) ? row.images : [];
+    for (const key of preferredKeys) {
+      const match = rawImages.find(img => img && (img.type === key || img.imageType === key));
+      const url = pickFromImage(match);
+      if (url) return url;
+    }
+    for (const direct of [row?.coverUrl, row?.cover, row?.image, variant?.coverUrl, variant?.image]) {
+      const url = pickFromImage(direct);
+      if (url) return url;
+    }
+    return null;
+  }
   function loadPage(p) {
     const data = JSON.parse(api.http(base + '/user-games?page=' + p + '&itemsPerPage=50'));
     const rows = Array.isArray(data)
@@ -37,20 +122,36 @@
             : null;
     if (!rows) throw Error('Invalid catalog');
     const items = rows.map(row => {
-      const rawId = row?.gameId ?? row?.game?.id ?? row?.productId ?? row?.id;
+      const variant = row?.variant && typeof row.variant === 'object' ? row.variant : null;
+      const rawId = variant?.gameId ?? row?.gameId ?? row?.game?.id ?? variant?.productId ?? row?.productId ?? row?.id;
       const id = rawId == null ? '' : String(rawId).trim();
-      const title = String(row?.title ?? row?.name ?? row?.productName ?? row?.game?.name ?? '').trim();
+      const title = String(variant?.productName ?? row?.title ?? row?.name ?? row?.productName ?? row?.game?.name ?? '').trim();
       if (!id || !title) throw Error('Invalid product');
-      const flags = [row?.isAdult, row?.adult, row?.nsfw].filter(
-        v => v !== undefined && v !== null
-      );
-      const rating = String(row?.esrbRating ?? row?.eSRBRating ?? '').trim().toUpperCase();
-      const isAdult = flags.length > 0
-        ? flags.some(v => v !== false)
-        : !safeRatings.has(rating);
+      const flags = [
+        row?.isAdult,
+        row?.adult,
+        row?.nsfw,
+        variant?.isAdult,
+        variant?.adult,
+        variant?.nsfw,
+      ].filter(v => v !== undefined && v !== null);
+      const ratings = [
+        row?.esrbRating,
+        row?.eSRBRating,
+        variant?.esrbRating,
+        variant?.eSRBRating,
+      ]
+        .map(v => (v == null ? '' : String(v).trim().toUpperCase()))
+        .filter(v => v.length > 0);
+      const hasAdultFlag = flags.some(v => v !== false);
+      const hasUnsafeRating = ratings.some(r => !safeRatings.has(r));
+      const isAdult =
+        hasAdultFlag || hasUnsafeRating || (flags.length === 0 && ratings.length === 0);
       const translationId = translationIdFor(row);
+      const coverUrl = extractCoverUrl(row, variant);
       const item = {id, title, catalogPage: p, isAdult};
       if (translationId != null) item.translationId = translationId;
+      if (coverUrl != null) item.coverUrl = coverUrl;
       return item;
     });
     const total = Number.isInteger(data?.['hydra:totalItems'])

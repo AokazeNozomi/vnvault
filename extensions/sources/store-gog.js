@@ -9,6 +9,18 @@
     api.emitBatch(owned.slice((page - 1) * 100, page * 100));
     return {more: owned.length > 100 * page};
   }
+  function normalizeCoverUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    let value = raw.trim();
+    if (!value || value.length > 2048 || /[\x00-\x20\x7f\\]/.test(value)) return null;
+    if (value.startsWith('//')) value = 'https:' + value;
+    if (!value.startsWith('https://')) return null;
+    const pathEnd = value.split(/[?#]/, 1)[0];
+    if (!/\.(?:jpg|jpeg|png|webp)$/i.test(pathEnd)) {
+      value = pathEnd + '_glx_vertical_cover.jpg';
+    }
+    return value.length <= 2048 ? value : null;
+  }
   function loadPage(p) {
     const url = 'https://www.gog.com/account/getFilteredProducts?mediaType=1&sortBy=title&page=' + p;
     const data = JSON.parse(api.http(url));
@@ -22,12 +34,15 @@
         v => v !== undefined && v !== null
       );
       const isAdult = flags.length === 0 ? null : flags.some(v => v !== false);
-      return {
+      const coverUrl = normalizeCoverUrl(product.image);
+      const item = {
         id:String(product.id),
         title:product.title,
         catalogPage:p,
         isAdult,
       };
+      if (coverUrl != null) item.coverUrl = coverUrl;
+      return item;
     });
     return {games, more:data.totalPages > p};
   }

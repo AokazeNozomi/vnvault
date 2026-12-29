@@ -10,27 +10,141 @@ import '../domain/types.dart';
 import '../runtime/quickjs_worker.dart';
 import 'secret_store.dart';
 
+typedef _CachedSlice = ({
+  String approval,
+  DateTime modified,
+  int size,
+  Map<String, Json> byId,
+});
+
 class StoreCatalogCache {
   StoreCatalogCache({required this.secrets, required this.standardOnly});
 
+  static const _maxCachedSlices = 32;
+
   final ExtensionSecretStore secrets;
   final bool standardOnly;
+  final _slices = <String, _CachedSlice>{};
+
+  String _sliceKey(String id, String accountId) =>
+      '$id:$accountId:$standardOnly';
+
+  void _rememberSlice(
+    String id,
+    String accountId,
+    String approval,
+    FileStat stat,
+    Map<String, Json> byId,
+  ) {
+    final key = _sliceKey(id, accountId);
+    _slices.remove(key);
+    _slices[key] = (
+      approval: approval,
+      modified: stat.modified,
+      size: stat.size,
+      byId: byId,
+    );
+    while (_slices.length > _maxCachedSlices) {
+      _slices.remove(_slices.keys.first);
+    }
+  }
 
   Future<void> clear(
     String id, {
     String accountId = defaultStoreAccountId,
   }) async {
+    _slices.remove(_sliceKey(id, accountId));
     final cache = secrets.purchasesFile(id, accountId: accountId);
     if (await cache.exists()) {
       await cache.delete();
     }
   }
 
-  Future<void> clearAll(String id) =>
-      secrets.deleteAccountFiles(id, 'purchases');
+  Future<void> clearAll(String id) {
+    _slices.removeWhere((key, _) => key.startsWith('$id:'));
+    return secrets.deleteAccountFiles(id, 'purchases');
+  }
 
   Future<bool> exists(String id, {String accountId = defaultStoreAccountId}) =>
       secrets.purchasesFile(id, accountId: accountId).exists();
+
+  /// Looks up a single product in the encrypted store catalog cache without
+  /// decrypting the entire snapshot on every artwork tile request.
+  /// Returns `null` when unavailable, disabled, unconfigured, or corrupted.
+  Future<Json?> findCachedProduct(
+    Json data,
+    String productId, {
+    String accountId = defaultStoreAccountId,
+  }) async {
+    final id = data['id'] as String?;
+    final approval = data['approval'] as String?;
+    if (id == null ||
+        approval == null ||
+        !isValidStoreAccountId(accountId) ||
+        data['enabled'] != true ||
+        secrets.secretKey == null) {
+      return null;
+    }
+    try {
+      final secret = secrets.secretFile(id, accountId: accountId);
+      final cache = secrets.purchasesFile(id, accountId: accountId);
+      if (await FileSystemEntity.type(secret.path, followLinks: false) !=
+              FileSystemEntityType.file ||
+          await FileSystemEntity.type(cache.path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        _slices.remove(_sliceKey(id, accountId));
+        return null;
+      }
+      final stat = await cache.stat();
+      final key = _sliceKey(id, accountId);
+      final existing = _slices.remove(key);
+      if (existing != null &&
+          existing.approval == approval &&
+          existing.modified == stat.modified &&
+          existing.size == stat.size) {
+        _slices[key] = existing;
+        return existing.byId[productId];
+      }
+      if (await secrets.readCredential(data, accountId: accountId) == null) {
+        return null;
+      }
+      final context = utf8.encode(
+        jsonEncode([
+          'catalog',
+          secrets.secretContext(data, accountId: accountId),
+          approval,
+          standardOnly,
+        ]),
+      );
+      final loaded = await secrets.readSealedWithBytes(cache, aad: context);
+      if (loaded == null) return null;
+      final decoded = jsonDecode(loaded.plaintext) as Json;
+      final rows = decoded['items'] as List<dynamic>;
+      final byId = <String, Json>{};
+      for (final row in rows) {
+        if (row is Json && row['id'] is String) {
+          byId[row['id'] as String] = row;
+        }
+      }
+      _rememberSlice(id, accountId, approval, stat, byId);
+      return byId[productId];
+    } on SecretBoxAuthenticationError {
+      _slices.remove(_sliceKey(id, accountId));
+      return null;
+    } on FormatException {
+      _slices.remove(_sliceKey(id, accountId));
+      return null;
+    } on FileSystemException {
+      _slices.remove(_sliceKey(id, accountId));
+      return null;
+    } on TypeError {
+      _slices.remove(_sliceKey(id, accountId));
+      return null;
+    } on StateError {
+      _slices.remove(_sliceKey(id, accountId));
+      return null;
+    }
+  }
 
   Json _emptyCatalog() => <String, dynamic>{
     'items': <Json>[],
@@ -118,6 +232,11 @@ class StoreCatalogCache {
         jsonEncode(catalog),
         aad: context,
       );
+      final approval = data['approval'];
+      if (approval is String) {
+        final stat = await cache.stat();
+        _rememberSlice(id, accountId, approval, stat, products);
+      }
     } else {
       final ({String plaintext, List<int> sealed})? loaded;
       final Json decoded;

@@ -40,6 +40,26 @@ LOGIN_HOST = "login.dlsite.com"
 PLAY_HOST = "play.dlsite.com"
 DELIVERY_HOST = "download.dlsite.com"
 ALLOWED_HOSTS = frozenset({HOST, LOGIN_HOST, PLAY_HOST, DELIVERY_HOST})
+_COVER_HOSTS = frozenset({"img.dlsite.jp", "img.dlsite.com", "media.dlsite.com"})
+
+
+def _normalize_cover_url(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    trimmed = raw.strip()
+    if not trimmed or len(trimmed) > 2048 or re.search(r"[\x00-\x20\x7f\\]", trimmed):
+        return None
+    if trimmed.startswith("//"):
+        trimmed = "https:" + trimmed
+    parsed = urlsplit(trimmed)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.netloc != parsed.hostname
+        or parsed.hostname.lower() not in _COVER_HOSTS
+    ):
+        return None
+    return trimmed
 
 CODE = re.compile(r"^[RBV]J\d{6,8}$", re.ASCII)
 MAX_STDIN = 2 * 1024 * 1024
@@ -449,7 +469,11 @@ async def _fetch_owned(play_cookies: list[Message]) -> tuple[list[Message], list
             seen.add(work_id)
             title = str(work.work_name or "").strip() or work_id
             is_adult = work.age_category != 1
-            items.append({"id": work_id, "title": title, "isAdult": is_adult})
+            entry: Message = {"id": work_id, "title": title, "isAdult": is_adult}
+            cover_url = _normalize_cover_url(getattr(work, "work_image", None))
+            if cover_url is not None:
+                entry["coverUrl"] = cover_url
+            items.append(entry)
         refreshed = export_session(client.session.cookies.jar, PLAY_HOST)
         return items, refreshed
 

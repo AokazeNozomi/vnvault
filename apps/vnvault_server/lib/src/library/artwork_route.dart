@@ -3,9 +3,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
+import 'package:vnvault_client/validation.dart';
 
 import '../builds/files.dart' show FileAuthorization;
 import '../extensions/domain/manifest.dart';
+import '../extensions/domain/store_policy.dart';
+import '../extensions/domain/types.dart';
 import '../extensions/extensions.dart';
 import '../extensions/runtime/provider_transport.dart';
 import '../generated/protocol.dart';
@@ -34,19 +37,28 @@ typedef MetadataPayloadReader = Future<String?> Function(
   String cacheKey,
 );
 
+typedef StoreProductReader = Future<({
+  Map<String, dynamic> product,
+  Set<String> extraArtworkHosts,
+})?> Function(
+  String storeId,
+  String accountId,
+  String productId,
+);
+
 /// Authenticated server-side artwork proxy with per-read policy re-checks,
 /// magic-byte validation, and cache keyed by policy + canonical upstream URI.
 class ArtworkRoute extends Route {
   ArtworkRoute({
     required this.authorize,
     required this.cache,
-    ArtworkFetcher? fetcher,
+    this._fetcher,
     bool Function()? standardOnly,
     ReviewedArtworkReader? readReviewed,
     LibraryEntryReader? readEntry,
     MetadataPayloadReader? readMetadata,
-  }) : _fetcher = fetcher ?? _defaultTransport.artwork,
-       _standardOnly = standardOnly ?? (() => Extensions.instance.standardOnly),
+    this._readStoreProduct,
+  }) : _standardOnly = standardOnly ?? (() => Extensions.instance.standardOnly),
        _readReviewed = readReviewed ?? readArtwork,
        _readEntry =
            readEntry ??
@@ -56,7 +68,7 @@ class ArtworkRoute extends Route {
 
   static final _defaultTransport = ProviderTransport();
 
-  static const maxUpstreamBytes = 1024 * 1024;
+  static const maxUpstreamBytes = 4 * 1024 * 1024;
   static const _cacheControl = 'private, max-age=3600';
   static const _csp = "sandbox; default-src 'none'; frame-ancestors 'none'";
 
@@ -64,12 +76,26 @@ class ArtworkRoute extends Route {
     't.vndb.org',
     'cdn.steamgriddb.com',
     'cdn2.steamgriddb.com',
+    'shared.steamstatic.com',
     'shared.cloudflare.steamstatic.com',
     'shared.akamai.steamstatic.com',
     'shared.fastly.steamstatic.com',
+    'store.akamai.steamstatic.com',
     'cdn.cloudflare.steamstatic.com',
     'cdn.akamai.steamstatic.com',
+    'cdn.fastly.steamstatic.com',
     'steamcdn-a.akamaihd.net',
+    'img.dlsite.jp',
+    'img.dlsite.com',
+    'media.dlsite.com',
+    'images.gog-statics.com',
+    'images-1.gog-statics.com',
+    'images-2.gog-statics.com',
+    'images-3.gog-statics.com',
+    'images-4.gog-statics.com',
+    'img.itch.zone',
+    'app.jaststore.com',
+    'app.jastusa.com',
   };
 
   static final _entryPattern = RegExp(
@@ -78,14 +104,18 @@ class ArtworkRoute extends Route {
   static final _steamPattern = RegExp(
     r'^/api/v1/artwork/steam/([1-9][0-9]{0,14})/(capsule|header)$',
   );
+  static final _dlsiteProductPattern = RegExp(r'^[RBV]J\d{6,8}$');
+  static final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
+  static final _encodedSlash = RegExp(r'%(?:2f|5c)', caseSensitive: false);
 
   final FileAuthorization authorize;
   final ArtworkCache cache;
-  final ArtworkFetcher _fetcher;
+  final ArtworkFetcher? _fetcher;
   final bool Function() _standardOnly;
   final ReviewedArtworkReader _readReviewed;
   final LibraryEntryReader _readEntry;
   final MetadataPayloadReader _readMetadata;
+  final StoreProductReader? _readStoreProduct;
 
   static Future<String?> _defaultReadMetadata(
     Session session,
@@ -96,6 +126,23 @@ class ArtworkRoute extends Route {
       where: (item) => item.vndbId.equals(cacheKey),
     );
     return row?.payload;
+  }
+
+  Future<List<int>> _fetch(
+    Uri uri, {
+    required int limit,
+    required Set<String> extraHosts,
+  }) {
+    final override = _fetcher;
+    if (override != null) {
+      return override(uri, limit: limit);
+    }
+    return _defaultTransport.artwork(
+      uri,
+      limit: limit,
+      allowRedirect: (target) =>
+          _canonicalize(target, extraHosts: extraHosts) != null,
+    );
   }
 
   @override
@@ -140,7 +187,115 @@ class ArtworkRoute extends Route {
       final kind = steamMatch[2]!;
       return _serveSteam(appId, kind, input, isHead: isHead);
     }
+    if (url.path.startsWith('/api/v1/artwork/store/')) {
+      return _serveStore(url, input, caller: caller, isHead: isHead);
+    }
     return Response(404);
+  }
+
+  Future<Response> _serveStore(
+    Uri url,
+    Headers input, {
+    required AuthenticationInfo caller,
+    required bool isHead,
+  }) async {
+    if (_encodedSlash.hasMatch(url.path) || url.path.contains('..')) {
+      return Response(404);
+    }
+    final segments = url.pathSegments;
+    if (segments.length != 7 ||
+        segments[0] != 'api' ||
+        segments[1] != 'v1' ||
+        segments[2] != 'artwork' ||
+        segments[3] != 'store') {
+      return Response(404);
+    }
+    final storeId = segments[4];
+    final accountId = segments[5];
+    final productId = segments[6];
+    if (!storeIdPattern.hasMatch(storeId) ||
+        !isValidStoreAccountId(accountId) ||
+        productId.isEmpty ||
+        productId.length > 256 ||
+        productId == '.' ||
+        productId == '..' ||
+        productId.contains('/') ||
+        productId.contains(r'\') ||
+        _controlChars.hasMatch(productId)) {
+      return Response(404);
+    }
+    if (!caller.scopes.contains(const Scope('admin'))) {
+      return Response(403);
+    }
+    final reader = _readStoreProduct;
+    if (reader == null) return Response(404);
+    final cached = await reader(storeId, accountId, productId);
+    if (cached == null) return Response(404);
+    final product = cached.product;
+    final extraHosts = cached.extraArtworkHosts;
+    final standardOnly = _standardOnly();
+    if (standardOnly) {
+      final allowsUnrated =
+          BundledStorePolicy.all[storeId]?.allowsUnratedCatalog ?? false;
+      if (product['isAdult'] == true ||
+          (!allowsUnrated && product['isAdult'] != false)) {
+        return Response(404);
+      }
+    }
+    final candidates = <Uri>[];
+    final seen = <String>{};
+    void addCandidate(Uri? raw) {
+      if (raw == null) return;
+      final canonical = _canonicalize(raw, extraHosts: extraHosts);
+      if (canonical != null && seen.add(canonical.toString())) {
+        candidates.add(canonical);
+      }
+    }
+
+    final rawCover = product['coverUrl'];
+    if (rawCover is String && rawCover.trim().isNotEmpty) {
+      var trimmed = rawCover.trim();
+      if (trimmed.startsWith('//')) trimmed = 'https:$trimmed';
+      addCandidate(Uri.tryParse(trimmed));
+    }
+    if (storeId == 'store-steam' && steamAppIdPattern.hasMatch(productId)) {
+      addCandidate(_steamCapsuleUri(productId));
+      addCandidate(_steamHeaderUri(productId));
+    } else if (storeId == 'store-dlsite' &&
+        _dlsiteProductPattern.hasMatch(productId)) {
+      final prefix = productId.substring(0, 2);
+      final digits = productId.substring(2);
+      final numeric = int.tryParse(digits);
+      if (numeric != null && numeric > 0) {
+        final bucketNum = ((numeric + 999) ~/ 1000) * 1000;
+        final bucket = '$prefix${bucketNum.toString().padLeft(digits.length, '0')}';
+        final category = switch (prefix) {
+          'VJ' => 'professional',
+          'BJ' => 'books',
+          _ => 'doujin',
+        };
+        addCandidate(
+          Uri.https(
+            'img.dlsite.jp',
+            '/modpub/images2/work/$category/$bucket/${productId}_img_main.jpg',
+          ),
+        );
+        addCandidate(
+          Uri.https(
+            'img.dlsite.jp',
+            '/resize/images2/work/$category/$bucket/${productId}_img_main_240x240.jpg',
+          ),
+        );
+      }
+    }
+    if (candidates.isEmpty) return Response(404);
+    return _fetchCached(
+      candidates,
+      standardOnly: standardOnly,
+      input: input,
+      isHead: isHead,
+      extraHosts: extraHosts,
+    );
   }
 
   Future<Response> _serveEntry(
@@ -215,6 +370,16 @@ class ArtworkRoute extends Route {
     );
   }
 
+  static Uri _steamCapsuleUri(String appId) => Uri.https(
+    'shared.steamstatic.com',
+    '/store_item_assets/steam/apps/$appId/library_600x900.jpg',
+  );
+
+  static Uri _steamHeaderUri(String appId) => Uri.https(
+    'shared.steamstatic.com',
+    '/store_item_assets/steam/apps/$appId/header.jpg',
+  );
+
   Future<Response> _serveSteam(
     String appId,
     String kind,
@@ -222,14 +387,8 @@ class ArtworkRoute extends Route {
     required bool isHead,
   }) async {
     final standardOnly = _standardOnly();
-    final capsule = Uri.https(
-      'shared.cloudflare.steamstatic.com',
-      '/store_item_assets/steam/apps/$appId/library_600x900.jpg',
-    );
-    final header = Uri.https(
-      'shared.cloudflare.steamstatic.com',
-      '/store_item_assets/steam/apps/$appId/header.jpg',
-    );
+    final capsule = _steamCapsuleUri(appId);
+    final header = _steamHeaderUri(appId);
     final candidates = kind == 'capsule' ? [capsule, header] : [header];
     return _fetchCached(
       candidates,
@@ -244,10 +403,11 @@ class ArtworkRoute extends Route {
     required bool standardOnly,
     required Headers input,
     required bool isHead,
+    Set<String> extraHosts = const {},
   }) async {
     var failureStatus = 404;
     for (final rawCandidate in candidates) {
-      final canonical = _canonicalize(rawCandidate);
+      final canonical = _canonicalize(rawCandidate, extraHosts: extraHosts);
       if (canonical == null) {
         failureStatus = 404;
         continue;
@@ -264,7 +424,11 @@ class ArtworkRoute extends Route {
         );
       }
       try {
-        final bytes = await _fetcher(canonical, limit: maxUpstreamBytes);
+        final bytes = await _fetch(
+          canonical,
+          limit: maxUpstreamBytes,
+          extraHosts: extraHosts,
+        );
         if (bytes.isEmpty ||
             bytes.length > maxUpstreamBytes ||
             detectImageMime(bytes) == null) {
@@ -292,7 +456,7 @@ class ArtworkRoute extends Route {
     return Response(failureStatus);
   }
 
-  static Uri? _canonicalize(Uri uri) {
+  static Uri? _canonicalize(Uri uri, {Set<String> extraHosts = const {}}) {
     if (uri.scheme.toLowerCase() != 'https' ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
@@ -308,7 +472,10 @@ class ArtworkRoute extends Route {
       query: uri.hasQuery ? uri.query : null,
     );
     try {
-      validateAllowedHttpsOrigin(canonical, allowedHosts);
+      validateAllowedHttpsOrigin(
+        canonical,
+        extraHosts.isEmpty ? allowedHosts : {...allowedHosts, ...extraHosts},
+      );
     } on FormatException {
       return null;
     }

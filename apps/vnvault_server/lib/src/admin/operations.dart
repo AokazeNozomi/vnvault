@@ -403,6 +403,16 @@ class AdminService {
         StartStoreOAuthCommand(:final id) => jsonEncode(
           await _extensions.startStoreOAuth(id),
         ),
+        PreviewRepositoryCommand(:final url) => jsonEncode(
+          await _extensions.previewRepository(url),
+        ),
+        AddRepositoryCommand(:final url, :final hosts) => jsonEncode(
+          await _extensions.addRepository(url, hosts),
+        ),
+        RemoveRepositoryCommand(:final url) => () async {
+          await _extensions.removeRepository(url);
+          return jsonEncode({'ok': true});
+        }(),
         InstallApprovedCommand() => _runTrackedJob(
           'installApproved:${command.id}',
           command.action,

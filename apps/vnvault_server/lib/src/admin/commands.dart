@@ -286,7 +286,27 @@ final class StartStoreOAuthCommand extends AdminCommand {
   final String id;
 }
 
+final class PreviewRepositoryCommand extends AdminCommand {
+  const PreviewRepositoryCommand({required this.url})
+    : super('previewRepository');
+  final String url;
+}
+
+final class AddRepositoryCommand extends AdminCommand {
+  const AddRepositoryCommand({required this.url, required this.hosts})
+    : super('addRepository');
+  final String url;
+  final List<String> hosts;
+}
+
+final class RemoveRepositoryCommand extends AdminCommand {
+  const RemoveRepositoryCommand({required this.url})
+    : super('removeRepository');
+  final String url;
+}
+
 const maxDownloadBatchSize = 100;
+const _maxRepositoryHosts = 32;
 
 bool _validReview(Object? value) => value is String && isSha256Hex(value);
 
@@ -560,6 +580,45 @@ AdminCommand _parseOperation(
     case 'startStoreOAuth':
       if (id is! String || !storeIdPattern.hasMatch(id)) invalid();
       return StartStoreOAuthCommand(id: id);
+    case 'previewRepository':
+    case 'removeRepository':
+      final url = request['url'];
+      if (url is! String ||
+          url.trim().isEmpty ||
+          url.trim().length > 2048 ||
+          controlCharactersPattern.hasMatch(url)) {
+        invalid();
+      }
+      return action == 'previewRepository'
+          ? PreviewRepositoryCommand(url: url.trim())
+          : RemoveRepositoryCommand(url: url.trim());
+    case 'addRepository':
+      final url = request['url'];
+      final rawHosts = request['hosts'];
+      if (url is! String ||
+          url.trim().isEmpty ||
+          url.trim().length > 2048 ||
+          controlCharactersPattern.hasMatch(url)) {
+        invalid();
+      }
+      if (rawHosts != null &&
+          (rawHosts is! List<dynamic> ||
+              rawHosts.length > _maxRepositoryHosts ||
+              !rawHosts.every(
+                (item) =>
+                    item is String &&
+                    item.trim().isNotEmpty &&
+                    item.trim().length <= 255 &&
+                    !controlCharactersPattern.hasMatch(item),
+              ))) {
+        invalid();
+      }
+      return AddRepositoryCommand(
+        url: url.trim(),
+        hosts: rawHosts == null
+            ? const []
+            : [for (final item in rawHosts as List<dynamic>) (item as String).trim()],
+      );
     case 'cancelDownload':
       if (!isJobId) invalid();
       return CancelDownloadCommand(id: id);

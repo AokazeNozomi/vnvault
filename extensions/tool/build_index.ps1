@@ -6,11 +6,11 @@ $providers = @(
     @('metadata-dlsite', 'DLsite', @('www.dlsite.com'), $null, $true, '1.1.0'),
     @('metadata-erogamescape', 'ErogameScape', @(), $null, $true, '1.0.0'),
     @('metadata-steamgriddb', 'SteamGridDB', @('www.steamgriddb.com'), 'www.steamgriddb.com', $false, '1.1.0'),
-    @('store-itch', 'itch.io', @('api.itch.io'), 'api.itch.io', $false, '1.2.0'),
+    @('store-itch', 'itch.io', @('api.itch.io'), 'api.itch.io', $false, '1.2.1'),
     @('store-steam', 'Steam', @('api.steampowered.com', 'store.steampowered.com'), 'api.steampowered.com', $false, '1.4.0'),
-    @('store-gog', 'GOG', @('www.gog.com', 'embed.gog.com'), 'www.gog.com', $false, '1.2.0'),
+    @('store-gog', 'GOG', @('www.gog.com', 'embed.gog.com'), 'www.gog.com', $false, '1.2.1'),
     @('store-dlsite', 'DLsite', @('www.dlsite.com', 'play.dlsite.com'), 'www.dlsite.com', $false, '2.0.0'),
-    @('store-jast', 'JAST USA', @('app.jaststore.com'), 'app.jaststore.com', $false, '2.0.0')
+    @('store-jast', 'JAST USA', @('app.jaststore.com'), 'app.jaststore.com', $false, '2.1.0')
 )
 $rows = foreach ($provider in $providers) {
     $id, $name, $hosts, $authHost, $adult, $version = $provider

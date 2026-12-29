@@ -115,6 +115,88 @@ void main() {
         returnsNormally,
       );
     });
+
+    test('resolveArtworkRedirect follows vetted HTTPS targets and enforces hop limit', () {
+      bool allowSteam(Uri target) =>
+          target.scheme == 'https' &&
+          const {
+            'shared.cloudflare.steamstatic.com',
+            'shared.steamstatic.com',
+          }.contains(target.host);
+      final source = Uri.https(
+        'shared.cloudflare.steamstatic.com',
+        '/store_item_assets/steam/apps/70/library_600x900.jpg',
+      );
+      expect(
+        ProviderTransport.resolveArtworkRedirect(
+          source,
+          301,
+          'https://shared.steamstatic.com/store_item_assets/steam/apps/70/library_600x900.jpg',
+          hop: 0,
+          maxRedirects: 3,
+          allowRedirect: allowSteam,
+        ),
+        Uri.https(
+          'shared.steamstatic.com',
+          '/store_item_assets/steam/apps/70/library_600x900.jpg',
+        ),
+      );
+      expect(
+        ProviderTransport.resolveArtworkRedirect(
+          source,
+          302,
+          '/relative/cover.jpg',
+          hop: 2,
+          maxRedirects: 3,
+          allowRedirect: allowSteam,
+        ),
+        Uri.https('shared.cloudflare.steamstatic.com', '/relative/cover.jpg'),
+      );
+      expect(
+        () => ProviderTransport.resolveArtworkRedirect(
+          source,
+          301,
+          'https://evil.example/cover.jpg',
+          hop: 0,
+          maxRedirects: 3,
+          allowRedirect: allowSteam,
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => ProviderTransport.resolveArtworkRedirect(
+          source,
+          301,
+          'http://shared.steamstatic.com/cover.jpg',
+          hop: 0,
+          maxRedirects: 3,
+          allowRedirect: allowSteam,
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => ProviderTransport.resolveArtworkRedirect(
+          source,
+          301,
+          'https://shared.steamstatic.com/cover.jpg',
+          hop: 3,
+          maxRedirects: 3,
+          allowRedirect: allowSteam,
+        ),
+        throwsStateError,
+      );
+      expect(
+        ProviderTransport.resolveArtworkRedirect(
+          source,
+          301,
+          'https://shared.steamstatic.com/cover.jpg',
+          hop: 0,
+          maxRedirects: 3,
+          allowRedirect: null,
+        ),
+        isNull,
+      );
+    });
   });
 
   group('detectImageMime', () {
@@ -611,15 +693,262 @@ void main() {
       );
       expect(res.statusCode, 200);
       expect(fetched, [
-        Uri.https('shared.cloudflare.steamstatic.com', '/store_item_assets/steam/apps/12345/library_600x900.jpg'),
-        Uri.https('shared.cloudflare.steamstatic.com', '/store_item_assets/steam/apps/12345/header.jpg'),
+        Uri.https('shared.steamstatic.com', '/store_item_assets/steam/apps/12345/library_600x900.jpg'),
+        Uri.https('shared.steamstatic.com', '/store_item_assets/steam/apps/12345/header.jpg'),
       ]);
       // Cached under the actual fetched canonical URI (header.jpg).
       final headerKey = ArtworkCache.keyFor(
-        Uri.https('shared.cloudflare.steamstatic.com', '/store_item_assets/steam/apps/12345/header.jpg'),
+        Uri.https('shared.steamstatic.com', '/store_item_assets/steam/apps/12345/header.jpg'),
         standardOnly: true,
       );
       expect(await cache.get(headerKey), isNotNull);
+    });
+
+    test('store artwork route validates auth, policy, hosts, cache, ETag, HEAD, and deterministic fallbacks', () async {
+      var standardOnly = true;
+      final fetched = <Uri>[];
+      final products = <String, ({Map<String, dynamic> product, Set<String> extraArtworkHosts})>{
+        'store-dlsite:default:RJ01014447': (
+          product: {'id': 'RJ01014447', 'title': 'Safe DLsite', 'isAdult': false},
+          extraArtworkHosts: const {},
+        ),
+        'store-dlsite:default:BJ000501': (
+          product: {'id': 'BJ000501', 'title': 'Safe Book', 'isAdult': false},
+          extraArtworkHosts: const {},
+        ),
+        'store-dlsite:default:VJ123456': (
+          product: {'id': 'VJ123456', 'title': 'Adult Pro', 'isAdult': true},
+          extraArtworkHosts: const {},
+        ),
+        'store-jast:alt:42': (
+          product: {
+            'id': '42',
+            'title': 'Safe JAST',
+            'isAdult': false,
+            'coverUrl': '//app.jaststore.com/media/image/cover.jpg',
+          },
+          extraArtworkHosts: const {},
+        ),
+        'store-gog:default:100': (
+          product: {
+            'id': '100',
+            'title': 'Unrated GOG',
+            'isAdult': null,
+            'coverUrl': 'https://images.gog-statics.com/hash_glx_vertical_cover.jpg',
+          },
+          extraArtworkHosts: const {},
+        ),
+        'store-itch:default:7': (
+          product: {
+            'id': '7',
+            'title': 'Bad Host Itch',
+            'isAdult': false,
+            'coverUrl': 'https://evil.example/cover.jpg',
+          },
+          extraArtworkHosts: const {},
+        ),
+        'store-custom:default:9': (
+          product: {
+            'id': '9',
+            'title': 'Custom Safe',
+            'isAdult': false,
+            'coverUrl': 'https://cdn.custom.example/box.png',
+          },
+          extraArtworkHosts: const {'cdn.custom.example'},
+        ),
+        'store-custom:default:10': (
+          product: {
+            'id': '10',
+            'title': 'Custom Unrated',
+            'isAdult': null,
+            'coverUrl': 'https://cdn.custom.example/unrated.png',
+          },
+          extraArtworkHosts: const {'cdn.custom.example'},
+        ),
+        'store-steam:default:70': (
+          product: {'id': '70', 'title': 'Half-Life', 'isAdult': false},
+          extraArtworkHosts: const {},
+        ),
+      };
+      final cache = ArtworkCache();
+      final route = ArtworkRoute(
+        authorize: (_, _) async => admin,
+        cache: cache,
+        standardOnly: () => standardOnly,
+        readStoreProduct: (storeId, accountId, productId) async =>
+            products['$storeId:$accountId:$productId'],
+        fetcher: (uri, {required limit}) async {
+          expect(limit, ArtworkRoute.maxUpstreamBytes);
+          fetched.add(uri);
+          if (uri.path.endsWith('/RJ01014447_img_main.jpg')) {
+            throw const UpstreamHttpException(404);
+          }
+          return uri.path.endsWith('.png') ? _png : _jpeg;
+        },
+      );
+
+      // Non-admin rejected with 403.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/RJ01014447'),
+          Headers.empty(),
+          caller: reader,
+        )).statusCode,
+        403,
+      );
+
+      // Query string -> 400; traversal / encoded slash / uncached -> 404.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/RJ01014447?x=1'),
+          Headers.empty(),
+          caller: admin,
+        )).statusCode,
+        400,
+      );
+      for (final bad in [
+        '/api/v1/artwork/store/store-dlsite/default/../RJ01014447',
+        '/api/v1/artwork/store/store-dlsite/default/a%2Fb',
+        '/api/v1/artwork/store/store-dlsite/default/a%5Cb',
+        '/api/v1/artwork/store/store-dlsite/default/missing',
+        '/api/v1/artwork/store/bad-id/default/1',
+        '/api/v1/artwork/store/store-dlsite/-bad/RJ01014447',
+      ]) {
+        expect(
+          (await route.serve(
+            session,
+            Uri.parse('https://host$bad'),
+            Headers.empty(),
+            caller: admin,
+          )).statusCode,
+          404,
+          reason: bad,
+        );
+      }
+
+      // DLsite deterministic bucket fallback (modpub 404 -> resize 240x240).
+      final dl = await route.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/RJ01014447'),
+        Headers.empty(),
+        caller: admin,
+      );
+      expect(dl.statusCode, 200);
+      expect(fetched, [
+        Uri.https('img.dlsite.jp', '/modpub/images2/work/doujin/RJ01015000/RJ01014447_img_main.jpg'),
+        Uri.https('img.dlsite.jp', '/resize/images2/work/doujin/RJ01015000/RJ01014447_img_main_240x240.jpg'),
+      ]);
+
+      // BJ bucket calculation.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/BJ000501'),
+          Headers.empty(),
+          caller: admin,
+        )).statusCode,
+        200,
+      );
+      expect(
+        fetched.last,
+        Uri.https('img.dlsite.jp', '/modpub/images2/work/books/BJ001000/BJ000501_img_main.jpg'),
+      );
+
+      // Protocol-relative JAST coverUrl normalized + ETag 304 + HEAD.
+      final jast = await route.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/store/store-jast/alt/42'),
+        Headers.empty(),
+        caller: admin,
+      );
+      expect(jast.statusCode, 200);
+      final jastEtag = jast.headers['etag']!.single;
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-jast/alt/42'),
+          Headers.fromMap({'if-none-match': [jastEtag]}),
+          caller: admin,
+        )).statusCode,
+        304,
+      );
+      final jastHead = await route.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/store/store-jast/alt/42'),
+        Headers.empty(),
+        caller: admin,
+        method: Method.head,
+      );
+      expect(jastHead.statusCode, 200);
+      expect(await jastHead.read().fold<List<int>>([], (a, b) => a..addAll(b)), isEmpty);
+
+      // GOG allows unrated catalog cover when standardOnly=true.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-gog/default/100'),
+          Headers.empty(),
+          caller: admin,
+        )).statusCode,
+        200,
+      );
+
+      // Untrusted host and adult DLsite and unrated 3rd-party store blocked.
+      for (final blocked in [
+        '/api/v1/artwork/store/store-dlsite/default/VJ123456',
+        '/api/v1/artwork/store/store-itch/default/7',
+        '/api/v1/artwork/store/store-custom/default/10',
+      ]) {
+        expect(
+          (await route.serve(
+            session,
+            Uri.parse('https://host$blocked'),
+            Headers.empty(),
+            caller: admin,
+          )).statusCode,
+          404,
+          reason: blocked,
+        );
+      }
+
+      // 3rd-party store with approved extraArtworkHosts succeeds.
+      final custom = await route.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/store/store-custom/default/9'),
+        Headers.empty(),
+        caller: admin,
+      );
+      expect(custom.statusCode, 200);
+      expect(custom.body.bodyType?.mimeType.toHeaderValue(), 'image/png');
+
+      // Steam store route fallback.
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-steam/default/70'),
+          Headers.empty(),
+          caller: admin,
+        )).statusCode,
+        200,
+      );
+      expect(
+        fetched.last,
+        Uri.https('shared.steamstatic.com', '/store_item_assets/steam/apps/70/library_600x900.jpg'),
+      );
+
+      // Unrestricted allows adult DLsite product.
+      standardOnly = false;
+      expect(
+        (await route.serve(
+          session,
+          Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/VJ123456'),
+          Headers.empty(),
+          caller: admin,
+        )).statusCode,
+        200,
+      );
     });
   });
 }

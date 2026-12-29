@@ -16,6 +16,7 @@ import 'runtime/extension_locks.dart';
 import 'runtime/provider_transport.dart';
 import 'runtime/quickjs_worker.dart';
 import 'storage/account_registry.dart';
+import 'storage/repository_registry.dart';
 import 'storage/secret_store.dart';
 import 'storage/store_catalog_cache.dart';
 import 'stores/dlsite_worker.dart';
@@ -114,9 +115,21 @@ class Extensions {
   final ExtensionSecretStore _secrets;
   late final StoreSessionManager _sessions;
   late final StoreAccountRegistry _accounts = StoreAccountRegistry(_secrets);
+  late final ExtensionRepositoryRegistry _repoRegistry =
+      ExtensionRepositoryRegistry(_secrets);
   late final StoreCatalogCache _catalogCache;
   late final StoreSyncRunner _syncRunner;
   final Set<String> repositories, allowedHosts;
+
+  Future<Set<String>> effectiveRepositories() async => {
+    ...repositories,
+    for (final record in await _repoRegistry.list()) record.url,
+  };
+
+  Future<Set<String>> effectiveAllowedHosts() async => {
+    ...allowedHosts,
+    for (final record in await _repoRegistry.list()) ...record.hosts,
+  };
   final bool standardOnly;
   final SecretKey? secretKey;
   final SteamDepotDownloader? steamDepot;
@@ -138,13 +151,18 @@ class Extensions {
 
   final _locks = ExtensionLocks();
 
-  Future<String> _fetch(String url, String relativePath) async {
+  Future<String> _fetch(
+    String url,
+    String relativePath, {
+    Set<String>? knownRepositories,
+  }) async {
     if (url == 'bundled') {
       final file = File(path.join(bundled.path, relativePath));
       if (await file.length() > 524288) throw StateError('Oversized file');
       return file.readAsString();
     }
-    if (!repositories.contains(url)) throw StateError('Repository not trusted');
+    final activeRepos = knownRepositories ?? await effectiveRepositories();
+    if (!activeRepos.contains(url)) throw StateError('Repository not trusted');
     final base = Uri.parse(url);
     validateAllowedHttpsOrigin(base, {base.host});
     if (!base.path.endsWith('/index.json') || base.hasQuery) {
@@ -155,7 +173,12 @@ class Extensions {
     return _transport.read(uri, limit: 524288);
   }
 
-  Json _manifest(Json row, String url) => parseExtensionManifest(
+  Json _manifest(
+    Json row,
+    String url, {
+    required Set<String> repositories,
+    required Set<String> allowedHosts,
+  }) => parseExtensionManifest(
     row,
     url,
     repositories: repositories,
@@ -163,28 +186,191 @@ class Extensions {
   );
 
   Future<Json> repository(String url) async {
-    final data = jsonDecode(await _fetch(url, 'index.json')) as Json;
+    final activeRepos = await effectiveRepositories();
+    final activeHosts = await effectiveAllowedHosts();
+    final data =
+        jsonDecode(
+              await _fetch(url, 'index.json', knownRepositories: activeRepos),
+            )
+            as Json;
     final rows = data['extensions'] as List<dynamic>;
     if (data['schema'] != 1 || rows.length > 256) {
       throw const FormatException('Invalid index');
     }
     final ids = <String>{};
     final entries = <Json>[];
-    for (final item in rows.cast<Json>()) {
-      final metadata = _manifest(item, url);
+    for (final rawItem in rows) {
+      if (rawItem is! Map<String, dynamic>) {
+        throw const FormatException('Invalid index');
+      }
+      final isHiddenAdult = standardOnly && rawItem['isAdult'] == true;
+      final Set<String> rowHosts;
+      if (isHiddenAdult) {
+        final rawHosts = rawItem['hosts'];
+        if (rawHosts is! List<dynamic> ||
+            !rawHosts.every((host) => host is String)) {
+          throw const FormatException('Invalid index');
+        }
+        rowHosts = rawHosts.cast<String>().toSet();
+      } else {
+        rowHosts = activeHosts;
+      }
+      final metadata = _manifest(
+        rawItem,
+        url,
+        repositories: activeRepos,
+        allowedHosts: rowHosts,
+      );
       if (!ids.add(metadata['id'] as String)) {
         throw const FormatException('Duplicate ID');
       }
-      if (!standardOnly || metadata['isAdult'] == false) entries.add(metadata);
+      if (!isHiddenAdult) entries.add(metadata);
     }
     return {'extensions': entries};
   }
 
+  /// Fetches and structurally validates an external repository index before the
+  /// administrator explicitly approves the repository URL and its hosts.
+  Future<Json> previewRepository(String rawUrl) async {
+    final url = validateRepositoryUrl(rawUrl);
+    final raw = await _transport.read(Uri.parse(url), limit: 524288);
+    final data = jsonDecode(raw);
+    if (data is! Map<String, dynamic> ||
+        data['schema'] != 1 ||
+        data['extensions'] is! List<dynamic>) {
+      throw const FormatException('Invalid index');
+    }
+    final rows = data['extensions'] as List<dynamic>;
+    if (rows.length > 256) {
+      throw const FormatException('Invalid index');
+    }
+    final ids = <String>{};
+    final entries = <Json>[];
+    final declaredHosts = <String>{};
+    for (final rawItem in rows) {
+      if (rawItem is! Map<String, dynamic>) {
+        throw const FormatException('Invalid index');
+      }
+      final rawHosts = rawItem['hosts'];
+      if (rawHosts is! List<dynamic> ||
+          !rawHosts.every((host) => host is String)) {
+        throw const FormatException('Invalid index');
+      }
+      final rowHosts = rawHosts.cast<String>().toSet();
+      final metadata = parseExtensionManifest(
+        rawItem,
+        url,
+        repositories: {url},
+        allowedHosts: rowHosts,
+      );
+      if (!ids.add(metadata['id'] as String)) {
+        throw const FormatException('Duplicate ID');
+      }
+      if (!standardOnly || metadata['isAdult'] == false) {
+        entries.add(metadata);
+        declaredHosts.addAll(rowHosts);
+      }
+    }
+    final existingHosts = await effectiveAllowedHosts();
+    final existingRepos = await effectiveRepositories();
+    final sortedDeclared = declaredHosts.toList()..sort();
+    final newHosts = sortedDeclared
+        .where((host) => !existingHosts.contains(host))
+        .toList();
+    return {
+      'url': url,
+      'alreadyConfigured': existingRepos.contains(url),
+      'extensions': entries,
+      'declaredHosts': sortedDeclared,
+      'newHosts': newHosts,
+    };
+  }
+
+  Future<Json> addRepository(String rawUrl, List<String> rawHosts) =>
+      _locks.exclusive('_repositories', () async {
+        final url = validateRepositoryUrl(rawUrl);
+        final hosts = validateApprovedHosts(rawHosts);
+        if (repositories.contains(url)) {
+          throw const FormatException('repository_already_exists');
+        }
+        await _repoRegistry.add(
+          ThirdPartyRepositoryRecord(url: url, hosts: hosts),
+        );
+        return {'url': url, 'hosts': hosts};
+      });
+
+  Future<void> removeRepository(String rawUrl) =>
+      _locks.exclusive('_repositories', () async {
+        final url = validateRepositoryUrl(rawUrl);
+        if (repositories.contains(url)) {
+          throw StateError(
+            'Environment-configured repositories cannot be removed from settings',
+          );
+        }
+        if (await root.exists()) {
+          await for (final entry in root.list(followLinks: false)) {
+            final base = path.basename(entry.path);
+            final name = path.basenameWithoutExtension(base);
+            if (entry is File &&
+                path.extension(base) == '.json' &&
+                extensionIdPattern.hasMatch(name)) {
+              try {
+                final raw = jsonDecode(await entry.readAsString());
+                if (raw is Map<String, dynamic> && raw['repository'] == url) {
+                  throw StateError('repository_in_use');
+                }
+              } on FormatException {
+                continue;
+              }
+            }
+          }
+        }
+        await _repoRegistry.remove(url);
+      });
+
+  /// Reads a single cached store product and active artwork hosts for the
+  /// authenticated artwork proxy. Fails closed (`null`) on any mismatch.
+  Future<({Json product, Set<String> extraArtworkHosts})?>
+  readCachedStoreProduct(
+    String storeId,
+    String accountId,
+    String productId,
+  ) async {
+    if (!storeIdPattern.hasMatch(storeId) ||
+        !isValidStoreAccountId(accountId)) {
+      return null;
+    }
+    final Json data;
+    try {
+      data = await _load(storeId);
+    } on Object {
+      return null;
+    }
+    if (data['kind'] != 'store' || data['enabled'] != true) return null;
+    final product = await _catalogCache.findCachedProduct(
+      data,
+      productId,
+      accountId: accountId,
+    );
+    if (product == null) return null;
+    return (
+      product: product,
+      extraArtworkHosts: await effectiveAllowedHosts(),
+    );
+  }
+
   Future<Json> _load(String id) async {
+    final activeRepos = await effectiveRepositories();
+    final activeHosts = await effectiveAllowedHosts();
     final raw =
         jsonDecode(await _secrets.extensionFile(id, 'json').readAsString())
             as Json;
-    final metadata = _manifest(raw, raw['repository'] as String);
+    final metadata = _manifest(
+      raw,
+      raw['repository'] as String,
+      repositories: activeRepos,
+      allowedHosts: activeHosts,
+    );
     if (metadata['id'] != id ||
         standardOnly && metadata['isAdult'] == true ||
         sha256.convert(utf8.encode(raw['source'] as String)).toString() !=
@@ -203,8 +389,9 @@ class Extensions {
   Future<List<Json>> _storeAccountRows(
     Json data,
     BundledStorePolicy? policy,
-    List<String> secretAccountIds,
-  ) async {
+    List<String> secretAccountIds, {
+    required Set<String> activeHosts,
+  }) async {
     final name = data['id'] as String;
     final hasDefaultSecret = secretAccountIds.contains(defaultStoreAccountId);
     final registered = await _accounts.list(
@@ -258,7 +445,7 @@ class Extensions {
             final storeCredential = BundledStorePolicy.parseAccount(
               data,
               credential,
-              allowedHosts,
+              activeHosts,
             );
             accountRow['authType'] = storeCredential.authType;
             if (storeCredential.accountHint case final String hint) {
@@ -288,6 +475,8 @@ class Extensions {
 
   Future<Json> catalog() async {
     final rows = <Json>[];
+    final uiRepos = await _repoRegistry.list();
+    final activeHosts = await effectiveAllowedHosts();
     if (await root.exists()) {
       // Single directory pass shared across manifest loading, review digests,
       // and store account rows.
@@ -340,6 +529,7 @@ class Extensions {
               data,
               policy,
               secretAccountIds,
+              activeHosts: activeHosts,
             );
             data['accounts'] = accountRows;
             data['configured'] = accountRows.any(
@@ -365,9 +555,44 @@ class Extensions {
       }
     }
     rows.sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
+    final seenRepos = <String>{'bundled'};
+    final orderedRepos = <String>['bundled'];
+    final repoDetails = <Json>[
+      {
+        'url': 'bundled',
+        'source': 'bundled',
+        'hosts': const <String>[],
+        'removable': false,
+      },
+    ];
+    for (final url in repositories) {
+      if (seenRepos.add(url)) {
+        orderedRepos.add(url);
+        repoDetails.add({
+          'url': url,
+          'source': 'env',
+          'hosts': const <String>[],
+          'removable': false,
+        });
+      }
+    }
+    for (final record in uiRepos) {
+      if (seenRepos.add(record.url)) {
+        orderedRepos.add(record.url);
+        repoDetails.add({
+          'url': record.url,
+          'source': 'ui',
+          'hosts': record.hosts,
+          'removable': true,
+        });
+      }
+    }
+    final sortedHosts = activeHosts.toList()..sort();
     return {
       'extensions': rows,
-      'repositories': ['bundled', ...repositories],
+      'repositories': orderedRepos,
+      'repositoryDetails': repoDetails,
+      'allowedHosts': sortedHosts,
     };
   }
 
@@ -685,7 +910,7 @@ class Extensions {
       final storeCredential = BundledStorePolicy.parseAccount(
         data,
         credential,
-        allowedHosts,
+        await effectiveAllowedHosts(),
       );
       if (BundledStorePolicy.requiresAccountUpdate(data) &&
           (!storeCredential.hasSession || storeCredential.purchases.isNotEmpty)) {
@@ -870,9 +1095,10 @@ class Extensions {
       data,
       accountId: accountId,
     );
+    final activeHosts = await effectiveAllowedHosts();
     final storeCredential =
         BundledStorePolicy.supportsAccount(data) && credential != null
-        ? BundledStorePolicy.parseAccount(data, credential, allowedHosts)
+        ? BundledStorePolicy.parseAccount(data, credential, activeHosts)
         : null;
     final policy = BundledStorePolicy.of(data);
     final steam = policy?.requiresSteamDepot ?? false;
@@ -1174,7 +1400,7 @@ class Extensions {
       final storeCredential = BundledStorePolicy.parseAccount(
         data,
         credential,
-        allowedHosts,
+        await effectiveAllowedHosts(),
       );
       if (storeCredential is! DlsiteLoginCredential) {
         throw StateError('No supported download');
@@ -1217,10 +1443,11 @@ class Extensions {
     final uri = Uri.parse(result['url'] as String);
     final approved = BundledStorePolicy.supportsAccount(data);
     final expectedHash = downloads.checkedDownloadDigest(data, result);
+    final activeHosts = await effectiveAllowedHosts();
     validateAllowedHttpsOrigin(
       uri,
       approved
-          ? allowedHosts
+          ? activeHosts
           : (data['hosts'] as List<dynamic>).cast<String>().toSet(),
     );
     if (cancelled?.call() == true) throw StateError('Download cancelled');

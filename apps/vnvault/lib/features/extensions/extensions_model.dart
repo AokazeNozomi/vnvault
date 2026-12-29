@@ -126,22 +126,92 @@ class InstalledExtension {
       isBundled && kind == 'store' && authHost == null;
 }
 
+class RepositorySourceInfo {
+  const RepositorySourceInfo({
+    required this.url,
+    required this.source,
+    this.hosts = const [],
+    this.removable = false,
+  });
+
+  factory RepositorySourceInfo.fromJson(Json json) => RepositorySourceInfo(
+    url: json.field('url'),
+    source: json.field('source', 'env'),
+    hosts: json.stringifiedList('hosts'),
+    removable: json['removable'] == true,
+  );
+
+  final String url;
+  final String source;
+  final List<String> hosts;
+  final bool removable;
+}
+
+class RepositoryPreview {
+  const RepositoryPreview({
+    required this.url,
+    required this.alreadyConfigured,
+    required this.extensions,
+    required this.declaredHosts,
+    required this.newHosts,
+  });
+
+  factory RepositoryPreview.fromJson(Json json) => RepositoryPreview(
+    url: json.field('url'),
+    alreadyConfigured: json['alreadyConfigured'] == true,
+    extensions: json
+        .rows('extensions')
+        .map(RepositoryExtension.fromJson)
+        .toList(),
+    declaredHosts: json.stringifiedList('declaredHosts'),
+    newHosts: json.stringifiedList('newHosts'),
+  );
+
+  final String url;
+  final bool alreadyConfigured;
+  final List<RepositoryExtension> extensions;
+  final List<String> declaredHosts;
+  final List<String> newHosts;
+}
+
 class ExtensionCatalog {
   const ExtensionCatalog({
     required this.repositories,
     required this.extensions,
+    this.repositoryDetails = const [],
+    this.allowedHosts = const [],
   });
 
-  factory ExtensionCatalog.fromJson(Json json) => ExtensionCatalog(
-    repositories: json.stringList('repositories', fallback: const ['bundled']),
-    extensions: json
-        .rows('extensions')
-        .map(InstalledExtension.fromJson)
-        .toList(),
-  );
+  factory ExtensionCatalog.fromJson(Json json) {
+    final repos = json.stringList('repositories', fallback: const ['bundled']);
+    final rawDetails = json.rows('repositoryDetails');
+    final details = rawDetails.isNotEmpty
+        ? rawDetails.map(RepositorySourceInfo.fromJson).toList()
+        : [
+            for (final url in repos)
+              RepositorySourceInfo(
+                url: url,
+                source: url == 'bundled' ? 'bundled' : 'env',
+              ),
+          ];
+    return ExtensionCatalog(
+      repositories: repos,
+      extensions: json
+          .rows('extensions')
+          .map(InstalledExtension.fromJson)
+          .toList(),
+      repositoryDetails: details,
+      allowedHosts: json.stringifiedList('allowedHosts'),
+    );
+  }
 
   final List<String> repositories;
   final List<InstalledExtension> extensions;
+  final List<RepositorySourceInfo> repositoryDetails;
+  final List<String> allowedHosts;
+
+  RepositorySourceInfo? detailFor(String url) =>
+      repositoryDetails.where((entry) => entry.url == url).firstOrNull;
 }
 
 class RepositoryExtension {

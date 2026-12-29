@@ -68,8 +68,15 @@
     if (!game || !valid(game.id) || game_id !== game.id || !game.title) {
       throw Error('Invalid owned game');
     }
-    games.set(game.id, {id:String(game.id), title:game.title, url:game.url,
-      isAdult: game.sensitive == null ? null : game.sensitive !== false});
+    const item = {id:String(game.id), title:game.title, url:game.url,
+      isAdult: game.sensitive == null ? null : game.sensitive !== false};
+    if (typeof game.cover_url === 'string') {
+      const cover = game.cover_url.trim();
+      if (cover.startsWith('https://') && cover.length <= 2048 && !/[\x00-\x20\x7f\\]/.test(cover)) {
+        item.coverUrl = cover;
+      }
+    }
+    games.set(game.id, item);
   }
   api.emitBatch([...games.values()]);
   return {more:rows.length !== 0};

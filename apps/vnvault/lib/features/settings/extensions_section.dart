@@ -1,10 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session_providers.dart';
 import '../../core/theme.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/admin_error.dart';
 import '../../ui/console_chrome.dart';
+import '../connections/connection_controller.dart';
+import '../extensions/add_repository_dialog.dart';
 import '../extensions/credential_guide.dart';
 import '../extensions/credential_text.dart';
 import '../extensions/extensions_controller.dart';
@@ -84,10 +87,42 @@ class _ExtensionsSectionState extends ConsumerState<ExtensionsSection> {
     };
   }
 
+  Future<void> _openAddRepository() async {
+    final addedUrl = await AddRepositoryDialog.show(context);
+    if (addedUrl == null || !mounted) return;
+    setState(() => _selectedRepository = addedUrl);
+    notifyMessage(context, context.t.repoAddedNotice);
+  }
+
+  Future<Future<void> Function()?> _prepareRemoveRepository(String url) async {
+    final s = context.t;
+    final approved = await confirmAction(
+      context,
+      title: s.removeRepositoryTitle,
+      message: s.removeRepositoryPrompt(url: url),
+      destructive: true,
+    );
+    if (!approved) return null;
+    return () async {
+      await ref
+          .read(extensionsControllerProvider.notifier)
+          .removeRepository(url);
+      if (!mounted) return;
+      if (_selectedRepository == url) {
+        setState(() => _selectedRepository = null);
+      }
+      notifyMessage(context, context.t.repoRemovedNotice);
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.t;
     final colors = AppColors.of(context);
+    final canManageRepositories =
+        ref.watch(hasServerConnectionProvider) &&
+        ref.watch(isAdminProvider) &&
+        ref.watch(connectionProvider).online;
     return ConsoleSectionCard(
       title: s.extensionsAndMetadata,
       children: [
@@ -140,66 +175,138 @@ class _ExtensionsSectionState extends ConsumerState<ExtensionsSection> {
                       ),
                     ],
                   ),
-                if (data.repositories.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    s.repositories,
-                    style: TextStyle(
-                      color: colors.ink,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    s.repositoriesSubtitle,
-                    style: TextStyle(color: colors.muted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final url in data.repositories)
-                        ChoiceChip(
-                          label: Text(url),
-                          selected: url == current,
-                          showCheckmark: false,
-                          onSelected: (enabled) => setState(
-                            () => _selectedRepository = enabled ? url : null,
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (current != null && data.repositories.contains(current))
-                    ConsoleFetch(
-                      value: ref.watch(extensionRepositoryProvider(current)),
-                      onRetry: () =>
-                          ref.invalidate(extensionRepositoryProvider(current)),
-                      builder: (result) => Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (result.extensions.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Text(
-                                s.noExtensionsAvailable,
-                                style: TextStyle(
-                                  color: colors.muted,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                          for (final item in result.extensions)
-                            _RepositoryExtensionRow(
-                              url: current,
-                              item: item,
-                              installed: packages[item.id],
-                              onPrepareInstall: _prepareInstall,
-                            ),
-                        ],
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      s.repositories,
+                      style: TextStyle(
+                        color: colors.ink,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('add-repository-button'),
+                      onPressed: canManageRepositories
+                          ? _openAddRepository
+                          : null,
+                      icon: const Icon(Icons.add, size: 16),
+                      label: Text(s.addRepository),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  s.repositoriesSubtitle,
+                  style: TextStyle(color: colors.muted, fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final url in data.repositories)
+                      ChoiceChip(
+                        label: Text(url),
+                        selected: url == current,
+                        showCheckmark: false,
+                        onSelected: (enabled) => setState(
+                          () => _selectedRepository = enabled ? url : null,
+                        ),
+                      ),
+                  ],
+                ),
+                if (current != null && data.repositories.contains(current)) ...[
+                  if (data.detailFor(current) case final detail?
+                      when detail.source != 'bundled') ...[
+                    const SizedBox(height: 10),
+                    KeyedSubtree(
+                      key: ValueKey('repo-detail-$current'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.elevated,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: colors.hairline),
+                        ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                StatusBadge(
+                                  detail.source == 'ui'
+                                      ? s.repoSourceUi
+                                      : s.repoSourceEnv,
+                                ),
+                                if (detail.hosts.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    s.repoHostsLine(
+                                      hosts: detail.hosts.join(', '),
+                                    ),
+                                    style: TextStyle(
+                                      color: colors.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (detail.removable)
+                              ConsoleActionButton.prepared(
+                                s.remove,
+                                Icons.delete_outline,
+                                () => _prepareRemoveRepository(current),
+                                key: const ValueKey('remove-repository-button'),
+                                destructive: true,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  ConsoleFetch(
+                    value: ref.watch(extensionRepositoryProvider(current)),
+                    onRetry: () =>
+                        ref.invalidate(extensionRepositoryProvider(current)),
+                    builder: (result) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (result.extensions.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Text(
+                              s.noExtensionsAvailable,
+                              style: TextStyle(
+                                color: colors.muted,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        for (final item in result.extensions)
+                          _RepositoryExtensionRow(
+                            url: current,
+                            item: item,
+                            installed: packages[item.id],
+                            onPrepareInstall: _prepareInstall,
+                          ),
+                      ],
+                    ),
+                  ),
                 ],
               ],
             );

@@ -152,4 +152,52 @@ class ExtensionsController extends _$ExtensionsController {
     );
     return StoreOAuthStart.fromJson(decodeJsonObject(raw));
   }
+
+  Future<RepositoryPreview> previewRepository(String url) async {
+    final connection = ref.read(connectionProvider);
+    final raw = await connection.track(
+      () => connection.client.admin.execute(
+        'previewRepository',
+        jsonEncode({'url': url.trim()}),
+      ),
+    );
+    return RepositoryPreview.fromJson(decodeJsonObject(raw));
+  }
+
+  Future<void> addRepository({
+    required String url,
+    required List<String> hosts,
+  }) async {
+    final connection = ref.read(connectionProvider);
+    try {
+      await connection.track(
+        () => connection.client.admin.execute(
+          'addRepository',
+          jsonEncode({'url': url.trim(), 'hosts': hosts}),
+        ),
+      );
+    } finally {
+      if (ref.mounted) {
+        ref.invalidate(extensionCatalogProvider);
+        ref.invalidate(extensionRepositoryProvider(url.trim()));
+      }
+    }
+  }
+
+  Future<void> removeRepository(String url) async {
+    final connection = ref.read(connectionProvider);
+    try {
+      await connection.track(
+        () => connection.client.admin.execute(
+          'removeRepository',
+          jsonEncode({'url': url}),
+        ),
+      );
+    } finally {
+      if (ref.mounted) {
+        ref.invalidate(extensionCatalogProvider);
+        ref.invalidate(extensionRepositoryProvider(url));
+      }
+    }
+  }
 }

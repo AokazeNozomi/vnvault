@@ -600,6 +600,183 @@ void main() {
       expect(lastQueue.$2['account'], 'alt');
     });
 
+    test('StoresController builds artwork proxy URLs for DLsite and coverUrl-equipped stores', () async {
+      final admin = _FakeAdminEndpoint(
+        onExecute: (_, _) async => jsonEncode({'items': const <Map<String, dynamic>>[]}),
+      );
+      final ext = _FakeExtensionEndpoint(
+        catalogResponse: {
+          'extensions': [
+            {
+              'id': 'store-dlsite',
+              'name': 'DLsite',
+              'kind': 'store',
+              'enabled': true,
+              'configured': true,
+              'accounts': [
+                {'id': 'default', 'label': 'Primary', 'configured': true},
+              ],
+            },
+            {
+              'id': 'store-jast',
+              'name': 'JAST',
+              'kind': 'store',
+              'enabled': true,
+              'configured': true,
+              'accounts': [
+                {'id': 'alt', 'label': 'Alt', 'configured': true},
+              ],
+            },
+          ],
+        },
+        onInvoke: (id, op, input) async {
+          if (op == 'cached') {
+            return jsonEncode({
+              'items': const <Map<String, dynamic>>[],
+              'more': false,
+              'syncedAt': '',
+              'snapshot': 'snap-0',
+            });
+          }
+          if (id == 'store-dlsite') {
+            return jsonEncode({
+              'items': [
+                {'id': 'RJ01014447', 'title': 'DLsite Work'},
+              ],
+              'more': false,
+              'syncedAt': '2026-01-02T00:00:00Z',
+              'snapshot': 'snap-dl',
+            });
+          }
+          return jsonEncode({
+            'items': [
+              {
+                'id': '42',
+                'title': 'With Cover',
+                'coverUrl': 'https://app.jaststore.com/media/image/42.jpg',
+              },
+              {'id': '43', 'title': 'Without Cover'},
+            ],
+            'more': false,
+            'syncedAt': '2026-01-02T00:00:00Z',
+            'snapshot': 'snap-jast',
+          });
+        },
+      );
+      final connection = FakeLibraryConnection(
+        online: true,
+        client: _FullFakeClient(adminEndpoint: admin, extensionEndpoint: ext),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          hasServerConnectionProvider.overrideWithValue(true),
+          isAdminProvider.overrideWithValue(true),
+          connectionProvider.overrideWithValue(connection),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(storesControllerProvider.notifier);
+      await notifier.loadStores();
+      await notifier.selectStore('store-dlsite');
+      await notifier.selectStore('store-jast');
+
+      final dlItem = container
+          .read(storesControllerProvider)
+          .catalogFor('store-dlsite')
+          .items
+          .single;
+      expect(
+        dlItem.coverUrl,
+        'https://example.invalid/api/v1/artwork/store/store-dlsite/default/RJ01014447',
+      );
+      final jastItems = container
+          .read(storesControllerProvider)
+          .catalogFor('store-jast')
+          .items;
+      expect(
+        jastItems.firstWhere((i) => i.productId == '42').coverUrl,
+        'https://example.invalid/api/v1/artwork/store/store-jast/alt/42',
+      );
+      expect(
+        jastItems.firstWhere((i) => i.productId == '43').coverUrl,
+        isNull,
+      );
+    });
+
+    test('StoresController preserves subpath webOrigin and rejects invalid store productIds', () async {
+      final admin = _FakeAdminEndpoint(
+        onExecute: (_, _) async => jsonEncode({'items': const <Map<String, dynamic>>[]}),
+      );
+      final ext = _FakeExtensionEndpoint(
+        catalogResponse: {
+          'extensions': [
+            {
+              'id': 'store-dlsite',
+              'name': 'DLsite',
+              'kind': 'store',
+              'enabled': true,
+              'configured': true,
+            },
+          ],
+        },
+        onInvoke: (id, op, input) async {
+          if (op == 'cached') {
+            return jsonEncode({
+              'items': const <Map<String, dynamic>>[],
+              'more': false,
+              'syncedAt': '',
+              'snapshot': 'snap-0',
+            });
+          }
+          return jsonEncode({
+            'items': [
+              {'id': 'RJ01014447', 'title': 'Valid Subpath'},
+              {'id': '.', 'title': 'Dot'},
+              {'id': 'foo..bar', 'title': 'Contains DotDot'},
+              {'id': 'a/b', 'title': 'Contains Slash'},
+              {'id': r'a\b', 'title': 'Contains Backslash'},
+              {'id': ' ', 'title': 'Blank?'},
+            ],
+            'more': false,
+            'syncedAt': '2026-01-02T00:00:00Z',
+            'snapshot': 'snap-dl',
+          });
+        },
+      );
+      final connection = FakeLibraryConnection(
+        online: true,
+        origin: Uri.parse('https://example.invalid/vnvault/'),
+        client: _FullFakeClient(adminEndpoint: admin, extensionEndpoint: ext),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          hasServerConnectionProvider.overrideWithValue(true),
+          isAdminProvider.overrideWithValue(true),
+          connectionProvider.overrideWithValue(connection),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(storesControllerProvider.notifier);
+      await notifier.loadStores();
+      await notifier.selectStore('store-dlsite');
+
+      final items = container
+          .read(storesControllerProvider)
+          .catalogFor('store-dlsite')
+          .items;
+      expect(
+        items.firstWhere((i) => i.productId == 'RJ01014447').coverUrl,
+        'https://example.invalid/vnvault/api/v1/artwork/store/store-dlsite/default/RJ01014447',
+      );
+      expect(items.firstWhere((i) => i.productId == '.').coverUrl, isNull);
+      expect(items.firstWhere((i) => i.productId == 'foo..bar').coverUrl, isNull);
+      expect(items.firstWhere((i) => i.productId == 'a/b').coverUrl, isNull);
+      expect(items.firstWhere((i) => i.productId == r'a\b').coverUrl, isNull);
+      expect(items.firstWhere((i) => i.productId == ' ').coverUrl, isNull);
+    });
+
     testWidgets('LibraryView renders 2:3 GameBoxCover with zero overlay text and no manual Sync button', (
       tester,
     ) async {

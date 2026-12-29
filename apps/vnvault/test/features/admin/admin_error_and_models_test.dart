@@ -37,6 +37,14 @@ void main() {
         t.downloadContentDenied,
       );
       expect(
+        errorReason(ServerpodClientBadRequest('repository_in_use')),
+        t.repoInUseError,
+      );
+      expect(
+        errorReason(ServerpodClientBadRequest('repository_already_exists')),
+        t.repoAlreadyExistsError,
+      );
+      expect(
         localizedDownloadFailure('store_session_expired'),
         t.downloadStoreSessionExpired,
       );
@@ -76,5 +84,38 @@ void main() {
       }),
       throwsFormatException,
     );
+  });
+
+  test('ExtensionCatalog parses explicit repositoryDetails/allowedHosts and synthesizes fallback details', () {
+    final fallback = ExtensionCatalog.fromJson({
+      'repositories': ['bundled', 'https://env.example/index.json'],
+    });
+    expect(fallback.detailFor('bundled')?.source, 'bundled');
+    expect(fallback.detailFor('bundled')?.removable, isFalse);
+    expect(fallback.detailFor('https://env.example/index.json')?.source, 'env');
+    expect(
+      fallback.detailFor('https://env.example/index.json')?.removable,
+      isFalse,
+    );
+    expect(fallback.allowedHosts, isEmpty);
+
+    final explicit = ExtensionCatalog.fromJson({
+      'repositories': ['bundled', 'https://ui.example/index.json'],
+      'repositoryDetails': [
+        {'url': 'bundled', 'source': 'bundled', 'removable': false},
+        {
+          'url': 'https://ui.example/index.json',
+          'source': 'ui',
+          'hosts': ['api.ui.example', 'cdn.ui.example'],
+          'removable': true,
+        },
+      ],
+      'allowedHosts': ['api.ui.example', 'cdn.ui.example'],
+    });
+    final uiDetail = explicit.detailFor('https://ui.example/index.json');
+    expect(uiDetail?.source, 'ui');
+    expect(uiDetail?.removable, isTrue);
+    expect(uiDetail?.hosts, ['api.ui.example', 'cdn.ui.example']);
+    expect(explicit.allowedHosts, ['api.ui.example', 'cdn.ui.example']);
   });
 }

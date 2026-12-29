@@ -237,20 +237,85 @@ class ProviderTransport {
     }
   }
 
+  /// Resolves and vets an HTTP redirect response for artwork requests.
+  /// Returns the approved target [Uri], or `null` when [statusCode] is not a
+  /// redirect or [allowRedirect] is not provided.
+  static Uri? resolveArtworkRedirect(
+    Uri current,
+    int statusCode,
+    String? location, {
+    required int hop,
+    required int maxRedirects,
+    required bool Function(Uri target)? allowRedirect,
+  }) {
+    if (allowRedirect == null ||
+        !const {301, 302, 303, 307, 308}.contains(statusCode)) {
+      return null;
+    }
+    if (hop >= maxRedirects) {
+      throw StateError('Too many redirects');
+    }
+    if (location == null || location.isEmpty || location.length > 8192) {
+      throw StateError('Invalid redirect');
+    }
+    final parsed = Uri.tryParse(location);
+    if (parsed == null) {
+      throw StateError('Invalid redirect');
+    }
+    final target = current.resolveUri(parsed);
+    if (!allowRedirect(target)) {
+      throw StateError('Redirect denied');
+    }
+    return target;
+  }
+
   /// Fetch a small artwork rendition using the same vetted TLS connection as
   /// provider requests. Artwork servers never receive an API credential.
-  Future<List<int>> artwork(Uri uri, {required int limit}) =>
-      _request(uri, null, null, const Duration(seconds: 20), (response) async {
-        checkArtworkResponse(
-          response.statusCode,
-          response.headers.contentType?.mimeType,
-        );
-        final bytes = <int>[];
-        await for (final chunk in _bounded(response, limit)) {
-          bytes.addAll(chunk);
-        }
-        return bytes;
-      });
+  /// When [allowRedirect] is supplied, follows up to [maxRedirects] redirects
+  /// only when [allowRedirect] approves the resolved target URI.
+  Future<List<int>> artwork(
+    Uri uri, {
+    required int limit,
+    bool Function(Uri target)? allowRedirect,
+    int maxRedirects = 3,
+  }) async {
+    var current = uri;
+    for (var hop = 0; ; hop++) {
+      final result = await _request<({List<int>? bytes, Uri? redirect})>(
+        current,
+        null,
+        null,
+        const Duration(seconds: 20),
+        (response) async {
+          if (allowRedirect != null &&
+              const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+            final location = response.headers.value(HttpHeaders.locationHeader);
+            await response.listen(null, onError: (Object _) {}).cancel();
+            final target = resolveArtworkRedirect(
+              current,
+              response.statusCode,
+              location,
+              hop: hop,
+              maxRedirects: maxRedirects,
+              allowRedirect: allowRedirect,
+            );
+            return (bytes: null, redirect: target);
+          }
+          checkArtworkResponse(
+            response.statusCode,
+            response.headers.contentType?.mimeType,
+          );
+          final bytes = <int>[];
+          await for (final chunk in _bounded(response, limit)) {
+            bytes.addAll(chunk);
+          }
+          return (bytes: bytes, redirect: null);
+        },
+      );
+      if (result.bytes != null) return result.bytes!;
+      current = result.redirect!;
+    }
+  }
 
   Future<({int statusCode, String body})> readWithStatus(
     Uri uri, {

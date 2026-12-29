@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault/core/session_providers.dart';
+import 'package:vnvault/core/theme.dart';
+import 'package:vnvault/features/connections/connection_controller.dart';
 import 'package:vnvault/features/extensions/credential_guide.dart';
 import 'package:vnvault/features/extensions/credential_text.dart';
 import 'package:vnvault/features/settings/extensions_section.dart';
@@ -8,6 +11,7 @@ import 'package:vnvault/features/stores/stores_controller.dart';
 import 'package:vnvault/i18n/strings.g.dart';
 
 import '../../support/admin_console_harness.dart';
+import '../../support/fakes.dart';
 
 void main() {
   testWidgets('extension state refreshes after enable/disable and updates stores', (
@@ -380,4 +384,135 @@ void main() {
       expect(server.openedUrls, ['https://safe.example/doc']);
     },
   );
+
+  testWidgets(
+    'Add repository previews index, approves hosts, selects source, and removes UI-added repos',
+    (tester) async {
+      final server = ConsoleHarness()
+        ..envRepositories.add('https://env.example.org/index.json');
+      await server.pump(
+        tester,
+        const SingleChildScrollView(child: ExtensionsSection()),
+      );
+
+      // Env repository shows Server config badge and no Remove button.
+      await tapAndSettle(tester, find.text('https://env.example.org/index.json'));
+      expect(find.text(t.repoSourceEnv), findsOneWidget);
+      expect(find.byKey(const ValueKey('remove-repository-button')), findsNothing);
+
+      // Open Add repository dialog and validate invalid HTTP and %5c URLs first.
+      await tapAndSettle(tester, find.byKey(const ValueKey('add-repository-button')));
+      await tester.enterText(
+        find.byKey(const ValueKey('add-repo-url-field')),
+        'http://insecure.example.org/index.json',
+      );
+      await tapAndSettle(tester, find.byKey(const ValueKey('add-repo-preview-button')));
+      expect(inDialog(find.text(t.repoUrlInvalid)), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('add-repo-url-field')),
+        'https://community.example.org/%5cfoo/index.json',
+      );
+      await tapAndSettle(tester, find.byKey(const ValueKey('add-repo-preview-button')));
+      expect(inDialog(find.text(t.repoUrlInvalid)), findsOneWidget);
+
+      // Valid HTTPS index.json URL advances to review step.
+      const uiUrl = 'https://community.example.org/index.json';
+      await tester.enterText(
+        find.byKey(const ValueKey('add-repo-url-field')),
+        uiUrl,
+      );
+      await tapAndSettle(tester, find.byKey(const ValueKey('add-repo-preview-button')));
+      expect(inDialog(find.text(t.repoReviewTitle)), findsOneWidget);
+      expect(inDialog(find.textContaining('Community')), findsOneWidget);
+      expect(
+        inDialog(find.text('api.community.example (${t.repoHostNew})')),
+        findsOneWidget,
+      );
+
+      // Going Back clears extra hosts so stale entries do not carry over.
+      await tester.enterText(
+        find.byKey(const ValueKey('add-repo-extra-hosts-field')),
+        'stale.community.example',
+      );
+      await tapAndSettle(tester, inDialog(find.text(t.back)));
+      await tapAndSettle(tester, find.byKey(const ValueKey('add-repo-preview-button')));
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('add-repo-extra-hosts-field')),
+            )
+            .controller!
+            .text,
+        isEmpty,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('add-repo-extra-hosts-field')),
+        'cdn.community.example',
+      );
+      await tapAndSettle(tester, find.byKey(const ValueKey('add-repo-confirm-button')));
+      expect(find.text(t.repoAddedNotice), findsOneWidget);
+      expect(server.addedRepositories, hasLength(1));
+      expect(
+        server.operations.where((op) => op.$1 == 'addRepository').single.$2,
+        {
+          'url': uiUrl,
+          'hosts': ['api.community.example', 'cdn.community.example'],
+        },
+      );
+      expect(find.text(t.repoSourceUi), findsOneWidget);
+      expect(
+        find.text(t.repoHostsLine(hosts: 'api.community.example, cdn.community.example')),
+        findsOneWidget,
+      );
+
+      // repository_in_use maps to localized message and preserves repo.
+      server.rejectRemoveRepositoryError = 'repository_in_use';
+      await tapAndSettle(tester, find.byKey(const ValueKey('remove-repository-button')));
+      await tapAndSettle(tester, inDialog(find.text(t.removeRepositoryTitle)).last);
+      expect(find.text(t.repoInUseError), findsOneWidget);
+      expect(server.addedRepositories, hasLength(1));
+
+      // Clearing error allows removal.
+      server.rejectRemoveRepositoryError = null;
+      await tapAndSettle(tester, find.byKey(const ValueKey('remove-repository-button')));
+      await tapAndSettle(tester, inDialog(find.text(t.removeRepositoryTitle)).last);
+      expect(server.addedRepositories, isEmpty);
+      expect(find.text(t.repoRemovedNotice), findsOneWidget);
+    },
+  );
+
+  testWidgets('Add repository button is disabled when offline', (tester) async {
+    final server = ConsoleHarness();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: ProviderScope(
+          overrides: [
+            hasServerConnectionProvider.overrideWithValue(true),
+            isAdminProvider.overrideWithValue(true),
+            connectionProvider.overrideWithValue(
+              FakeLibraryConnection(online: false, client: server.client),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            darkTheme: buildAppTheme(Brightness.dark),
+            themeMode: ThemeMode.dark,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: ExtensionsSection()),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final button = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('add-repository-button')),
+    );
+    expect(button.onPressed, isNull);
+  });
 }

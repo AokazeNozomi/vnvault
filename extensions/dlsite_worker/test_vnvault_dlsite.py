@@ -298,6 +298,68 @@ class TestVnvaultDlsite(unittest.TestCase):
         items, _ = asyncio.run(run())
         self.assertEqual(items, [{"id": "RJ123456", "title": "RJ123456", "isAdult": False}])
 
+    def test_normalize_cover_url_and_fetch_owned_cover(self) -> None:
+        self.assertEqual(
+            worker._normalize_cover_url("//img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg"),
+            "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url("https://img.dlsite.com/cover.jpg"),
+            "https://img.dlsite.com/cover.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url("https://media.dlsite.com/cover.jpg"),
+            "https://media.dlsite.com/cover.jpg",
+        )
+        for bad in (
+            None,
+            "",
+            "http://img.dlsite.jp/cover.jpg",
+            "https://evil.example.com/cover.jpg",
+            "https://user:pass@img.dlsite.jp/cover.jpg",
+            "https://img.dlsite.jp:8443/cover.jpg",
+            "https://img.dlsite.jp/bad\ncover.jpg",
+            "https://img.dlsite.jp/" + ("a" * 2048),
+        ):
+            self.assertIsNone(worker._normalize_cover_url(bad), f"expected None for {bad!r}")
+
+        work = SimpleNamespace(
+            product_id="RJ123456",
+            work_name="Sample Work",
+            age_category=1,
+            work_image="//img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+        )
+
+        class _FakeClient:
+            session = SimpleNamespace(cookies=SimpleNamespace(jar=CookieJar()))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def purchases(self):
+                yield work, None
+
+        async def run():
+            with patch.object(worker, "play_client", AsyncMock(return_value=_FakeClient())), \
+                 patch.object(worker, "restore_session", return_value=CookieJar()), \
+                 patch.object(worker, "verify_access", AsyncMock(return_value=1)), \
+                 patch.object(worker, "export_session", return_value=[]):
+                return await worker._fetch_owned([{"domain": "play.dlsite.com"}])
+
+        items, _ = asyncio.run(run())
+        self.assertEqual(
+            items,
+            [{
+                "id": "RJ123456",
+                "title": "Sample Work",
+                "isAdult": False,
+                "coverUrl": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+            }],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

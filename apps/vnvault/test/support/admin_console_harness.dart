@@ -93,6 +93,10 @@ class ConsoleHarness {
   Json? lastPasswordBody;
   List<dynamic>? lastImportedMatches;
   String? rejectAuthorizeUrl;
+  final addedRepositories = <Map<String, Object?>>[];
+  final envRepositories = <String>[];
+  String? rejectRemoveRepositoryError;
+  Map<String, Object?>? previewRepositoryResponse;
 
   Future<http.Response> handleHttp(http.Request req) async {
     requests.add(req);
@@ -346,6 +350,49 @@ class ConsoleHarness {
       case 'listHiddenStoreItems':
         return jsonEncode({'items': const <Json>[]});
 
+      case 'previewRepository':
+        return jsonEncode(
+          previewRepositoryResponse ??
+              {
+                'url': payload['url'],
+                'alreadyConfigured':
+                    envRepositories.contains(payload['url']) ||
+                    addedRepositories.any((r) => r['url'] == payload['url']),
+                'extensions': [
+                  {
+                    'id': 'metadata-community',
+                    'name': 'Community',
+                    'version': '1.0.0',
+                    'sha256': 'c' * 64,
+                    'approval': 'a' * 64,
+                    'authHost': 'api.community.example',
+                    'hosts': ['api.community.example'],
+                  },
+                ],
+                'declaredHosts': const ['api.community.example'],
+                'newHosts': const ['api.community.example'],
+              },
+        );
+
+      case 'addRepository':
+        addedRepositories.add({
+          'url': payload['url'],
+          'source': 'ui',
+          'hosts': payload['hosts'] ?? const <String>[],
+          'removable': true,
+        });
+        return jsonEncode({
+          'url': payload['url'],
+          'hosts': payload['hosts'] ?? const <String>[],
+        });
+
+      case 'removeRepository':
+        if (rejectRemoveRepositoryError != null) {
+          throw ServerpodClientBadRequest(rejectRemoveRepositoryError!);
+        }
+        addedRepositories.removeWhere((r) => r['url'] == payload['url']);
+        return jsonEncode({'ok': true});
+
       case 'overview':
       default:
         return jsonEncode({
@@ -363,7 +410,27 @@ class ConsoleHarness {
   Future<String> handleExtensionCatalog() async {
     extensionCatalogCalls++;
     return jsonEncode({
-      'repositories': const ['bundled'],
+      'repositories': [
+        'bundled',
+        ...envRepositories,
+        for (final r in addedRepositories) r['url']! as String,
+      ],
+      'repositoryDetails': [
+        {
+          'url': 'bundled',
+          'source': 'bundled',
+          'hosts': const <String>[],
+          'removable': false,
+        },
+        for (final url in envRepositories)
+          {
+            'url': url,
+            'source': 'env',
+            'hosts': const <String>[],
+            'removable': false,
+          },
+        ...addedRepositories,
+      ],
       'extensions': [
         if (installed)
           {

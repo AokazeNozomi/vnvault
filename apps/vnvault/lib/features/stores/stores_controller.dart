@@ -14,6 +14,45 @@ part 'stores_controller.g.dart';
 
 const _maxCatalogPages = 20;
 final _numericSteamAppId = RegExp(r'^[1-9][0-9]{0,14}$');
+final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
+
+String? _storeCoverUrl(
+  Uri webOrigin,
+  LinkedStore store,
+  String accountId,
+  String productId,
+  Map<String, dynamic> row,
+) {
+  if (store.isSteam && _numericSteamAppId.hasMatch(productId)) {
+    return webOrigin
+        .resolve('api/v1/artwork/steam/$productId/capsule')
+        .toString();
+  }
+  final hasCover =
+      row['coverUrl'] is String && (row['coverUrl'] as String).trim().isNotEmpty;
+  if (!hasCover && store.id != 'store-dlsite') return null;
+  if (productId.trim().isEmpty ||
+      productId.length > 256 ||
+      productId == '.' ||
+      productId.contains('..') ||
+      productId.contains('/') ||
+      productId.contains(r'\') ||
+      _controlChars.hasMatch(productId)) {
+    return null;
+  }
+  final base = webOrigin.resolve('api/v1/artwork/store/');
+  return Uri(
+    scheme: base.scheme,
+    host: base.host,
+    port: base.hasPort ? base.port : null,
+    pathSegments: [
+      ...base.pathSegments.where((segment) => segment.isNotEmpty),
+      store.id,
+      accountId,
+      productId,
+    ],
+  ).toString();
+}
 
 Map<String, dynamic> _decodeObject(String raw) {
   final decoded = jsonDecode(raw);
@@ -234,12 +273,13 @@ class StoresController extends _$StoresController {
                 final title = row['title'] is String
                     ? row['title'] as String
                     : productId;
-                final coverUrl =
-                    store.isSteam && _numericSteamAppId.hasMatch(productId)
-                    ? connection.webOrigin
-                          .resolve('api/v1/artwork/steam/$productId/capsule')
-                          .toString()
-                    : null;
+                final coverUrl = _storeCoverUrl(
+                  connection.webOrigin,
+                  store,
+                  acc.id,
+                  productId,
+                  row,
+                );
                 final hidden = hiddenKeys.contains(
                   StoreCatalogSlice.hiddenKey(acc.id, productId),
                 );

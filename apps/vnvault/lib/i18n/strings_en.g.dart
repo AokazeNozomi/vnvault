@@ -1014,8 +1014,77 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Repositories'
 	String get repositories => 'Repositories';
 
-	/// en: 'Choose a source configured on this server.'
-	String get repositoriesSubtitle => 'Choose a source configured on this server.';
+	/// en: 'Choose a bundled or third-party HTTPS extension source (index.json).'
+	String get repositoriesSubtitle => 'Choose a bundled or third-party HTTPS extension source (index.json).';
+
+	/// en: 'Add repository'
+	String get addRepository => 'Add repository';
+
+	/// en: 'Enter an HTTPS URL ending in /index.json. Repositories and hosts can also be configured via EXTENSION_REPOSITORIES and EXTENSION_HOSTS on the server.'
+	String get addRepositoryHelp => 'Enter an HTTPS URL ending in /index.json. Repositories and hosts can also be configured via EXTENSION_REPOSITORIES and EXTENSION_HOSTS on the server.';
+
+	/// en: 'Review repository'
+	String get repoReviewTitle => 'Review repository';
+
+	/// en: 'Repository index.json URL'
+	String get repoUrlLabel => 'Repository index.json URL';
+
+	/// en: 'Enter an HTTPS URL ending in /index.json without query parameters or credentials.'
+	String get repoUrlInvalid => 'Enter an HTTPS URL ending in /index.json without query parameters or credentials.';
+
+	/// en: 'Only add repositories you have reviewed. Approved hosts are added to this server's allowed HTTPS hosts for extensions.'
+	String get repoTrustWarning => 'Only add repositories you have reviewed. Approved hosts are added to this server\'s allowed HTTPS hosts for extensions.';
+
+	/// en: 'Extensions found ($count)'
+	String repoExtensionsFound({required Object count}) => 'Extensions found (${count})';
+
+	/// en: 'Approved HTTPS hosts'
+	String get repoApprovedHostsTitle => 'Approved HTTPS hosts';
+
+	/// en: 'No external hosts declared.'
+	String get repoNoHostsDeclared => 'No external hosts declared.';
+
+	/// en: 'New'
+	String get repoHostNew => 'New';
+
+	/// en: 'Additional allowed hosts (optional, e.g. download/cover CDNs)'
+	String get repoExtraHostsLabel => 'Additional allowed hosts (optional, e.g. download/cover CDNs)';
+
+	/// en: 'Invalid hostname: $host'
+	String repoHostInvalid({required Object host}) => 'Invalid hostname: ${host}';
+
+	/// en: 'At most 32 hosts can be approved for one repository.'
+	String get repoTooManyHosts => 'At most 32 hosts can be approved for one repository.';
+
+	/// en: 'Added in Settings'
+	String get repoSourceUi => 'Added in Settings';
+
+	/// en: 'Server config'
+	String get repoSourceEnv => 'Server config';
+
+	/// en: 'Approved hosts · $hosts'
+	String repoHostsLine({required Object hosts}) => 'Approved hosts · ${hosts}';
+
+	/// en: 'Remove repository'
+	String get removeRepositoryTitle => 'Remove repository';
+
+	/// en: 'Remove $url from this server? Extensions installed from it must be removed first.'
+	String removeRepositoryPrompt({required Object url}) => 'Remove ${url} from this server? Extensions installed from it must be removed first.';
+
+	/// en: 'Repository added.'
+	String get repoAddedNotice => 'Repository added.';
+
+	/// en: 'Repository removed.'
+	String get repoRemovedNotice => 'Repository removed.';
+
+	/// en: 'Remove extensions installed from this repository before removing it.'
+	String get repoInUseError => 'Remove extensions installed from this repository before removing it.';
+
+	/// en: 'This repository is already configured.'
+	String get repoAlreadyExistsError => 'This repository is already configured.';
+
+	/// en: 'Continue'
+	String get continueAction => 'Continue';
 
 	/// en: 'No extensions available.'
 	String get noExtensionsAvailable => 'No extensions available.';
@@ -1744,7 +1813,30 @@ extension on Translations {
 			'extRemoveTitle' => 'Remove extension',
 			'extRemoveWarning' => ({required Object id, required Object version, required Object repository}) => 'Remove ${id} ${version} from this server? This also deletes its saved credential and cached purchases.\n\nRepository · ${repository}',
 			'repositories' => 'Repositories',
-			'repositoriesSubtitle' => 'Choose a source configured on this server.',
+			'repositoriesSubtitle' => 'Choose a bundled or third-party HTTPS extension source (index.json).',
+			'addRepository' => 'Add repository',
+			'addRepositoryHelp' => 'Enter an HTTPS URL ending in /index.json. Repositories and hosts can also be configured via EXTENSION_REPOSITORIES and EXTENSION_HOSTS on the server.',
+			'repoReviewTitle' => 'Review repository',
+			'repoUrlLabel' => 'Repository index.json URL',
+			'repoUrlInvalid' => 'Enter an HTTPS URL ending in /index.json without query parameters or credentials.',
+			'repoTrustWarning' => 'Only add repositories you have reviewed. Approved hosts are added to this server\'s allowed HTTPS hosts for extensions.',
+			'repoExtensionsFound' => ({required Object count}) => 'Extensions found (${count})',
+			'repoApprovedHostsTitle' => 'Approved HTTPS hosts',
+			'repoNoHostsDeclared' => 'No external hosts declared.',
+			'repoHostNew' => 'New',
+			'repoExtraHostsLabel' => 'Additional allowed hosts (optional, e.g. download/cover CDNs)',
+			'repoHostInvalid' => ({required Object host}) => 'Invalid hostname: ${host}',
+			'repoTooManyHosts' => 'At most 32 hosts can be approved for one repository.',
+			'repoSourceUi' => 'Added in Settings',
+			'repoSourceEnv' => 'Server config',
+			'repoHostsLine' => ({required Object hosts}) => 'Approved hosts · ${hosts}',
+			'removeRepositoryTitle' => 'Remove repository',
+			'removeRepositoryPrompt' => ({required Object url}) => 'Remove ${url} from this server? Extensions installed from it must be removed first.',
+			'repoAddedNotice' => 'Repository added.',
+			'repoRemovedNotice' => 'Repository removed.',
+			'repoInUseError' => 'Remove extensions installed from this repository before removing it.',
+			'repoAlreadyExistsError' => 'This repository is already configured.',
+			'continueAction' => 'Continue',
 			'noExtensionsAvailable' => 'No extensions available.',
 			'extUpdate' => 'Update',
 			'extDifferentSource' => 'Different source',

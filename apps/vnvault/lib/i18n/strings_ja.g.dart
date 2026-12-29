@@ -364,7 +364,30 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get extRemoveTitle => '拡張機能を削除';
 	@override String extRemoveWarning({required Object id, required Object version, required Object repository}) => '${id} ${version} をサーバーから削除しますか？保存された認証情報とキャッシュされた購入一覧も削除されます。\n\nリポジトリ · ${repository}';
 	@override String get repositories => 'リポジトリ';
-	@override String get repositoriesSubtitle => 'サーバーに設定されたソースを選択します。';
+	@override String get repositoriesSubtitle => '同梱またはサードパーティの HTTPS 拡張機能ソース（index.json）を選択します。';
+	@override String get addRepository => 'リポジトリを追加';
+	@override String get addRepositoryHelp => '/index.json で終わる HTTPS URL を入力してください。サーバーの EXTENSION_REPOSITORIES / EXTENSION_HOSTS でも設定できます。';
+	@override String get repoReviewTitle => 'リポジトリを確認';
+	@override String get repoUrlLabel => 'リポジトリ index.json URL';
+	@override String get repoUrlInvalid => 'クエリや認証情報を含まない /index.json で終わる HTTPS URL を入力してください。';
+	@override String get repoTrustWarning => '内容を確認したリポジトリのみ追加してください。承認したホストは、このサーバーの拡張機能で許可される HTTPS ホストに追加されます。';
+	@override String repoExtensionsFound({required Object count}) => '検出された拡張機能（${count} 件）';
+	@override String get repoApprovedHostsTitle => '承認する HTTPS ホスト';
+	@override String get repoNoHostsDeclared => '外部ホストは宣言されていません。';
+	@override String get repoHostNew => '新規';
+	@override String get repoExtraHostsLabel => '追加で許可するホスト（任意・ダウンロード/カバー CDN など）';
+	@override String repoHostInvalid({required Object host}) => '無効なホスト名: ${host}';
+	@override String get repoTooManyHosts => '1 つのリポジトリで承認できるホストは最大 32 件です。';
+	@override String get repoSourceUi => '設定で追加';
+	@override String get repoSourceEnv => 'サーバー設定';
+	@override String repoHostsLine({required Object hosts}) => '承認済みホスト · ${hosts}';
+	@override String get removeRepositoryTitle => 'リポジトリを削除';
+	@override String removeRepositoryPrompt({required Object url}) => '${url} をこのサーバーから削除しますか？このソースからインストールした拡張機能を先に削除する必要があります。';
+	@override String get repoAddedNotice => 'リポジトリを追加しました。';
+	@override String get repoRemovedNotice => 'リポジトリを削除しました。';
+	@override String get repoInUseError => '先にこのリポジトリからインストールした拡張機能を削除してください。';
+	@override String get repoAlreadyExistsError => 'このリポジトリは既に設定されています。';
+	@override String get continueAction => '続行';
 	@override String get noExtensionsAvailable => '利用可能な拡張機能はありません。';
 	@override String get extUpdate => '更新';
 	@override String get extDifferentSource => '別のソース';
@@ -829,7 +852,30 @@ extension on TranslationsJa {
 			'extRemoveTitle' => '拡張機能を削除',
 			'extRemoveWarning' => ({required Object id, required Object version, required Object repository}) => '${id} ${version} をサーバーから削除しますか？保存された認証情報とキャッシュされた購入一覧も削除されます。\n\nリポジトリ · ${repository}',
 			'repositories' => 'リポジトリ',
-			'repositoriesSubtitle' => 'サーバーに設定されたソースを選択します。',
+			'repositoriesSubtitle' => '同梱またはサードパーティの HTTPS 拡張機能ソース（index.json）を選択します。',
+			'addRepository' => 'リポジトリを追加',
+			'addRepositoryHelp' => '/index.json で終わる HTTPS URL を入力してください。サーバーの EXTENSION_REPOSITORIES / EXTENSION_HOSTS でも設定できます。',
+			'repoReviewTitle' => 'リポジトリを確認',
+			'repoUrlLabel' => 'リポジトリ index.json URL',
+			'repoUrlInvalid' => 'クエリや認証情報を含まない /index.json で終わる HTTPS URL を入力してください。',
+			'repoTrustWarning' => '内容を確認したリポジトリのみ追加してください。承認したホストは、このサーバーの拡張機能で許可される HTTPS ホストに追加されます。',
+			'repoExtensionsFound' => ({required Object count}) => '検出された拡張機能（${count} 件）',
+			'repoApprovedHostsTitle' => '承認する HTTPS ホスト',
+			'repoNoHostsDeclared' => '外部ホストは宣言されていません。',
+			'repoHostNew' => '新規',
+			'repoExtraHostsLabel' => '追加で許可するホスト（任意・ダウンロード/カバー CDN など）',
+			'repoHostInvalid' => ({required Object host}) => '無効なホスト名: ${host}',
+			'repoTooManyHosts' => '1 つのリポジトリで承認できるホストは最大 32 件です。',
+			'repoSourceUi' => '設定で追加',
+			'repoSourceEnv' => 'サーバー設定',
+			'repoHostsLine' => ({required Object hosts}) => '承認済みホスト · ${hosts}',
+			'removeRepositoryTitle' => 'リポジトリを削除',
+			'removeRepositoryPrompt' => ({required Object url}) => '${url} をこのサーバーから削除しますか？このソースからインストールした拡張機能を先に削除する必要があります。',
+			'repoAddedNotice' => 'リポジトリを追加しました。',
+			'repoRemovedNotice' => 'リポジトリを削除しました。',
+			'repoInUseError' => '先にこのリポジトリからインストールした拡張機能を削除してください。',
+			'repoAlreadyExistsError' => 'このリポジトリは既に設定されています。',
+			'continueAction' => '続行',
 			'noExtensionsAvailable' => '利用可能な拡張機能はありません。',
 			'extUpdate' => '更新',
 			'extDifferentSource' => '別のソース',

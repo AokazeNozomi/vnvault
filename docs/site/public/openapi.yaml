@@ -466,6 +466,66 @@ paths:
         '403': { description: Missing admin scope }
         '404': { description: Artwork unavailable }
         '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
+  /api/v1/artwork/store/{storeId}/{accountId}/{productId}:
+    parameters:
+      - name: storeId
+        in: path
+        required: true
+        schema: { type: string, pattern: '^store-[a-z][a-z0-9-]{0,53}$' }
+      - name: accountId
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,31}$' }
+      - name: productId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 256 }
+      - name: If-None-Match
+        in: header
+        description: Quoted SHA-256 ETag from a previous response
+        schema: { type: string }
+    get:
+      summary: Proxy cover artwork for a cached store catalog product
+      description: Requires admin scope. Resolves only cached catalog items against approved HTTPS artwork hosts. Query parameters are forbidden.
+      operationId: getStoreArtwork
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200':
+          description: 'Validated image bytes (PNG, JPEG, or WebP)'
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '304':
+          description: Cached artwork matches If-None-Match
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { description: 'Query parameters or fragment forbidden' }
+        '401': { description: Authentication required }
+        '403': { description: Missing admin scope }
+        '404': { description: Artwork unavailable or blocked by content policy }
+        '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
+    head:
+      summary: Read cached store product artwork headers
+      description: Requires admin scope. Query parameters are forbidden.
+      operationId: inspectStoreArtwork
+      security: [{ bearer: [] }, { apiKey: [] }, { session: [] }]
+      responses:
+        '200':
+          description: 'Metadata for validated image bytes (PNG, JPEG, or WebP)'
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '304':
+          description: Cached artwork matches If-None-Match
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { description: 'Query parameters or fragment forbidden' }
+        '401': { description: Authentication required }
+        '403': { description: Missing admin scope }
+        '404': { description: Artwork unavailable or blocked by content policy }
+        '502': { description: 'Upstream artwork fetch failed or returned invalid image data' }
   /api/v1/files/{manifest}/{ordinal}:
     parameters:
       - name: manifest

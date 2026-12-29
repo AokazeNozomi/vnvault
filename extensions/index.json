@@ -64,13 +64,13 @@
       "id": "store-itch",
       "kind": "store",
       "name": "itch.io",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "hosts": [
         "api.itch.io"
       ],
       "authHost": "api.itch.io",
       "isAdult": false,
-      "sha256": "404acdb8b76c6af000eda3ef18f6863df9d533704a1d0f49ad369e5683208446"
+      "sha256": "3fbc94036ff847dd6d1986f89996416b915ed2a9642efc7d7b3e39aea6ed8da4"
     },
     {
       "id": "store-steam",
@@ -89,14 +89,14 @@
       "id": "store-gog",
       "kind": "store",
       "name": "GOG",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "hosts": [
         "www.gog.com",
         "embed.gog.com"
       ],
       "authHost": "www.gog.com",
       "isAdult": false,
-      "sha256": "4e2481731d7976f8650ff63fe10ae2d94ce02e478b545cafca7a4f64a9bde0b5"
+      "sha256": "98abb0a01acecdb596b4226b15494caaed3d9fada44e6a9d6ab1b4cf36d72bb8"
     },
     {
       "id": "store-dlsite",
@@ -115,13 +115,13 @@
       "id": "store-jast",
       "kind": "store",
       "name": "JAST USA",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "hosts": [
         "app.jaststore.com"
       ],
       "authHost": "app.jaststore.com",
       "isAdult": false,
-      "sha256": "b9ebd2917d504ddd050b3272d48cb87e5f590ce77593369170e833906e2d2cf5"
+      "sha256": "ed55e32214201829bfa8768cf18ecff0cddf708b406d5d62e3494afc2aaf7cd9"
     }
   ]
 }

@@ -51,10 +51,19 @@ String? badRequestFailureCode(Object error) {
 String errorReason(Object error, [Translations? strings]) {
   final s = strings ?? t;
   if (error is AdminMessageException) return error.message;
-  if (error is ServerpodClientBadRequest &&
-      error.message ==
-          ServerpodClientBadRequest('stale_extension_review').message) {
-    return s.staleExtensionReview;
+  if (error is ServerpodClientBadRequest) {
+    if (error.message ==
+        ServerpodClientBadRequest('stale_extension_review').message) {
+      return s.staleExtensionReview;
+    }
+    if (error.message ==
+        ServerpodClientBadRequest('repository_in_use').message) {
+      return s.repoInUseError;
+    }
+    if (error.message ==
+        ServerpodClientBadRequest('repository_already_exists').message) {
+      return s.repoAlreadyExistsError;
+    }
   }
   final failure = localizedDownloadFailure(badRequestFailureCode(error), s);
   if (failure != null) return failure;

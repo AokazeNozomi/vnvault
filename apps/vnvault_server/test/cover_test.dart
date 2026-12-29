@@ -16,7 +16,12 @@ class _Images extends ProviderTransport {
   List<int> bytes = [7, 8, 9];
 
   @override
-  Future<List<int>> artwork(Uri uri, {required int limit}) async {
+  Future<List<int>> artwork(
+    Uri uri, {
+    required int limit,
+    bool Function(Uri target)? allowRedirect,
+    int maxRedirects = 3,
+  }) async {
     expect(limit, CoverReview.maxBytes);
     requests.add(uri);
     return bytes;
@@ -29,7 +34,12 @@ class _HeroImages extends ProviderTransport {
   List<int> bytes = [7, 8, 9];
 
   @override
-  Future<List<int>> artwork(Uri uri, {required int limit}) async {
+  Future<List<int>> artwork(
+    Uri uri, {
+    required int limit,
+    bool Function(Uri target)? allowRedirect,
+    int maxRedirects = 3,
+  }) async {
     limits.add(limit);
     return bytes;
   }

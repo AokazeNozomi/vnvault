@@ -19,7 +19,15 @@ class AdminEndpoint extends Endpoint {
       throw InvalidParametersException('stale_extension_review');
     } on DownloadFailureException catch (error) {
       throw InvalidParametersException(error.reason.code);
-    } on FormatException {
+    } on StateError catch (error) {
+      if (error.message == 'repository_in_use') {
+        throw InvalidParametersException('repository_in_use');
+      }
+      rethrow;
+    } on FormatException catch (error) {
+      if (error.message == 'repository_already_exists') {
+        throw InvalidParametersException('repository_already_exists');
+      }
       throw InvalidParametersException('Invalid admin operation');
     }
   }

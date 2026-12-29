@@ -85,6 +85,7 @@ Future<void> main(List<String> args) async {
     ArtworkRoute(
       authorize: access.authorize,
       cache: ArtworkCache.fromEnvironment(Platform.environment),
+      readStoreProduct: extensions.readCachedStoreProduct,
     ),
     '/api/v1/artwork',
   );
