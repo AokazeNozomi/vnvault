@@ -1,0 +1,179 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      contents: read
+
+  publish-image:
+    name: Publish server image
+    needs: [checks]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+            type=sha,prefix=sha-
+
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: Create GitHub Release
+    needs: [checks, desktop, publish-image]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release asset checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          for f in *.sha256; do
+            tr -d '\r' < "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+            sha256sum -c "$f"
+          done
+          for f in \
+            vnvault-windows-x64.zip vnvault-windows-x64.zip.sha256 \
+            vnvault-linux-x64.tar.gz vnvault-linux-x64.tar.gz.sha256 \
+            stream_probe-linux-x64.tar.gz stream_probe-linux-x64.tar.gz.sha256 \
+            vnvault-host-linux-x64.tar.gz vnvault-host-linux-x64.tar.gz.sha256; do
+            test -s "$f"
+          done
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          IMAGE_DIGEST: ${{ needs.publish-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists"
+            exit 0
+          fi
+
+          if [[ "$IMAGE_DIGEST" != sha256:* ]]; then
+            echo "Invalid or missing image digest: $IMAGE_DIGEST" >&2
+            exit 1
+          fi
+
+          VER="${RELEASE_TAG#v}"
+          IMAGE_REPO="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+
+          cat > release-notes.md <<EOF
+          ## Server Container Image (GHCR)
+
+          \`\`\`sh
+          docker pull ${IMAGE_REPO}:${VER}
+          # Pinned digest (linux/amd64):
+          docker pull ${IMAGE_REPO}@${IMAGE_DIGEST}
+          \`\`\`
+
+          ## Release Assets
+
+          | Asset | Description |
+          | --- | --- |
+          | \`vnvault-windows-x64.zip\` | Portable Windows x64 launcher with bundled GStreamer 1.26.11 and libwebrtc. |
+          | \`vnvault-linux-x64.tar.gz\` | Linux x64 / Steam Deck launcher with \`vnvault-supervisor\` and \`vnvault-deck\`. |
+          | \`stream_probe-linux-x64.tar.gz\` | Standalone Linux x64 streaming decoder probe. |
+          | \`vnvault-host-linux-x64.tar.gz\` | Linux x64 remote play host agent (\`vnvault-agent\`). |
+
+          ## Verification
+
+          Each archive ships with a matching \`.sha256\` checksum file:
+
+          \`\`\`sh
+          # Linux / macOS
+          sha256sum -c <asset>.sha256
+          \`\`\`
+
+          \`\`\`powershell
+          # Windows
+          Get-FileHash <asset> -Algorithm SHA256
+          \`\`\`
+
+          iOS and iPadOS builds remain source-built (unsigned simulator CI); see [\`apps/vnvault/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/${RELEASE_TAG}/apps/vnvault/README.md) for setup instructions.
+          EOF
+
+          ARGS=(
+            --repo "$GITHUB_REPOSITORY"
+            --verify-tag
+            --title "VNVault $RELEASE_TAG"
+            --notes "$(cat release-notes.md)"
+            --generate-notes
+          )
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
+
+          gh release create "$RELEASE_TAG" \
+            release-assets/vnvault-windows-x64.zip \
+            release-assets/vnvault-windows-x64.zip.sha256 \
+            release-assets/vnvault-linux-x64.tar.gz \
+            release-assets/vnvault-linux-x64.tar.gz.sha256 \
+            release-assets/stream_probe-linux-x64.tar.gz \
+            release-assets/stream_probe-linux-x64.tar.gz.sha256 \
+            release-assets/vnvault-host-linux-x64.tar.gz \
+            release-assets/vnvault-host-linux-x64.tar.gz.sha256 \
+            "${ARGS[@]}"
