@@ -41,7 +41,7 @@ void main() {
       () async {
         final hold = Completer<void>();
         final starts = <String>[];
-        final queue = DownloadQueue((purchase, _, _) async {
+        final queue = DownloadQueue((purchase, _, _, {onProgress}) async {
           starts.add(purchase.product);
           expect(purchase.snapshot, snapshot);
           if (starts.length == 1) {
@@ -81,7 +81,7 @@ void main() {
     test('cancels queued items and signals the running transfer', () async {
       final resume = Completer<void>();
       final starts = <String>[];
-      final queue = DownloadQueue((purchase, _, cancelled) async {
+      final queue = DownloadQueue((purchase, _, cancelled, {onProgress}) async {
         starts.add(purchase.product);
         await resume.future;
         if (cancelled()) throw StateError('Stopped');
@@ -108,7 +108,7 @@ void main() {
       'a late cancellation never hides a successfully published artifact',
       () async {
         final publishing = Completer<Receipt>();
-        final queue = DownloadQueue((_, _, _) => publishing.future);
+        final queue = DownloadQueue((_, _, _, {onProgress}) => publishing.future);
         final job = queue.enqueue('store-test', ['a'], snapshot).single;
         queue.cancel(job.id);
         publishing.complete(receipt);
@@ -119,7 +119,7 @@ void main() {
     );
 
     test('bounds, validates and accepts a batch atomically', () async {
-      final queue = DownloadQueue((_, _, _) async => receipt);
+      final queue = DownloadQueue((_, _, _, {onProgress}) async => receipt);
       for (final invalid in <List<String>>[
         [],
         ['a', 'a'],
@@ -160,7 +160,7 @@ void main() {
     test(
       'records fixed DownloadFailureReason codes without leaking details',
       () async {
-        final queue = DownloadQueue((_, _, _) async {
+        final queue = DownloadQueue((_, _, _, {onProgress}) async {
           throw const DownloadFailureException(
             DownloadFailureReason.steamSessionRequired,
           );
@@ -170,6 +170,67 @@ void main() {
         expect(job.failureReason, DownloadFailureReason.steamSessionRequired);
         expect(queue.jobs.single['state'], 'failed');
         expect(queue.jobs.single['reason'], 'steam_session_required');
+      },
+    );
+
+    test(
+      'exposes sanitized live download progress while running or cancelling and clears on finish',
+      () async {
+        final hold = Completer<void>();
+        DownloadProgressCallback? emit;
+        final queue = DownloadQueue((_, _, _, {onProgress}) async {
+          emit = onProgress;
+          await hold.future;
+          return receipt;
+        });
+        final job = queue.enqueue('store-dlsite', ['RJ123456'], snapshot).single;
+        expect(emit, isNotNull);
+        emit!(
+          const DownloadProgress(
+            phase: DownloadPhase.downloading,
+            downloadedBytes: 512,
+            totalBytes: 1024,
+            fraction: 1.5,
+            part: 2,
+            parts: 3,
+          ),
+        );
+        var row = queue.jobs.single;
+        expect(row['phase'], 'downloading');
+        expect(row['downloadedBytes'], 512);
+        expect(row['totalBytes'], 1024);
+        expect(row['progress'], 1.0);
+        expect(row['part'], 2);
+        expect(row['parts'], 3);
+
+        // Negative bytes, invalid total, NaN fraction, and out-of-range parts are sanitized.
+        emit!(
+          const DownloadProgress(
+            phase: DownloadPhase.packing,
+            downloadedBytes: -10,
+            totalBytes: 0,
+            fraction: double.nan,
+            part: 5,
+            parts: 2,
+          ),
+        );
+        queue.cancel(job.id);
+        row = queue.jobs.single;
+        expect(row['state'], 'cancelling');
+        expect(row['phase'], 'packing');
+        expect(row['downloadedBytes'], 0);
+        expect(row.containsKey('totalBytes'), isFalse);
+        expect(row.containsKey('progress'), isFalse);
+        expect(row.containsKey('part'), isFalse);
+        expect(row.containsKey('parts'), isFalse);
+
+        hold.complete();
+        expect(await job.done, receipt);
+        row = queue.jobs.single;
+        expect(row['state'], 'complete');
+        expect(row.containsKey('phase'), isFalse);
+        expect(row.containsKey('downloadedBytes'), isFalse);
+        expect(row.containsKey('progress'), isFalse);
       },
     );
 
@@ -662,7 +723,7 @@ void main() {
 
     test('multi-account DownloadQueue deduplicates per account and AdminCommand validates account and label', () async {
       final seen = <String>[];
-      final queue = DownloadQueue((purchase, _, _) async {
+      final queue = DownloadQueue((purchase, _, _, {onProgress}) async {
         seen.add('${purchase.store}:${purchase.account}:${purchase.product}');
         if (purchase.account == 'jp' && seen.length == 2) {
           throw StateError('transient');

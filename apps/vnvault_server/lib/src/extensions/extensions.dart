@@ -1330,6 +1330,7 @@ class Extensions {
     String accountId = defaultStoreAccountId,
     required String snapshot,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
   }) => _locks.account(id, accountId, () async {
     if (!isValidStoreAccountId(accountId)) {
       throw const FormatException('Invalid store account ID');
@@ -1384,6 +1385,7 @@ class Extensions {
         accountId: accountId,
         stage: stage,
         cancelled: cancelled,
+        onProgress: onProgress,
       );
     }
     if (result['type'] == 'dlsiteWorker' && result['id'] == productId) {
@@ -1417,6 +1419,7 @@ class Extensions {
           standardOnly: standardOnly,
           stage: stage,
           cancelled: cancelled,
+          onProgress: onProgress,
         );
       } on DownloadFailureException catch (error) {
         if (error.reason != DownloadFailureReason.storeSessionExpired) {
@@ -1434,6 +1437,7 @@ class Extensions {
           standardOnly: standardOnly,
           stage: stage,
           cancelled: cancelled,
+          onProgress: onProgress,
         );
       }
     }
@@ -1463,6 +1467,7 @@ class Extensions {
               await _secrets.readCredential(data, accountId: accountId),
             ),
       cancelled: cancelled,
+      onProgress: onProgress,
     );
   });
 }

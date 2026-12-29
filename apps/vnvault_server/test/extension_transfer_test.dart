@@ -293,12 +293,16 @@ void main() {
   test(
     'expectedHash null computes streaming SHA-256 and renames atomically',
     () async {
-      final result = await fixture([
-        _Response(200, 4, [
-          [1, 2],
-          [3, 4],
-        ]),
-      ], () => server.download(url, null, temp));
+      final events = <DownloadProgress>[];
+      final result = await fixture(
+        [
+          _Response(200, 4, [
+            [1, 2],
+            [3, 4],
+          ]),
+        ],
+        () => server.download(url, null, temp, onProgress: events.add),
+      );
       expect(result.path, endsWith(hash));
       expect(await result.readAsBytes(), [1, 2, 3, 4]);
       expect(await result.parent.list().toList(), hasLength(1));
@@ -307,6 +311,26 @@ void main() {
         isNull,
       );
       expect(calls.single.headers.value(HttpHeaders.cookieHeader), isNull);
+      expect(
+        events.any(
+          (e) =>
+              e.phase == DownloadPhase.downloading &&
+              e.downloadedBytes == 4 &&
+              e.totalBytes == 4 &&
+              e.fraction == 1.0,
+        ),
+        isTrue,
+      );
+      expect(
+        events.any(
+          (e) =>
+              e.phase == DownloadPhase.verifying &&
+              e.downloadedBytes == 4 &&
+              e.totalBytes == 4 &&
+              e.fraction == 1.0,
+        ),
+        isTrue,
+      );
     },
   );
 

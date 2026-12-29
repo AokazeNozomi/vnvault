@@ -369,7 +369,7 @@ void main() {
       final receipt = (digest: digest, bytes: 2);
       final callbacks = <(String, String?, Receipt)>[];
       final queue = DownloadQueue(
-        (_, _, _) async => receipt,
+        (_, _, _, {onProgress}) async => receipt,
         onStaged: (job, result) {
           callbacks.add((job.id, job.title, result));
         },

@@ -10,7 +10,13 @@ import 'work_repository.dart';
 
 part 'work_controller_io.g.dart';
 
-typedef Transfers = ({List<Download> queue, int? active, double? progress});
+typedef Transfers = ({
+  List<Download> queue,
+  int? active,
+  double? progress,
+  int? downloadedBytes,
+  int? totalBytes,
+});
 
 typedef ExtraSaveFilesForEntry = Future<List<String>> Function(
   int id,
@@ -47,7 +53,13 @@ class TransfersController extends _$TransfersController {
     Timer.run(() {
       if (ref.mounted) unawaited(reconcile());
     });
-    return (queue: const [], active: null, progress: null);
+    return (
+      queue: const [],
+      active: null,
+      progress: null,
+      downloadedBytes: null,
+      totalBytes: null,
+    );
   }
 
   void _onQueueChanged(List<Download> queue) {
@@ -60,6 +72,8 @@ class TransfersController extends _$TransfersController {
       queue: queue,
       active: active,
       progress: active == null ? null : state.progress,
+      downloadedBytes: active == null ? null : state.downloadedBytes,
+      totalBytes: active == null ? null : state.totalBytes,
     );
   }
 
@@ -97,6 +111,8 @@ class TransfersController extends _$TransfersController {
         queue: remaining,
         active: active,
         progress: active == null ? null : state.progress,
+        downloadedBytes: active == null ? null : state.downloadedBytes,
+        totalBytes: active == null ? null : state.totalBytes,
       );
       unawaited(reconcile());
     }
@@ -126,13 +142,25 @@ class TransfersController extends _$TransfersController {
               : null;
           if (task == null) {
             _activeRun = null;
-            state = (queue: queue, active: null, progress: null);
+            state = (
+              queue: queue,
+              active: null,
+              progress: null,
+              downloadedBytes: null,
+              totalBytes: null,
+            );
             break;
           }
           final id = task.entry;
           final token = Object();
           _activeRun = (id: id, token: token);
-          state = (queue: queue, active: id, progress: null);
+          state = (
+            queue: queue,
+            active: id,
+            progress: null,
+            downloadedBytes: null,
+            totalBytes: null,
+          );
           bool cancelled() =>
               server.closed ||
               !ref.mounted ||
@@ -158,6 +186,8 @@ class TransfersController extends _$TransfersController {
                       queue: state.queue,
                       active: id,
                       progress: total > 0 ? (done / total).clamp(0, 1) : null,
+                      downloadedBytes: done >= 0 ? done : 0,
+                      totalBytes: total > 0 ? total : null,
                     );
                   }
                 },
@@ -192,8 +222,18 @@ class TransfersController extends _$TransfersController {
       if (_buildGeneration == generation) {
         _activeRun = null;
         _running = false;
-        if (ref.mounted && (state.active != null || state.progress != null)) {
-          state = (queue: state.queue, active: null, progress: null);
+        if (ref.mounted &&
+            (state.active != null ||
+                state.progress != null ||
+                state.downloadedBytes != null ||
+                state.totalBytes != null)) {
+          state = (
+            queue: state.queue,
+            active: null,
+            progress: null,
+            downloadedBytes: null,
+            totalBytes: null,
+          );
         }
         if (_rescan && ref.mounted && !server.closed) unawaited(reconcile());
       }

@@ -23,7 +23,8 @@ class ArtworkClient {
   bool _closed = false;
   bool get closed => _closed;
 
-  ImageProvider image(Uri url) => _Artwork(this, url);
+  ImageProvider image(Uri url, {Object? cacheKey}) =>
+      _Artwork(this, url, cacheKey);
 
   String? _authorizationFor(Uri url) {
     final origin = serverOrigin;
@@ -117,9 +118,10 @@ class ArtworkClient {
 
 /// Sharing requires the same connection as well as the same reviewed image.
 class _Artwork extends ImageProvider<_Artwork> {
-  const _Artwork(this.client, this.url);
+  const _Artwork(this.client, this.url, this.cacheKey);
   final ArtworkClient client;
   final Uri url;
+  final Object? cacheKey;
 
   @override
   Future<_Artwork> obtainKey(ImageConfiguration configuration) =>
@@ -147,10 +149,13 @@ class _Artwork extends ImageProvider<_Artwork> {
   }
 
   @override
-  int get hashCode => Object.hash(client, url);
+  int get hashCode => Object.hash(client, url, cacheKey);
   @override
   bool operator ==(Object other) =>
-      other is _Artwork && client == other.client && url == other.url;
+      other is _Artwork &&
+      client == other.client &&
+      url == other.url &&
+      cacheKey == other.cacheKey;
   @override
   String toString() => 'Library artwork';
 }

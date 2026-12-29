@@ -104,6 +104,11 @@ class ArtworkRoute extends Route {
   static final _steamPattern = RegExp(
     r'^/api/v1/artwork/steam/([1-9][0-9]{0,14})/(capsule|header)$',
   );
+  static const _dlsiteCoverHosts = {
+    'img.dlsite.jp',
+    'img.dlsite.com',
+    'media.dlsite.com',
+  };
   static final _dlsiteProductPattern = RegExp(r'^[RBV]J\d{6,8}$');
   static final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
   static final _encodedSlash = RegExp(r'%(?:2f|5c)', caseSensitive: false);
@@ -253,10 +258,51 @@ class ArtworkRoute extends Route {
     }
 
     final rawCover = product['coverUrl'];
+    Uri? primaryDlsiteCover;
     if (rawCover is String && rawCover.trim().isNotEmpty) {
       var trimmed = rawCover.trim();
-      if (trimmed.startsWith('//')) trimmed = 'https:$trimmed';
-      addCandidate(Uri.tryParse(trimmed));
+      if (trimmed.startsWith('//')) {
+        trimmed = 'https:$trimmed';
+      } else if (storeId == 'store-dlsite' &&
+          trimmed.toLowerCase().startsWith('http://')) {
+        final parsed = Uri.tryParse(trimmed);
+        if (parsed != null &&
+            parsed.userInfo.isEmpty &&
+            _dlsiteCoverHosts.contains(parsed.host.toLowerCase())) {
+          trimmed = 'https://${trimmed.substring(7)}';
+        }
+      }
+      final parsedCover = Uri.tryParse(trimmed);
+      final canonicalCover = parsedCover == null
+          ? null
+          : _canonicalize(parsedCover, extraHosts: extraHosts);
+      if (canonicalCover != null && seen.add(canonicalCover.toString())) {
+        candidates.add(canonicalCover);
+        if (storeId == 'store-dlsite' &&
+            _dlsiteCoverHosts.contains(canonicalCover.host)) {
+          primaryDlsiteCover = canonicalCover;
+        }
+      }
+    }
+    if (primaryDlsiteCover != null) {
+      final coverPath = primaryDlsiteCover.path;
+      String? baseStem;
+      if (coverPath.endsWith('_img_main.jpg')) {
+        baseStem = coverPath.substring(0, coverPath.length - 4);
+        addCandidate(primaryDlsiteCover.replace(path: '$baseStem.webp'));
+      } else if (coverPath.endsWith('_img_main.webp')) {
+        baseStem = coverPath.substring(0, coverPath.length - 5);
+        addCandidate(primaryDlsiteCover.replace(path: '$baseStem.jpg'));
+      }
+      if (baseStem != null && baseStem.startsWith('/modpub/images2/work/')) {
+        final resizeStem = baseStem.replaceFirst(
+          '/modpub/images2/work/',
+          '/resize/images2/work/',
+        );
+        addCandidate(
+          primaryDlsiteCover.replace(path: '${resizeStem}_240x240.jpg'),
+        );
+      }
     }
     if (storeId == 'store-steam' && steamAppIdPattern.hasMatch(productId)) {
       addCandidate(_steamCapsuleUri(productId));
@@ -278,6 +324,12 @@ class ArtworkRoute extends Route {
           Uri.https(
             'img.dlsite.jp',
             '/modpub/images2/work/$category/$bucket/${productId}_img_main.jpg',
+          ),
+        );
+        addCandidate(
+          Uri.https(
+            'img.dlsite.jp',
+            '/modpub/images2/work/$category/$bucket/${productId}_img_main.webp',
           ),
         );
         addCandidate(

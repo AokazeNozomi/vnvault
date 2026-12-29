@@ -822,6 +822,33 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en: 'Download failed.'
 	String get downloadFailed => 'Download failed.';
 
+	/// en: 'Queued'
+	String get downloadPhaseQueued => 'Queued';
+
+	/// en: 'Downloading'
+	String get downloadPhaseDownloading => 'Downloading';
+
+	/// en: 'Packing archive'
+	String get downloadPhasePacking => 'Packing archive';
+
+	/// en: 'Verifying'
+	String get downloadPhaseVerifying => 'Verifying';
+
+	/// en: 'Cancelling'
+	String get downloadPhaseCancelling => 'Cancelling';
+
+	/// en: 'Part $part/$parts'
+	String downloadPartProgress({required Object part, required Object parts}) => 'Part ${part}/${parts}';
+
+	/// en: '$downloaded / $total'
+	String downloadBytesProgress({required Object downloaded, required Object total}) => '${downloaded} / ${total}';
+
+	/// en: '$percent%'
+	String downloadPercent({required Object percent}) => '${percent}%';
+
+	/// en: 'Downloading…'
+	String get downloadingToServer => 'Downloading…';
+
 	/// en: 'This Device'
 	String get thisDevice => 'This Device';
 
@@ -1845,6 +1872,15 @@ extension on Translations {
 			'downloadQuotaExceeded' => 'Download exceeded the configured file or size limit.',
 			'downloadTimeout' => 'Download timed out before completing.',
 			'downloadFailed' => 'Download failed.',
+			'downloadPhaseQueued' => 'Queued',
+			'downloadPhaseDownloading' => 'Downloading',
+			'downloadPhasePacking' => 'Packing archive',
+			'downloadPhaseVerifying' => 'Verifying',
+			'downloadPhaseCancelling' => 'Cancelling',
+			'downloadPartProgress' => ({required Object part, required Object parts}) => 'Part ${part}/${parts}',
+			'downloadBytesProgress' => ({required Object downloaded, required Object total}) => '${downloaded} / ${total}',
+			'downloadPercent' => ({required Object percent}) => '${percent}%',
+			'downloadingToServer' => 'Downloading…',
 			'thisDevice' => 'This Device',
 			'downloadsUnavailableTitle' => 'No downloads available here',
 			'downloadsUnavailableBody' => 'Device transfers are available on desktop apps. Server store downloads require administrator access.',
@@ -2090,6 +2126,8 @@ extension on Translations {
 			'keyNameLabel' => 'Device or integration name',
 			'keySecretHelp' => 'Store this credential securely. It will disappear when you close this window.',
 			'copyToClipboard' => 'Copy to clipboard',
+			_ => null,
+		} ?? switch (path) {
 			'copied' => 'Copied',
 			'permRead' => 'Browse titles',
 			'permDownload' => 'Download files',

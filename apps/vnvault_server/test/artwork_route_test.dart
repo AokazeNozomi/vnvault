@@ -710,15 +710,15 @@ void main() {
       final products = <String, ({Map<String, dynamic> product, Set<String> extraArtworkHosts})>{
         'store-dlsite:default:RJ01014447': (
           product: {'id': 'RJ01014447', 'title': 'Safe DLsite', 'isAdult': false},
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
         'store-dlsite:default:BJ000501': (
           product: {'id': 'BJ000501', 'title': 'Safe Book', 'isAdult': false},
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
         'store-dlsite:default:VJ123456': (
           product: {'id': 'VJ123456', 'title': 'Adult Pro', 'isAdult': true},
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
         'store-jast:alt:42': (
           product: {
@@ -727,7 +727,7 @@ void main() {
             'isAdult': false,
             'coverUrl': '//app.jaststore.com/media/image/cover.jpg',
           },
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
         'store-gog:default:100': (
           product: {
@@ -736,7 +736,7 @@ void main() {
             'isAdult': null,
             'coverUrl': 'https://images.gog-statics.com/hash_glx_vertical_cover.jpg',
           },
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
         'store-itch:default:7': (
           product: {
@@ -745,7 +745,7 @@ void main() {
             'isAdult': false,
             'coverUrl': 'https://evil.example/cover.jpg',
           },
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
         'store-custom:default:9': (
           product: {
@@ -767,7 +767,7 @@ void main() {
         ),
         'store-steam:default:70': (
           product: {'id': '70', 'title': 'Half-Life', 'isAdult': false},
-          extraArtworkHosts: const {},
+          extraArtworkHosts: const <String>{},
         ),
       };
       final cache = ArtworkCache();
@@ -780,7 +780,8 @@ void main() {
         fetcher: (uri, {required limit}) async {
           expect(limit, ArtworkRoute.maxUpstreamBytes);
           fetched.add(uri);
-          if (uri.path.endsWith('/RJ01014447_img_main.jpg')) {
+          if (uri.path.endsWith('/RJ01014447_img_main.jpg') ||
+              uri.path.endsWith('/RJ01014447_img_main.webp')) {
             throw const UpstreamHttpException(404);
           }
           return uri.path.endsWith('.png') ? _png : _jpeg;
@@ -828,7 +829,7 @@ void main() {
         );
       }
 
-      // DLsite deterministic bucket fallback (modpub 404 -> resize 240x240).
+      // DLsite deterministic bucket fallback (modpub .jpg 404 -> .webp 404 -> resize 240x240).
       final dl = await route.serve(
         session,
         Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/RJ01014447'),
@@ -838,7 +839,45 @@ void main() {
       expect(dl.statusCode, 200);
       expect(fetched, [
         Uri.https('img.dlsite.jp', '/modpub/images2/work/doujin/RJ01015000/RJ01014447_img_main.jpg'),
+        Uri.https('img.dlsite.jp', '/modpub/images2/work/doujin/RJ01015000/RJ01014447_img_main.webp'),
         Uri.https('img.dlsite.jp', '/resize/images2/work/doujin/RJ01015000/RJ01014447_img_main_240x240.jpg'),
+      ]);
+
+      // DLsite coverUrl upgrades http:// and tries .webp + _240x240.jpg before productId fallback.
+      final dlFallbackFetched = <Uri>[];
+      final dlRoute = ArtworkRoute(
+        authorize: (_, _) async => admin,
+        cache: ArtworkCache(),
+        readStoreProduct: (storeId, accountId, productId) async => (
+          product: {
+            'id': productId,
+            'title': 'Localized Work',
+            'isAdult': false,
+            'coverUrl':
+                'http://img.dlsite.jp/modpub/images2/work/doujin/RJ394000/RJ393654_img_main.jpg',
+          },
+          extraArtworkHosts: const <String>{},
+        ),
+        fetcher: (uri, {required limit}) async {
+          dlFallbackFetched.add(uri);
+          if (uri.path.endsWith('/RJ393654_img_main.jpg') ||
+              uri.path.endsWith('/RJ393654_img_main.webp')) {
+            throw const UpstreamHttpException(404);
+          }
+          return _jpeg;
+        },
+      );
+      final dlLocalized = await dlRoute.serve(
+        session,
+        Uri.parse('https://host/api/v1/artwork/store/store-dlsite/default/RJ01040514'),
+        Headers.empty(),
+        caller: admin,
+      );
+      expect(dlLocalized.statusCode, 200);
+      expect(dlFallbackFetched, [
+        Uri.https('img.dlsite.jp', '/modpub/images2/work/doujin/RJ394000/RJ393654_img_main.jpg'),
+        Uri.https('img.dlsite.jp', '/modpub/images2/work/doujin/RJ394000/RJ393654_img_main.webp'),
+        Uri.https('img.dlsite.jp', '/resize/images2/work/doujin/RJ394000/RJ393654_img_main_240x240.jpg'),
       ]);
 
       // BJ bucket calculation.

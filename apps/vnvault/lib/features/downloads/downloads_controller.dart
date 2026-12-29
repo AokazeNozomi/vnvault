@@ -15,6 +15,8 @@ import 'downloads_model.dart';
 
 part 'downloads_controller.g.dart';
 
+final _prevActiveJobIds = Expando<Set<String>>('adminOverviewActiveJobs');
+
 @riverpod
 Future<AdminOverview> adminOverview(Ref ref) async {
   Timer? timer;
@@ -27,12 +29,41 @@ Future<AdminOverview> adminOverview(Ref ref) async {
   final raw = await connection.track(
     () => connection.client.admin.execute('overview', '{}'),
   );
-  if (ref.mounted) {
-    timer = Timer(const Duration(seconds: 15), () {
-      if (ref.mounted) ref.invalidateSelf();
+  if (!ref.mounted) return const AdminOverview();
+  final overview = AdminOverview.fromJson(decodeJsonObject(raw));
+  final activeIds = {
+    for (final job in overview.jobs)
+      if (job.isActive) job.id,
+  };
+  final prevIds = _prevActiveJobIds[connection];
+  _prevActiveJobIds[connection] = activeIds;
+  if (prevIds != null && prevIds.isNotEmpty) {
+    final completedOrGone = prevIds.any((id) {
+      if (activeIds.contains(id)) return false;
+      final job = overview.jobs.where((j) => j.id == id).firstOrNull;
+      return job == null || job.state == 'complete';
     });
+    if (completedOrGone && ref.mounted) {
+      Timer.run(() {
+        if (!ref.mounted) return;
+        ref.invalidate(adminInboxProvider);
+        if (ref.read(libraryProvider.exists)) {
+          ref.invalidate(libraryProvider);
+        }
+      });
+    }
   }
-  return AdminOverview.fromJson(decodeJsonObject(raw));
+  if (ref.mounted) {
+    timer = Timer(
+      activeIds.isNotEmpty
+          ? const Duration(seconds: 2)
+          : const Duration(seconds: 15),
+      () {
+        if (ref.mounted) ref.invalidateSelf();
+      },
+    );
+  }
+  return overview;
 }
 
 @riverpod

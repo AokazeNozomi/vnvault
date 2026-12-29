@@ -1034,6 +1034,41 @@ void main() {
     expect(await stageLive.list().toList(), isEmpty);
   });
 
+  test('SteamDepotDownloader parses percent lines and emits downloading, packing, and verifying progress', () async {
+    expect(SteamDepotDownloader.parseProgressPercent(' 42.50% downloading'), closeTo(0.425, 0.0001));
+    expect(SteamDepotDownloader.parseProgressPercent('100% done'), 1.0);
+    expect(SteamDepotDownloader.parseProgressPercent('no percent here'), isNull);
+
+    final temp = testFolder('vnv-steam-prog-');
+    final fakeBin = File(p.join(temp.path, 'DepotDownloader'))
+      ..writeAsStringSync('#!/bin/sh\n');
+    final stage = await Directory(p.join(temp.path, 'stage')).create();
+    final events = <DownloadProgress>[];
+    final downloader = SteamDepotDownloader(
+      executable: fakeBin.path,
+      environment: {'PATH': '/usr/bin'},
+      startProcess: (exec, args, {required environment, required includeParentEnvironment}) async {
+        final outDir = args[args.indexOf('-dir') + 1];
+        await File(p.join(outDir, 'game.bin')).writeAsBytes(List.filled(64, 7));
+        return FakeProcess(
+          <int>[],
+          exitCodeValue: 0,
+          stdoutText: ' 25.00% downloading\n 75.50% downloading\n',
+        );
+      },
+    );
+    final file = await downloader.download(
+      appId: '220',
+      username: 'steamuser',
+      stage: stage,
+      onProgress: events.add,
+    );
+    expect(await file.exists(), isTrue);
+    expect(events.any((e) => e.phase == DownloadPhase.downloading && e.fraction == 0.755), isTrue);
+    expect(events.any((e) => e.phase == DownloadPhase.packing && e.downloadedBytes == 64 && e.totalBytes == 64), isTrue);
+    expect(events.any((e) => e.phase == DownloadPhase.verifying && e.fraction == 1.0), isTrue);
+  });
+
   test(
     'SteamDepotDownloader rejects symlink named .DepotDownloader on Linux',
     () async {
@@ -1730,6 +1765,49 @@ void main() {
       expect(await cacheFile.exists(), isTrue);
       expect(
         await unrestricted.loadOrRefresh(
+          data,
+          false,
+          1,
+          run: (_, _) async => fail('Should not run sync'),
+        ),
+        {'items': <Json>[], 'more': false, 'syncedAt': '', 'snapshot': ''},
+      );
+      expect(await cacheFile.exists(), isFalse);
+
+      // 2c. Legacy pre-schemaVersion snapshot -> download stays fail-closed;
+      // browse clears and returns empty so StoresController triggers a resync.
+      final legacyContext = utf8.encode(
+        jsonEncode([
+          'catalog',
+          secrets.secretContext(data),
+          data['approval'],
+          true,
+        ]),
+      );
+      await secrets.writeSealed(
+        cacheFile,
+        jsonEncode({
+          'items': [
+            {'id': '70', 'title': 'Half-Life', 'isAdult': false},
+          ],
+          'syncedAt': '2026-12-28T01:39:00Z',
+        }),
+        aad: legacyContext,
+      );
+      expect(await cache.findCachedProduct(data, '70'), containsPair('title', 'Half-Life'));
+      await expectLater(
+        cache.loadOrRefresh(
+          data,
+          false,
+          1,
+          requireProduct: '70',
+          run: (_, _) async => {},
+        ),
+        throwsStateError,
+      );
+      expect(await cacheFile.exists(), isTrue);
+      expect(
+        await cache.loadOrRefresh(
           data,
           false,
           1,

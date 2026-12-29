@@ -806,6 +806,15 @@ void main() {
             optionalLocalWorkspaceDatabaseProvider.overrideWithValue(localDb),
             connectionProvider.overrideWithValue(connection),
             preferencesStoreProvider.overrideWithValue(database),
+            transfersControllerProvider.overrideWithBuild(
+              (ref, controller) => (
+                queue: const [],
+                active: null,
+                progress: null,
+                downloadedBytes: null,
+                totalBytes: null,
+              ),
+            ),
             libraryProvider.overrideWithBuild(
               (ref, controller) async => (
                 novels: [
@@ -899,8 +908,13 @@ void main() {
               ),
             ),
             transfersControllerProvider.overrideWithBuild(
-              (ref, controller) =>
-                  (queue: const [], active: null, progress: null),
+              (ref, controller) => (
+                queue: const [],
+                active: null,
+                progress: null,
+                downloadedBytes: null,
+                totalBytes: null,
+              ),
             ),
           ],
         ),

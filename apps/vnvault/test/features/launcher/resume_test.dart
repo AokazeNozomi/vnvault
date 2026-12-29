@@ -90,8 +90,13 @@ Future<void> _mount(
                 (novels: [novel], refreshing: false, stale: false),
           ),
           transfersControllerProvider.overrideWithBuild(
-            (ref, controller) =>
-                (queue: const [], active: null, progress: null),
+            (ref, controller) => (
+              queue: const [],
+              active: null,
+              progress: null,
+              downloadedBytes: null,
+              totalBytes: null,
+            ),
           ),
         ],
         child: MaterialApp(

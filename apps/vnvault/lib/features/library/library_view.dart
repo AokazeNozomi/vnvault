@@ -14,9 +14,12 @@ import '../../core/theme.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/art.dart';
 import '../connections/connection_controller.dart';
+import '../downloads/downloads_controller.dart';
+import '../downloads/downloads_model.dart';
 import '../settings/settings_controller.dart';
 import '../stores/stores_controller.dart';
 import '../stores/stores_model.dart';
+import '../work/work_controller.dart';
 import 'add_game_dialog.dart';
 import 'artwork_controls_view.dart';
 import 'details_view.dart';
@@ -240,6 +243,8 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
     required LibraryConnection? server,
     required bool isAdmin,
     required bool grid,
+    Map<String, AdminJob> activeStoreJobs = const {},
+    ({int? active, double? progress})? localTransfer,
   }) {
     final online = server?.online == true;
     final items = <_ShelfDisplayItem>[];
@@ -290,6 +295,7 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
           installed: novel.installed,
           metadata: novel.metadata,
         );
+        final transferActive = localTransfer?.active == novel.id;
         items.add(
           _ShelfDisplayItem(
             entry: entry,
@@ -309,6 +315,8 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
                     small: grid,
                   ),
             novel: novel,
+            isDownloading: transferActive,
+            downloadProgress: transferActive ? localTransfer?.progress : null,
           ),
         );
       }
@@ -337,13 +345,23 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
         ImageProvider? image;
         if (isAdmin && online && server != null && entry.coverUrl != null) {
           final uri = Uri.tryParse(entry.coverUrl!);
-          if (uri != null) image = server.artwork.image(uri);
+          if (uri != null) {
+            image = server.artwork.image(uri, cacheKey: entry.snapshot);
+          }
         }
+        final activeJob =
+            activeStoreJobs['${entry.storeId}:${entry.accountId}:${entry.productId}'];
         items.add(
           _ShelfDisplayItem(
             entry: entry,
             subtitle: subtitle,
             image: image,
+            isDownloading: activeJob != null,
+            downloadProgress: activeJob == null
+                ? null
+                : activeJob.state == 'queued'
+                ? 0
+                : activeJob.effectiveProgress,
           ),
         );
       }
@@ -414,6 +432,26 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
     final storeSlice = source is StoreSource
         ? storesState?.catalogFor(source.storeId)
         : null;
+    final activeStoreJobs = <String, AdminJob>{};
+    if (source is StoreSource && hasServer && isAdmin && online) {
+      final overview = ref.watch(adminOverviewProvider).asData?.value;
+      if (overview != null) {
+        for (final job in overview.jobs) {
+          if (!job.isActive || job.store == null || job.productId == null) {
+            continue;
+          }
+          final account = job.account ?? defaultStoreAccountId;
+          activeStoreJobs['${job.store}:$account:${job.productId}'] = job;
+        }
+      }
+    }
+    final localTransfer = source is! StoreSource && hasServer && isDesktop
+        ? ref.watch(
+            transfersControllerProvider.select(
+              (s) => (active: s.active, progress: s.progress),
+            ),
+          )
+        : null;
 
     final items = _composeItems(
       source: source,
@@ -425,6 +463,8 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
       server: server,
       isAdmin: isAdmin,
       grid: grid,
+      activeStoreJobs: activeStoreJobs,
+      localTransfer: localTransfer,
     );
 
     final showProgress =
@@ -823,6 +863,8 @@ final class _ShelfDisplayItem {
     this.image,
     this.novel,
     this.localGame,
+    this.isDownloading = false,
+    this.downloadProgress,
   });
 
   final ShelfEntry entry;
@@ -830,6 +872,8 @@ final class _ShelfDisplayItem {
   final ImageProvider? image;
   final Novel? novel;
   final LocalGame? localGame;
+  final bool isDownloading;
+  final double? downloadProgress;
 }
 
 class _ShelfCard extends StatefulWidget {
@@ -884,11 +928,29 @@ class _ShelfCardState extends State<_ShelfCard> {
                   ? Border.all(color: colors.ink.withValues(alpha: 0.35))
                   : null,
             ),
-            child: GameBoxCover(
-              title: entry.displayTitle,
-              seed: entry.key.hashCode,
-              image: item.image,
-              borderRadius: 10,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Stack(
+                children: [
+                  GameBoxCover(
+                    title: entry.displayTitle,
+                    seed: entry.key.hashCode,
+                    image: item.image,
+                    borderRadius: 10,
+                  ),
+                  if (item.isDownloading)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        value: item.downloadProgress,
+                        minHeight: 3,
+                        backgroundColor: colors.canvas.withValues(alpha: 0.65),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 8),

@@ -32,6 +32,16 @@ final class SteamDepotDownloader {
   static const defaultMaxFiles = 20000;
   static const defaultMaxBytes = maxDownloadBytes;
   static const _maxOutputTailBytes = 8192;
+  static const _maxLineBytes = 1024;
+  static final _progressPercentPattern = RegExp(r'^\s*(\d+(?:\.\d+)?)%\s+');
+
+  static double? parseProgressPercent(String line) {
+    final match = _progressPercentPattern.firstMatch(line);
+    if (match == null) return null;
+    final parsed = double.tryParse(match[1]!);
+    if (parsed == null || !parsed.isFinite) return null;
+    return (parsed / 100).clamp(0.0, 1.0);
+  }
 
   final String executable;
   final String? dataDirectory;
@@ -276,8 +286,29 @@ final class SteamDepotDownloader {
     return DownloadFailureReason.failed;
   }
 
-  static Future<String> _drainBoundedTail(Stream<List<int>> stream) async {
+  static Future<String> _drainBoundedTail(
+    Stream<List<int>> stream, {
+    void Function(String line)? onLine,
+  }) async {
     final buffer = <int>[];
+    final lineBuffer = <int>[];
+    var dropLine = false;
+    void flushLine() {
+      if (dropLine || lineBuffer.isEmpty) {
+        lineBuffer.clear();
+        dropLine = false;
+        return;
+      }
+      if (onLine != null) {
+        try {
+          onLine(utf8.decode(lineBuffer, allowMalformed: true));
+        } on Object {
+          // Ignore progress listener errors during stdout drain.
+        }
+      }
+      lineBuffer.clear();
+    }
+
     await for (final chunk in stream) {
       if (chunk.length >= _maxOutputTailBytes) {
         buffer
@@ -290,7 +321,22 @@ final class SteamDepotDownloader {
         }
         buffer.addAll(chunk);
       }
+      if (onLine != null) {
+        for (final byte in chunk) {
+          if (byte == 0x0A || byte == 0x0D) {
+            flushLine();
+          } else if (!dropLine) {
+            if (lineBuffer.length >= _maxLineBytes) {
+              lineBuffer.clear();
+              dropLine = true;
+            } else {
+              lineBuffer.add(byte);
+            }
+          }
+        }
+      }
     }
+    if (onLine != null) flushLine();
     return utf8.decode(buffer, allowMalformed: true);
   }
 
@@ -301,6 +347,7 @@ final class SteamDepotDownloader {
     String accountId = defaultStoreAccountId,
     required Directory stage,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
     Duration timeout = const Duration(hours: 4),
   }) async {
     if (!appIdPattern.hasMatch(appId)) {
@@ -368,8 +415,44 @@ final class SteamDepotDownloader {
         includeParentEnvironment: false,
       );
 
+      void report(DownloadProgress progress) {
+        try {
+          onProgress?.call(progress);
+        } on Object {
+          // Progress listeners must never break a transfer.
+        }
+      }
+
+      final throttle = Stopwatch()..start();
+      var lastMeasuredBytes = 0;
+      var emittedDownload = false;
+      double? latestPercent;
+      void emitDownloading({bool force = false}) {
+        if (!force && emittedDownload && throttle.elapsedMilliseconds < 200) {
+          return;
+        }
+        emittedDownload = true;
+        throttle.reset();
+        report(
+          DownloadProgress(
+            phase: DownloadPhase.downloading,
+            downloadedBytes: lastMeasuredBytes,
+            fraction: latestPercent,
+          ),
+        );
+      }
+
       final child = process;
-      final outTail = _drainBoundedTail(child.stdout);
+      final outTail = _drainBoundedTail(
+        child.stdout,
+        onLine: (line) {
+          final pct = parseProgressPercent(line);
+          if (pct != null) {
+            latestPercent = pct;
+            emitDownloading();
+          }
+        },
+      );
       final errTail = _drainBoundedTail(child.stderr);
       unawaited(child.stdin.done.then<void>((_) {}, onError: (Object _) {}));
       try {
@@ -415,7 +498,10 @@ final class SteamDepotDownloader {
                 usage.count > maxFiles) {
               wasOverLimit = true;
               triggerKill(child);
+              return;
             }
+            lastMeasuredBytes = usage.bytes;
+            emitDownloading();
           } on FileSystemException {
             // Ignore transient disappearance during teardown.
           } finally {
@@ -446,19 +532,23 @@ final class SteamDepotDownloader {
         );
       }
 
-      final entries = await _collectFiles(
+      final collected = await _collectFiles(
         outDir,
         maxFiles: maxFiles,
         maxBytes: maxBytes,
         checkCancelled: checkCancelled,
       );
-      if (entries.isEmpty) {
+      if (collected.files.isEmpty) {
         throw const DownloadFailureException(DownloadFailureReason.failed);
       }
+      lastMeasuredBytes = collected.totalBytes;
+      emitDownloading(force: true);
       await _zipFilesCancellable(
-        entries,
+        collected.files,
         pending.path,
+        totalBytes: collected.totalBytes,
         cancelled: cancelled,
+        onProgress: report,
         remaining: timeout - elapsed.elapsed,
       );
       checkCancelled();
@@ -469,14 +559,36 @@ final class SteamDepotDownloader {
       }
 
       checkCancelled();
+      final pendingBytes = await pending.length();
+      var hashed = 0;
+      throttle.reset();
+      void emitVerify({bool force = false}) {
+        if (!force && throttle.elapsedMilliseconds < 200) return;
+        throttle.reset();
+        report(
+          DownloadProgress(
+            phase: DownloadPhase.verifying,
+            downloadedBytes: hashed,
+            totalBytes: pendingBytes > 0 ? pendingBytes : null,
+            fraction: pendingBytes > 0
+                ? (hashed / pendingBytes).clamp(0.0, 1.0)
+                : null,
+          ),
+        );
+      }
+
+      emitVerify(force: true);
       final digest = await sha256
           .bind(
             pending.openRead().map((chunk) {
               checkCancelled();
+              hashed += chunk.length;
+              emitVerify();
               return chunk;
             }),
           )
           .single;
+      emitVerify(force: true);
       final computed = digest.toString();
       checkCancelled();
       final target = File(path.join(folder.path, computed));
@@ -510,9 +622,11 @@ final class SteamDepotDownloader {
   }
 
   static Future<void> _zipFilesCancellable(
-    List<({String path, String relative})> entries,
+    List<({String path, String relative, int size})> entries,
     String destinationPath, {
+    required int totalBytes,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
     required Duration remaining,
   }) async {
     if (remaining <= Duration.zero) {
@@ -558,6 +672,17 @@ final class SteamDepotDownloader {
           return;
         }
         if (done.isCompleted) return;
+        if (message case ('progress', final int packed, final int total)) {
+          onProgress?.call(
+            DownloadProgress(
+              phase: DownloadPhase.packing,
+              downloadedBytes: packed,
+              totalBytes: total > 0 ? total : null,
+              fraction: total > 0 ? (packed / total).clamp(0.0, 1.0) : null,
+            ),
+          );
+          return;
+        }
         if (message == 'ok') {
           done.complete();
         } else if (message == 'cancelled') {
@@ -577,7 +702,7 @@ final class SteamDepotDownloader {
       });
       worker = await Isolate.spawn(
         _zipIsolateEntry,
-        (port.sendPort, entries, destinationPath),
+        (port.sendPort, entries, destinationPath, totalBytes),
         onError: errors.sendPort,
         onExit: exited.sendPort,
       );
@@ -610,9 +735,10 @@ final class SteamDepotDownloader {
   }
 
   static Future<void> _zipIsolateEntry(
-    (SendPort, List<({String path, String relative})>, String) args,
+    (SendPort, List<({String path, String relative, int size})>, String, int)
+    args,
   ) async {
-    final (port, entries, destinationPath) = args;
+    final (port, entries, destinationPath, totalBytes) = args;
     final control = ReceivePort();
     var stop = false;
     final sub = control.listen((_) => stop = true);
@@ -620,11 +746,15 @@ final class SteamDepotDownloader {
     final encoder = ZipFileEncoder();
     var created = false;
     var status = 'err';
+    final throttle = Stopwatch()..start();
+    var packedBytes = 0;
     try {
       encoder.create(destinationPath, level: ZipFileEncoder.store);
       created = true;
+      port.send(('progress', 0, totalBytes));
       var cancelled = false;
-      for (final entry in entries) {
+      for (var i = 0; i < entries.length; i++) {
+        final entry = entries[i];
         await Future<void>.delayed(Duration.zero);
         if (stop) {
           cancelled = true;
@@ -643,6 +773,11 @@ final class SteamDepotDownloader {
           encoder.addArchiveFile(archiveFile);
         } finally {
           stream.closeSync();
+        }
+        packedBytes += entry.size;
+        if (throttle.elapsedMilliseconds >= 200 || i == entries.length - 1) {
+          throttle.reset();
+          port.send(('progress', packedBytes, totalBytes));
         }
       }
       if (cancelled) {
@@ -668,13 +803,16 @@ final class SteamDepotDownloader {
     }
   }
 
-  static Future<List<({String path, String relative})>> _collectFiles(
+  static Future<
+    ({List<({String path, String relative, int size})> files, int totalBytes})
+  >
+  _collectFiles(
     Directory root, {
     required int maxFiles,
     required int maxBytes,
     required void Function() checkCancelled,
   }) async {
-    final files = <({String path, String relative})>[];
+    final files = <({String path, String relative, int size})>[];
     final seenLower = <String>{};
     var totalBytes = 0;
     await for (final entity in root.list(recursive: true, followLinks: false)) {
@@ -712,9 +850,9 @@ final class SteamDepotDownloader {
         );
       }
       totalBytes += stat.size;
-      files.add((path: entity.path, relative: relative));
+      files.add((path: entity.path, relative: relative, size: stat.size));
     }
     files.sort((a, b) => a.relative.compareTo(b.relative));
-    return files;
+    return (files: files, totalBytes: totalBytes);
   }
 }

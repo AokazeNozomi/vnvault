@@ -385,7 +385,50 @@ void main() {
       );
       expect(installedPatches, ['new']);
       expect(container.read(transfersControllerProvider).progress, isNull);
+      expect(
+        container.read(transfersControllerProvider).downloadedBytes,
+        isNull,
+      );
+      expect(container.read(transfersControllerProvider).totalBytes, isNull);
       expect(library.refreshes, 1);
     },
   );
+
+  test('transfers track downloadedBytes and totalBytes alongside progress', () async {
+    final progressReported = Completer<void>();
+    final release = Completer<void>();
+    final connection = _FakeConnection(
+      client: _FakeClient(_FakeBuild((id, patch) async => 'manifest-$id')),
+      installer: _FakeInstaller(({
+        required manifest,
+        expectedId,
+        expectedPatch,
+        required cancelled,
+        required onProgress,
+      }) async {
+        onProgress(512 * 1024, 2 * 1024 * 1024);
+        progressReported.complete();
+        await release.future;
+        return File('installed-$expectedId');
+      }),
+    );
+    final container = createContainer(connection: connection);
+    final controller = container.read(transfersControllerProvider.notifier);
+
+    await controller.enqueue(entry: 7, title: 'Sized Game');
+    await progressReported.future.timeout(const Duration(seconds: 5));
+    final mid = container.read(transfersControllerProvider);
+    expect(mid.active, 7);
+    expect(mid.progress, 0.25);
+    expect(mid.downloadedBytes, 512 * 1024);
+    expect(mid.totalBytes, 2 * 1024 * 1024);
+
+    release.complete();
+    await until(() => container.read(transfersControllerProvider).queue.isEmpty);
+    final done = container.read(transfersControllerProvider);
+    expect(done.active, isNull);
+    expect(done.progress, isNull);
+    expect(done.downloadedBytes, isNull);
+    expect(done.totalBytes, isNull);
+  });
 }

@@ -21,3 +21,25 @@ final class DownloadFailureException implements Exception {
   @override
   String toString() => reason.code;
 }
+
+enum DownloadPhase { downloading, packing, verifying }
+
+final class DownloadProgress {
+  const DownloadProgress({
+    required this.phase,
+    required this.downloadedBytes,
+    this.totalBytes,
+    this.fraction,
+    this.part,
+    this.parts,
+  });
+
+  final DownloadPhase phase;
+  final int downloadedBytes;
+  final int? totalBytes;
+  final double? fraction;
+  final int? part;
+  final int? parts;
+}
+
+typedef DownloadProgressCallback = void Function(DownloadProgress progress);

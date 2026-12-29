@@ -44,22 +44,75 @@ _COVER_HOSTS = frozenset({"img.dlsite.jp", "img.dlsite.com", "media.dlsite.com"}
 
 
 def _normalize_cover_url(raw: Any) -> str | None:
+    if isinstance(raw, dict):
+        for key in ("url", "main", "sam", "mini"):
+            if key in raw:
+                found = _normalize_cover_url(raw[key])
+                if found is not None:
+                    return found
+        for key, value in raw.items():
+            if key in ("url", "main", "sam", "mini") or not isinstance(value, str):
+                continue
+            found = _normalize_cover_url(value)
+            if found is not None:
+                return found
+        return None
     if not isinstance(raw, str):
         return None
     trimmed = raw.strip()
     if not trimmed or len(trimmed) > 2048 or re.search(r"[\x00-\x20\x7f\\]", trimmed):
         return None
+    lower = trimmed.lower()
     if trimmed.startswith("//"):
         trimmed = "https:" + trimmed
+    elif lower.startswith("http://"):
+        trimmed = "https://" + trimmed[7:]
+    elif lower.startswith(("/modpub/", "/resize/")):
+        trimmed = "https://img.dlsite.jp" + trimmed
+    elif lower.startswith(("modpub/", "resize/")):
+        trimmed = "https://img.dlsite.jp/" + trimmed
     parsed = urlsplit(trimmed)
+    host = parsed.hostname.lower() if parsed.hostname else ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
     if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.netloc != parsed.hostname
-        or parsed.hostname.lower() not in _COVER_HOSTS
+        parsed.scheme.lower() != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or port not in (None, 443)
+        or host not in _COVER_HOSTS
+        or not parsed.path.startswith("/")
+        or ".." in parsed.path.split("/")
     ):
         return None
-    return trimmed
+    canonical = f"https://{host}{parsed.path}"
+    if parsed.query:
+        canonical = f"{canonical}?{parsed.query}"
+    return canonical
+
+
+def _extract_work_cover_url(work: Any) -> str | None:
+    cover = _normalize_cover_url(getattr(work, "work_image", None))
+    if cover is not None:
+        return cover
+    samples = getattr(work, "sample_images", None)
+    if not isinstance(samples, (list, tuple)):
+        return None
+    fallback: str | None = None
+    for sample in samples:
+        candidate = _normalize_cover_url(sample)
+        if candidate is None:
+            continue
+        sample_path = urlsplit(candidate).path.lower()
+        if not sample_path.endswith(("_mini.jpg", "_mini.webp")):
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
 
 CODE = re.compile(r"^[RBV]J\d{6,8}$", re.ASCII)
 MAX_STDIN = 2 * 1024 * 1024
@@ -470,7 +523,7 @@ async def _fetch_owned(play_cookies: list[Message]) -> tuple[list[Message], list
             title = str(work.work_name or "").strip() or work_id
             is_adult = work.age_category != 1
             entry: Message = {"id": work_id, "title": title, "isAdult": is_adult}
-            cover_url = _normalize_cover_url(getattr(work, "work_image", None))
+            cover_url = _extract_work_cover_url(work)
             if cover_url is not None:
                 entry["coverUrl"] = cover_url
             items.append(entry)
@@ -702,6 +755,32 @@ def detect_magic(header: bytes) -> str | None:
     return None
 
 
+def _emit_progress(
+    phase: str,
+    downloaded: int,
+    total: int | None = None,
+    fraction: float | None = None,
+    part: int | None = None,
+    parts: int | None = None,
+) -> None:
+    payload: Message = {
+        "phase": phase,
+        "downloadedBytes": max(0, int(downloaded)),
+    }
+    if total is not None and total > 0:
+        payload["totalBytes"] = int(total)
+    if fraction is not None:
+        payload["progress"] = max(0.0, min(1.0, float(fraction)))
+    if parts is not None and parts > 1 and part is not None and 1 <= part <= parts:
+        payload["part"] = int(part)
+        payload["parts"] = int(parts)
+    try:
+        sys.stderr.write("VNV_PROGRESS " + json.dumps(payload, separators=(",", ":")) + "\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
 async def stream_to_file(
     response: Any,
     target: Path,
@@ -709,12 +788,47 @@ async def stream_to_file(
     *,
     hasher: Any | None = None,
     require_magic: bool = True,
+    part: int | None = None,
+    parts: int | None = None,
+    emit_progress: bool = False,
 ) -> tuple[str | None, int]:
     total = 0
     header = bytearray()
     fmt: str | None = None
     handle: Any = None
+    expected_length: int | None = None
+    length = response.headers.get("content-length")
+    if length is not None:
+        try:
+            parsed_length = int(length.strip())
+        except ValueError:
+            raise WorkerError("invalid") from None
+        if parsed_length < 0:
+            raise WorkerError("invalid")
+        expected_length = parsed_length
+    known_total = expected_length if expected_length and expected_length > 0 else None
+    last_emit = 0.0
+
+    def report(*, force: bool = False) -> None:
+        nonlocal last_emit
+        if not emit_progress:
+            return
+        now = time.monotonic()
+        if not force and now - last_emit < 0.25:
+            return
+        last_emit = now
+        fraction = (total / known_total) if known_total is not None else None
+        _emit_progress(
+            "downloading",
+            total,
+            total=known_total,
+            fraction=fraction,
+            part=part,
+            parts=parts,
+        )
+
     try:
+        report(force=True)
         async for chunk in response.aiter_content():
             total += len(chunk)
             if total > remaining:
@@ -737,18 +851,14 @@ async def stream_to_file(
                 await asyncio.to_thread(handle.write, chunk)
                 if hasher is not None:
                     hasher.update(chunk)
+            report()
         if handle is None or (require_magic and (fmt is None or total < 8)) or total <= 0:
             raise WorkerError("invalid")
         if not require_magic and fmt is None and len(header) > 0:
             fmt = detect_magic(bytes(header))
-        length = response.headers.get("content-length")
-        if length is not None:
-            try:
-                expected_length = int(length.strip())
-            except ValueError:
-                raise WorkerError("invalid") from None
-            if total != expected_length:
-                raise WorkerError("invalid")
+        if expected_length is not None and total != expected_length:
+            raise WorkerError("invalid")
+        report(force=True)
         return fmt, total
     except BaseException:
         if handle is not None:
@@ -761,9 +871,25 @@ async def stream_to_file(
             await asyncio.to_thread(handle.close)
 
 
-def _hash_file(target: Path) -> tuple[str, int]:
+def _hash_file(target: Path, *, emit_progress: bool = False) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
+    total_size = target.stat().st_size if emit_progress else 0
+    known_total = total_size if total_size > 0 else None
+    last_emit = 0.0
+
+    def report(*, force: bool = False) -> None:
+        nonlocal last_emit
+        if not emit_progress:
+            return
+        now = time.monotonic()
+        if not force and now - last_emit < 0.25:
+            return
+        last_emit = now
+        fraction = (size / known_total) if known_total is not None else None
+        _emit_progress("verifying", size, total=known_total, fraction=fraction)
+
+    report(force=True)
     with target.open("rb") as fh:
         while True:
             chunk = fh.read(1024 * 1024)
@@ -771,6 +897,8 @@ def _hash_file(target: Path) -> tuple[str, int]:
                 break
             digest.update(chunk)
             size += len(chunk)
+            report()
+    report(force=True)
     return digest.hexdigest(), size
 
 
@@ -781,13 +909,20 @@ def _expected_stored_zip_size(parts: list[Path]) -> int:
     for part in parts:
         size = part.stat().st_size
         name_len = len(part.name.encode("utf-8"))
-        entry_zip64 = size > zipfile.ZIP64_LIMIT
+        # Mirror stdlib zipfile.ZipFile._open_to_write (1.05x local header threshold)
+        # and ZipInfo.FileHeader / _write_end_record (exact central/EOCD threshold).
+        local_zip64 = size * 1.05 > zipfile.ZIP64_LIMIT
+        central_entry_zip64 = size > zipfile.ZIP64_LIMIT
         offset_zip64 = offset > zipfile.ZIP64_LIMIT
-        local_size = 30 + name_len + (20 if entry_zip64 else 0)
+        local_size = 30 + name_len + (20 if local_zip64 else 0)
         central_extra = 0
-        if entry_zip64 or offset_zip64:
+        if central_entry_zip64 or offset_zip64:
             any_zip64 = True
-            central_extra = 4 + (16 if entry_zip64 else 0) + (8 if offset_zip64 else 0)
+            central_extra = (
+                4
+                + (16 if central_entry_zip64 else 0)
+                + (8 if offset_zip64 else 0)
+            )
         offset += local_size + size
         total += local_size + size + 46 + name_len + central_extra
     if any_zip64 or offset > zipfile.ZIP64_LIMIT:
@@ -795,12 +930,47 @@ def _expected_stored_zip_size(parts: list[Path]) -> int:
     return total
 
 
-def _pack_stored_zip(parts: list[Path], destination: Path, max_bytes: int) -> None:
+def _pack_stored_zip(
+    parts: list[Path],
+    destination: Path,
+    max_bytes: int,
+    *,
+    emit_progress: bool = False,
+) -> None:
     if _expected_stored_zip_size(parts) > max_bytes:
         raise WorkerError("limit")
+    total_src = sum(part.stat().st_size for part in parts)
+    known_total = total_src if total_src > 0 else None
+    packed = 0
+    last_emit = 0.0
+
+    def report(*, force: bool = False) -> None:
+        nonlocal last_emit
+        if not emit_progress:
+            return
+        now = time.monotonic()
+        if not force and now - last_emit < 0.25:
+            return
+        last_emit = now
+        fraction = (packed / known_total) if known_total is not None else None
+        _emit_progress("packing", packed, total=known_total, fraction=fraction)
+
+    report(force=True)
     with zipfile.ZipFile(destination, mode="w", compression=zipfile.ZIP_STORED) as archive:
         for part in parts:
-            archive.write(part, arcname=part.name)
+            zinfo = zipfile.ZipInfo.from_file(part, part.name)
+            zinfo.compress_type = zipfile.ZIP_STORED
+            # zipfile._open_to_write applies the 1.05x local ZIP64 threshold
+            # matched by _expected_stored_zip_size above.
+            with part.open("rb") as src, archive.open(zinfo, "w") as dst:
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    packed += len(chunk)
+                    report()
+    report(force=True)
     if destination.stat().st_size > max_bytes:
         destination.unlink(missing_ok=True)
         raise WorkerError("limit")
@@ -843,7 +1013,13 @@ async def download_product(req: Message) -> Message:
             ctype = response.headers.get("content-type", "").lower()
             if "text/html" not in ctype:
                 hasher = hashlib.sha256()
-                _, total = await stream_to_file(response, pending, max_bytes, hasher=hasher)
+                _, total = await stream_to_file(
+                    response,
+                    pending,
+                    max_bytes,
+                    hasher=hasher,
+                    emit_progress=True,
+                )
                 digest = hasher.hexdigest()
                 final_path = output_dir / digest
                 pending.rename(final_path)
@@ -853,7 +1029,13 @@ async def download_product(req: Message) -> Message:
         if len(links) == 1:
             async with response_for(links[0], jar, max_bytes) as response:
                 hasher = hashlib.sha256()
-                _, total = await stream_to_file(response, pending, max_bytes, hasher=hasher)
+                _, total = await stream_to_file(
+                    response,
+                    pending,
+                    max_bytes,
+                    hasher=hasher,
+                    emit_progress=True,
+                )
                 digest = hasher.hexdigest()
                 final_path = output_dir / digest
                 pending.rename(final_path)
@@ -863,6 +1045,7 @@ async def download_product(req: Message) -> Message:
         remaining = max_bytes
         saved_parts: list[Path] = []
         seen_names: set[str] = set()
+        total_parts = len(links)
         for index, link in enumerate(links, start=1):
             temp_part = parts_dir / f"part_{index:03}.tmp"
             async with response_for(link, jar, remaining) as response:
@@ -871,6 +1054,9 @@ async def download_product(req: Message) -> Message:
                     temp_part,
                     remaining,
                     require_magic=(index == 1),
+                    part=index,
+                    parts=total_parts,
+                    emit_progress=True,
                 )
                 remaining -= size
                 volume_name = safe_volume_name(response, link, index, fmt)
@@ -880,9 +1066,15 @@ async def download_product(req: Message) -> Message:
                 named_part = parts_dir / volume_name
                 temp_part.rename(named_part)
                 saved_parts.append(named_part)
-        await asyncio.to_thread(_pack_stored_zip, saved_parts, pending, max_bytes)
+        await asyncio.to_thread(
+            _pack_stored_zip,
+            saved_parts,
+            pending,
+            max_bytes,
+            emit_progress=True,
+        )
         shutil.rmtree(parts_dir, ignore_errors=True)
-        digest, total = await asyncio.to_thread(_hash_file, pending)
+        digest, total = await asyncio.to_thread(_hash_file, pending, emit_progress=True)
         final_path = output_dir / digest
         pending.rename(final_path)
         return {"ok": True, "sha256": digest, "bytes": total}

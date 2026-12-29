@@ -5,6 +5,7 @@ import '../../core/session_providers.dart';
 import '../../core/theme.dart';
 import '../../i18n/strings.g.dart';
 import '../auth/connect_server_dialog.dart';
+import '../downloads/downloads_model.dart';
 import 'work_controller.dart';
 
 class WorkView extends ConsumerWidget {
@@ -94,8 +95,29 @@ class WorkView extends ConsumerWidget {
                                 Text(
                                   task.patch.isEmpty ? t.baseGame : task.patch,
                                 ),
-                                if (task.entry == state.active)
-                                  LinearProgressIndicator(value: state.progress)
+                                if (task.entry == state.active) ...[
+                                  LinearProgressIndicator(
+                                    value: state.progress,
+                                  ),
+                                  if (formatTransferProgress(
+                                        progress: state.progress,
+                                        downloadedBytes: state.downloadedBytes,
+                                        totalBytes: state.totalBytes,
+                                        strings: t,
+                                      )
+                                      case final details
+                                      when details.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        details,
+                                        style: TextStyle(
+                                          color: colors.muted,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ),
+                                ]
                                 else if (task.paused && task.saveRecovery)
                                   Text(t.saveRecoveryRequired)
                                 else

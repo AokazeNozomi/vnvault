@@ -549,7 +549,13 @@ class ConsoleHarness {
     gameRuntimeProvider.overrideWithValue(GameRuntime()),
     preferencesStoreProvider.overrideWithValue(FakeLibraryDatabase()),
     transfersControllerProvider.overrideWithBuild(
-      (ref, controller) => (queue: const [], active: null, progress: null),
+      (ref, controller) => (
+        queue: const [],
+        active: null,
+        progress: null,
+        downloadedBytes: null,
+        totalBytes: null,
+      ),
     ),
     externalUrlLauncherProvider.overrideWithValue((raw) async {
       openedUrls.add(raw);

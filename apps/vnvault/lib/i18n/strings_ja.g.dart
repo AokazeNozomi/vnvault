@@ -300,6 +300,15 @@ class TranslationsJa with BaseTranslations<AppLocale, Translations> implements T
 	@override String get downloadQuotaExceeded => 'ダウンロードが設定されたファイル数またはサイズ上限を超えました。';
 	@override String get downloadTimeout => '完了前にダウンロードがタイムアウトしました。';
 	@override String get downloadFailed => 'ダウンロードに失敗しました。';
+	@override String get downloadPhaseQueued => '待機中';
+	@override String get downloadPhaseDownloading => 'ダウンロード中';
+	@override String get downloadPhasePacking => 'アーカイブ作成中';
+	@override String get downloadPhaseVerifying => '検証中';
+	@override String get downloadPhaseCancelling => 'キャンセル中';
+	@override String downloadPartProgress({required Object part, required Object parts}) => 'パート ${part}/${parts}';
+	@override String downloadBytesProgress({required Object downloaded, required Object total}) => '${downloaded} / ${total}';
+	@override String downloadPercent({required Object percent}) => '${percent}%';
+	@override String get downloadingToServer => 'ダウンロード中…';
 	@override String get thisDevice => 'この端末';
 	@override String get downloadsUnavailableTitle => 'この端末ではダウンロードを表示できません';
 	@override String get downloadsUnavailableBody => 'この端末への転送はデスクトップ版で利用できます。サーバーのストアダウンロードには管理者権限が必要です。';
@@ -820,6 +829,15 @@ extension on TranslationsJa {
 			'downloadQuotaExceeded' => 'ダウンロードが設定されたファイル数またはサイズ上限を超えました。',
 			'downloadTimeout' => '完了前にダウンロードがタイムアウトしました。',
 			'downloadFailed' => 'ダウンロードに失敗しました。',
+			'downloadPhaseQueued' => '待機中',
+			'downloadPhaseDownloading' => 'ダウンロード中',
+			'downloadPhasePacking' => 'アーカイブ作成中',
+			'downloadPhaseVerifying' => '検証中',
+			'downloadPhaseCancelling' => 'キャンセル中',
+			'downloadPartProgress' => ({required Object part, required Object parts}) => 'パート ${part}/${parts}',
+			'downloadBytesProgress' => ({required Object downloaded, required Object total}) => '${downloaded} / ${total}',
+			'downloadPercent' => ({required Object percent}) => '${percent}%',
+			'downloadingToServer' => 'ダウンロード中…',
 			'thisDevice' => 'この端末',
 			'downloadsUnavailableTitle' => 'この端末ではダウンロードを表示できません',
 			'downloadsUnavailableBody' => 'この端末への転送はデスクトップ版で利用できます。サーバーのストアダウンロードには管理者権限が必要です。',
@@ -1065,6 +1083,8 @@ extension on TranslationsJa {
 			'keyNameLabel' => '端末または連携名',
 			'keySecretHelp' => 'この認証情報は安全に保管してください。ウィンドウを閉じると再表示できません。',
 			'copyToClipboard' => 'クリップボードにコピー',
+			_ => null,
+		} ?? switch (path) {
 			'copied' => 'コピーしました',
 			'permRead' => 'タイトル閲覧',
 			'permDownload' => 'ファイルダウンロード',

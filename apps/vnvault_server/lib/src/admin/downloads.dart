@@ -17,8 +17,9 @@ typedef Receipt = ({String digest, int bytes});
 typedef StagePurchase = Future<Receipt> Function(
   Purchase purchase,
   String jobId,
-  bool Function() cancelled,
-);
+  bool Function() cancelled, {
+  DownloadProgressCallback? onProgress,
+});
 
 enum _State {
   queued,
@@ -43,6 +44,7 @@ class DownloadJob {
   Future<Receipt?> get done => _result.future;
 
   _State _state = _State.queued;
+  DownloadProgress? _progress;
   Receipt? _receipt;
   DownloadFailureReason? _failureReason;
   DateTime? _finished;
@@ -51,12 +53,41 @@ class DownloadJob {
   bool get _canCancel => _state == _State.queued || _state == _State.running;
   bool get _canRetry => _state == _State.cancelled || _state == _State.failed;
 
+  void _updateProgress(DownloadProgress next) {
+    if (_result.isCompleted ||
+        (_state != _State.running && _state != _State.cancelling)) {
+      return;
+    }
+    final bytes = next.downloadedBytes < 0 ? 0 : next.downloadedBytes;
+    final total = next.totalBytes != null && next.totalBytes! > 0
+        ? next.totalBytes
+        : null;
+    final fraction = next.fraction != null && next.fraction!.isFinite
+        ? next.fraction!.clamp(0.0, 1.0)
+        : null;
+    final hasParts =
+        next.part != null &&
+        next.parts != null &&
+        next.parts! > 1 &&
+        next.part! >= 1 &&
+        next.part! <= next.parts!;
+    _progress = DownloadProgress(
+      phase: next.phase,
+      downloadedBytes: bytes,
+      totalBytes: total,
+      fraction: fraction,
+      part: hasParts ? next.part : null,
+      parts: hasParts ? next.parts : null,
+    );
+  }
+
   void _finish(
     _State state, {
     Receipt? receipt,
     DownloadFailureReason? failureReason,
   }) {
     _state = state;
+    _progress = null;
     _receipt = receipt;
     _failureReason = failureReason;
     _finished = DateTime.now().toUtc();
@@ -77,6 +108,17 @@ class DownloadJob {
     if (_finished != null) 'finishedAt': _finished!.toIso8601String(),
     'canCancel': _canCancel,
     'canRetry': _canRetry,
+    if ((_state == _State.running || _state == _State.cancelling) &&
+        _progress != null) ...{
+      'phase': _progress!.phase.name,
+      'downloadedBytes': _progress!.downloadedBytes,
+      if (_progress!.totalBytes != null) 'totalBytes': _progress!.totalBytes!,
+      if (_progress!.fraction != null) 'progress': _progress!.fraction!,
+      if (_progress!.part != null && _progress!.parts != null) ...{
+        'part': _progress!.part!,
+        'parts': _progress!.parts!,
+      },
+    },
     if (_failureReason case final reason?) 'reason': reason.code,
     if (_receipt case final receipt?) ...{
       'bytes': receipt.bytes,
@@ -201,7 +243,12 @@ class DownloadQueue {
         job._state = _State.running;
         bool cancelled() => job._state == _State.cancelling;
         try {
-          final result = await _stage(job.purchase, job.id, cancelled);
+          final result = await _stage(
+            job.purchase,
+            job.id,
+            cancelled,
+            onProgress: job._updateProgress,
+          );
           // A cancellation sent during atomic publication can arrive too late.
           // Always show the file that actually reached the inbox.
           job._finish(_State.complete, receipt: result);

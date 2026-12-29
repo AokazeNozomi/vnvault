@@ -95,8 +95,13 @@ void main() {
                   ),
                 ),
                 transfersControllerProvider.overrideWithBuild(
-                  (ref, controller) =>
-                      (queue: const [], active: null, progress: null),
+                  (ref, controller) => (
+                    queue: const [],
+                    active: null,
+                    progress: null,
+                    downloadedBytes: null,
+                    totalBytes: null,
+                  ),
                 ),
               ],
               child: MaterialApp(

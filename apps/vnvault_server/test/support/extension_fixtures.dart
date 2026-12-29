@@ -184,6 +184,7 @@ class FakeTransport extends ProviderTransport {
     Directory stage, {
     String? authorization,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
   }) async {
     auth = authorization;
     requested = uri;
@@ -211,6 +212,7 @@ class FakeProcess implements Process {
     List<int> stdinBuffer, {
     int? exitCodeValue,
     Future<int>? exitCodeFuture,
+    this.stdoutText = '',
     this.stderrText = '',
   }) : stdin = IOSink(_SinkConsumer(stdinBuffer)),
        _completer = exitCodeValue == null ? Completer<int>() : null,
@@ -218,6 +220,7 @@ class FakeProcess implements Process {
 
   @override
   final IOSink stdin;
+  final String stdoutText;
   final String stderrText;
   final Completer<int>? _completer;
   final Future<int> _exitCodeFuture;
@@ -227,7 +230,9 @@ class FakeProcess implements Process {
   Future<int> get exitCode => _completer?.future ?? _exitCodeFuture;
 
   @override
-  Stream<List<int>> get stdout => const Stream.empty();
+  Stream<List<int>> get stdout => stdoutText.isEmpty
+      ? const Stream.empty()
+      : Stream.value(utf8.encode(stdoutText));
 
   @override
   Stream<List<int>> get stderr => stderrText.isEmpty

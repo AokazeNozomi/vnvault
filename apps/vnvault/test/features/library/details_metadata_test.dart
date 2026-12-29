@@ -54,7 +54,7 @@ class _Artwork extends Fake implements ArtworkClient {
   }
 
   @override
-  MemoryImage image(Uri url) {
+  MemoryImage image(Uri url, {Object? cacheKey}) {
     final image = _local[url.path];
     if (image == null) throw TestFailure('Unexpected artwork: ${url.path}');
     return requested[url.path] = image;
@@ -102,8 +102,13 @@ Future<_Artwork> _open(
           saveMappingStoreProvider.overrideWithValue(database),
           libraryProvider.overrideWith(() => _Catalog([book, ...related])),
           transfersControllerProvider.overrideWithBuild(
-            (ref, controller) =>
-                (queue: const [], active: null, progress: null),
+            (ref, controller) => (
+              queue: const [],
+              active: null,
+              progress: null,
+              downloadedBytes: null,
+              totalBytes: null,
+            ),
           ),
         ],
         child: MaterialApp(
@@ -502,8 +507,13 @@ void main() {
                 saveMappingStoreProvider.overrideWithValue(database),
                 libraryProvider.overrideWith(() => _Catalog([book])),
                 transfersControllerProvider.overrideWithBuild(
-                  (ref, controller) =>
-                      (queue: const [], active: null, progress: null),
+                  (ref, controller) => (
+                    queue: const [],
+                    active: null,
+                    progress: null,
+                    downloadedBytes: null,
+                    totalBytes: null,
+                  ),
                 ),
               ],
               child: MaterialApp(
@@ -564,8 +574,13 @@ void main() {
               saveMappingStoreProvider.overrideWithValue(database),
               libraryProvider.overrideWith(() => _Catalog([book])),
               transfersControllerProvider.overrideWithBuild(
-                (ref, controller) =>
-                    (queue: const [], active: null, progress: null),
+                (ref, controller) => (
+                  queue: const [],
+                  active: null,
+                  progress: null,
+                  downloadedBytes: null,
+                  totalBytes: null,
+                ),
               ),
             ],
             child: MaterialApp(

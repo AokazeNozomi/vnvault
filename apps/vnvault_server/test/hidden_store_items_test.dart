@@ -230,7 +230,7 @@ void main() {
       final stagedStore = _InMemoryStagedStore();
       final releaseDownload = Completer<void>();
 
-      final downloads = DownloadQueue((_, _, _) async {
+      final downloads = DownloadQueue((_, _, _, {onProgress}) async {
         await releaseDownload.future;
         return (digest: snapshot, bytes: 1);
       });

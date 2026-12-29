@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,6 +28,66 @@ import 'support/test_folder.dart';
 class _FakeAdminSession implements Session {
   @override
   Never noSuchMethod(Invocation invocation) => throw UnsupportedError('unused');
+}
+
+class _ChunkedStderrDlsiteProcess implements Process {
+  _ChunkedStderrDlsiteProcess(this._handler, {required this.stderrChunks});
+
+  final Future<(int, Json)> Function(Json) _handler;
+  final List<List<int>> stderrChunks;
+  final _stdout = StreamController<List<int>>();
+  final _stderr = StreamController<List<int>>();
+  final _exit = Completer<int>();
+  final _stdinBytes = <int>[];
+  final _stdinDone = Completer<void>();
+
+  late final IOSink _stdin = _BytesSink(_stdinBytes, _stdinDone, () async {
+    final (code, response) = await _handler(
+      jsonDecode(utf8.decode(_stdinBytes)) as Json,
+    );
+    for (final chunk in stderrChunks) {
+      _stderr.add(chunk);
+    }
+    await _stderr.close();
+    _stdout.add(utf8.encode(jsonEncode(response)));
+    await _stdout.close();
+    if (!_exit.isCompleted) _exit.complete(code);
+  });
+
+  @override
+  IOSink get stdin => _stdin;
+  @override
+  Stream<List<int>> get stdout => _stdout.stream;
+  @override
+  Stream<List<int>> get stderr => _stderr.stream;
+  @override
+  Future<int> get exitCode => _exit.future;
+  @override
+  int get pid => 12346;
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
+    if (!_exit.isCompleted) _exit.complete(-9);
+    return true;
+  }
+}
+
+class _BytesSink implements IOSink {
+  _BytesSink(this._bytes, this._done, this._onClose);
+  final List<int> _bytes;
+  final Completer<void> _done;
+  final Future<void> Function() _onClose;
+
+  @override
+  void add(List<int> data) => _bytes.addAll(data);
+  @override
+  Future<void> close() async {
+    await _onClose();
+    if (!_done.isCompleted) _done.complete();
+  }
+  @override
+  Future<void> get done => _done.future;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -740,6 +801,87 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('DlsiteWorker parses bounded VNV_PROGRESS lines and ignores malformed stderr', () async {
+      expect(
+        DlsiteWorker.parseProgressLine('secret raw stderr', maxBytes: 1024),
+        isNull,
+      );
+      expect(
+        DlsiteWorker.parseProgressLine('VNV_PROGRESS {bad json', maxBytes: 1024),
+        isNull,
+      );
+      expect(
+        DlsiteWorker.parseProgressLine(
+          'VNV_PROGRESS {"phase":"unknown","downloadedBytes":1}',
+          maxBytes: 1024,
+        ),
+        isNull,
+      );
+      expect(
+        DlsiteWorker.parseProgressLine(
+          'VNV_PROGRESS {"phase":"downloading","downloadedBytes":2048}',
+          maxBytes: 1024,
+        ),
+        isNull,
+      );
+      final parsed = DlsiteWorker.parseProgressLine(
+        'VNV_PROGRESS {"phase":"downloading","downloadedBytes":512,"totalBytes":1024,"progress":0.5,"part":1,"parts":2}',
+        maxBytes: 4096,
+      );
+      expect(parsed?.phase, DownloadPhase.downloading);
+      expect(parsed?.downloadedBytes, 512);
+      expect(parsed?.totalBytes, 1024);
+      expect(parsed?.fraction, 0.5);
+      expect(parsed?.part, 1);
+      expect(parsed?.parts, 2);
+
+      final extRoot = testFolder('vnv-dlsite-prog-');
+      final fakeExe = File(p.join(extRoot.path, 'python'))
+        ..writeAsStringSync('stub');
+      final fakeScript = File(p.join(extRoot.path, 'worker.py'))
+        ..writeAsStringSync('stub');
+      final events = <DownloadProgress>[];
+      final dlsite = DlsiteWorker(
+        executable: fakeExe.path,
+        scriptPath: fakeScript.path,
+        maxBytes: 4096,
+        startProcess: (exec, args, {required environment, required includeParentEnvironment}) async =>
+            _ChunkedStderrDlsiteProcess(
+              (req) async {
+                final outDir = Directory(req['outputDir'] as String);
+                final data = utf8.encode('archive-bytes');
+                final digest = sha256.convert(data).toString();
+                await File(p.join(outDir.path, digest)).writeAsBytes(data);
+                return (0, {'ok': true, 'sha256': digest, 'bytes': data.length});
+              },
+              stderrChunks: [
+                utf8.encode('ignored noise\n'),
+                utf8.encode('VNV_PROGRESS {"phase":"downloading","down'),
+                utf8.encode('loadedBytes":6,"totalBytes":13,"progress":0.46,"part":1,"parts":2}\n'),
+                utf8.encode('VNV_PROGRESS ${'x' * 5000}\n'),
+                utf8.encode('VNV_PROGRESS {"phase":"packing","downloadedBytes":13,"totalBytes":13,"progress":1.0}\r\n'),
+                utf8.encode('VNV_PROGRESS {"phase":"verifying","downloadedBytes":13,"totalBytes":13,"progress":1.0}'),
+              ],
+            ),
+      );
+      final staged = await dlsite.download(
+        cookies: const [],
+        productId: 'RJ123456',
+        standardOnly: true,
+        stage: extRoot,
+        onProgress: events.add,
+      );
+      expect(await staged.exists(), isTrue);
+      expect(events.map((e) => e.phase).toList(), [
+        DownloadPhase.downloading,
+        DownloadPhase.packing,
+        DownloadPhase.verifying,
+      ]);
+      expect(events.first.part, 1);
+      expect(events.first.parts, 2);
+      expect(events.first.downloadedBytes, 6);
     });
 
     test('itch.io OAuth refreshes on 401 and non-refreshable itch 401 maps to storeSessionExpired', () async {

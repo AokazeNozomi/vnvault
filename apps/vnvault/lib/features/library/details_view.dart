@@ -16,6 +16,7 @@ import '../../i18n/strings.g.dart';
 import '../../ui/art.dart';
 import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
+import '../downloads/downloads_controller.dart';
 import '../settings/settings_controller.dart';
 import '../stores/stores_controller.dart';
 import 'add_game_dialog.dart';
@@ -109,6 +110,7 @@ class DetailsView extends ConsumerStatefulWidget {
 class _DetailsViewState extends ConsumerState<DetailsView> {
   bool _failed = false;
   bool _actionBusy = false;
+  bool _storeQueuedNotice = false;
   String? _actionStatus;
   late Novel? _selection = widget.novel;
   late LocalGame? _localGame = widget.localGame;
@@ -714,18 +716,59 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
     final hasServer = ref.watch(hasServerConnectionProvider);
     final isAdmin = ref.watch(isAdminProvider);
     final connection = hasServer ? ref.watch(connectionProvider) : null;
+    final online = connection?.online == true;
+    if (hasServer && isAdmin && online) {
+      ref.listen(adminOverviewProvider, (_, next) {
+        if (!mounted || !_storeQueuedNotice) return;
+        final hasActive =
+            next.asData?.value.jobs.any(
+              (job) =>
+                  job.isActive &&
+                  job.matchesStoreItem(
+                    entry.storeId,
+                    entry.accountId,
+                    entry.productId,
+                  ),
+            ) ??
+            false;
+        if (hasActive) {
+          setState(() => _storeQueuedNotice = false);
+        }
+      });
+    }
+    final activeJob = hasServer && isAdmin && online
+        ? ref
+              .watch(adminOverviewProvider)
+              .asData
+              ?.value
+              .jobs
+              .where(
+                (job) =>
+                    job.isActive &&
+                    job.matchesStoreItem(
+                      entry.storeId,
+                      entry.accountId,
+                      entry.productId,
+                    ),
+              )
+              .firstOrNull
+        : null;
+    final showLiveBar =
+        activeJob != null &&
+        (activeJob.state == 'running' || activeJob.state == 'cancelling');
+    final activeDetails = activeJob?.progressDetails(t) ?? '';
     ImageProvider? cover;
-    if (isAdmin &&
-        connection != null &&
-        connection.online &&
-        entry.coverUrl != null) {
+    if (isAdmin && online && connection != null && entry.coverUrl != null) {
       final uri = Uri.tryParse(entry.coverUrl!);
-      if (uri != null) cover = connection.artwork.image(uri);
+      if (uri != null) {
+        cover = connection.artwork.image(uri, cacheKey: entry.snapshot);
+      }
     }
 
     Future<void> queueToServer() async {
       setState(() {
         _actionBusy = true;
+        _storeQueuedNotice = false;
         _actionStatus = null;
       });
       try {
@@ -738,7 +781,10 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
               snapshot: entry.snapshot,
               titles: {entry.productId: entry.title},
             );
-        if (mounted) setState(() => _actionStatus = t.storeQueued);
+        if (mounted) {
+          setState(() => _storeQueuedNotice = true);
+          ref.invalidate(adminOverviewProvider);
+        }
       } on Object {
         if (mounted) setState(() => _actionStatus = t.error);
       } finally {
@@ -749,6 +795,7 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
     Future<void> toggleHidden() async {
       setState(() {
         _actionBusy = true;
+        _storeQueuedNotice = false;
         _actionStatus = null;
       });
       try {
@@ -817,11 +864,25 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
             children: [
               FilledButton.icon(
                 autofocus: true,
-                onPressed: _actionBusy || entry.snapshot.isEmpty
+                onPressed:
+                    _actionBusy || activeJob != null || entry.snapshot.isEmpty
                     ? null
                     : queueToServer,
-                icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                label: Text(t.downloadToServer),
+                icon: Icon(
+                  activeJob != null
+                      ? Icons.downloading_rounded
+                      : Icons.cloud_download_outlined,
+                  size: 18,
+                ),
+                label: Text(
+                  activeJob == null
+                      ? t.downloadToServer
+                      : activeJob.state == 'queued'
+                      ? t.downloadPhaseQueued
+                      : activeJob.state == 'cancelling'
+                      ? t.downloadPhaseCancelling
+                      : t.downloadingToServer,
+                ),
               ),
               OutlinedButton.icon(
                 onPressed: _actionBusy ? null : toggleHidden,
@@ -834,6 +895,44 @@ class _DetailsViewState extends ConsumerState<DetailsView> {
                 label: Text(entry.hidden ? t.unhideItem : t.hideItem),
               ),
             ],
+          ),
+        if (activeJob != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showLiveBar) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: activeJob.effectiveProgress,
+                        minHeight: 5,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  Text(
+                    [
+                      activeJob.localizedPhase(t),
+                      if (activeDetails.isNotEmpty) activeDetails,
+                    ].join(' · '),
+                    style: TextStyle(color: colors.muted, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (_storeQueuedNotice && activeJob == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              t.storeQueued,
+              style: TextStyle(color: colors.muted, fontSize: 13),
+            ),
           ),
         if (_actionStatus != null)
           Padding(

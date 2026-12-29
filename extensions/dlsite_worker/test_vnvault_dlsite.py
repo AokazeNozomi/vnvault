@@ -273,6 +273,25 @@ class TestVnvaultDlsite(unittest.TestCase):
             self.assertTrue(dest.exists())
             self.assertLessEqual(dest.stat().st_size, expected)
 
+    def test_expected_stored_zip_size_matches_zipfile_near_zip64_limit(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(zipfile, "ZIP64_LIMIT", 1000):
+                # (1000 / 1.05, 1000]: local header uses ZIP64 and pushes offset past ZIP64_LIMIT.
+                for size in (960, 1050):
+                    part = Path(tmp) / "a.bin"
+                    part.write_bytes(b"x" * size)
+                    dest = Path(tmp) / f"out-{size}.zip"
+                    expected = worker._expected_stored_zip_size([part])
+                    worker._pack_stored_zip([part], dest, expected)
+                    self.assertEqual(dest.stat().st_size, expected)
+                    dest.unlink()
+                    with self.assertRaises(worker.WorkerError) as ctx:
+                        worker._pack_stored_zip([part], dest, expected - 1)
+                    self.assertEqual(ctx.exception.code, "limit")
+                    self.assertFalse(dest.exists())
+
     def test_fetch_owned_handles_whitespace_only_work_name(self) -> None:
         work = SimpleNamespace(product_id="RJ123456", work_name="   ", age_category=1)
 
@@ -304,6 +323,34 @@ class TestVnvaultDlsite(unittest.TestCase):
             "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
         )
         self.assertEqual(
+            worker._normalize_cover_url("http://img.dlsite.jp/cover.jpg"),
+            "https://img.dlsite.jp/cover.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url("https://img.dlsite.jp:443/cover.jpg?v=1"),
+            "https://img.dlsite.jp/cover.jpg?v=1",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url("/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg"),
+            "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url("modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg"),
+            "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url("/resize/images2/work/doujin/RJ124000/RJ123456_img_main_240x240.jpg"),
+            "https://img.dlsite.jp/resize/images2/work/doujin/RJ124000/RJ123456_img_main_240x240.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url({"mini": "https://img.dlsite.jp/mini.jpg", "url": "//img.dlsite.jp/main.jpg"}),
+            "https://img.dlsite.jp/main.jpg",
+        )
+        self.assertEqual(
+            worker._normalize_cover_url({"ja_JP": "https://img.dlsite.jp/ja.jpg"}),
+            "https://img.dlsite.jp/ja.jpg",
+        )
+        self.assertEqual(
             worker._normalize_cover_url("https://img.dlsite.com/cover.jpg"),
             "https://img.dlsite.com/cover.jpg",
         )
@@ -314,10 +361,11 @@ class TestVnvaultDlsite(unittest.TestCase):
         for bad in (
             None,
             "",
-            "http://img.dlsite.jp/cover.jpg",
             "https://evil.example.com/cover.jpg",
             "https://user:pass@img.dlsite.jp/cover.jpg",
             "https://img.dlsite.jp:8443/cover.jpg",
+            "https://img.dlsite.jp/a/../b.jpg",
+            "https://img.dlsite.jp/cover.jpg#frag",
             "https://img.dlsite.jp/bad\ncover.jpg",
             "https://img.dlsite.jp/" + ("a" * 2048),
         ):
@@ -328,6 +376,16 @@ class TestVnvaultDlsite(unittest.TestCase):
             work_name="Sample Work",
             age_category=1,
             work_image="//img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+        )
+        fallback_work = SimpleNamespace(
+            product_id="RJ654321",
+            work_name="Fallback Work",
+            age_category=1,
+            work_image=None,
+            sample_images=[
+                "https://img.dlsite.jp/modpub/images2/work/doujin/RJ100000/RJ099999_img_mini.jpg",
+                "/modpub/images2/work/doujin/RJ100000/RJ099999_img_smp1.jpg",
+            ],
         )
 
         class _FakeClient:
@@ -341,24 +399,148 @@ class TestVnvaultDlsite(unittest.TestCase):
 
             async def purchases(self):
                 yield work, None
+                yield fallback_work, None
 
         async def run():
             with patch.object(worker, "play_client", AsyncMock(return_value=_FakeClient())), \
                  patch.object(worker, "restore_session", return_value=CookieJar()), \
-                 patch.object(worker, "verify_access", AsyncMock(return_value=1)), \
+                 patch.object(worker, "verify_access", AsyncMock(return_value=2)), \
                  patch.object(worker, "export_session", return_value=[]):
                 return await worker._fetch_owned([{"domain": "play.dlsite.com"}])
 
         items, _ = asyncio.run(run())
         self.assertEqual(
             items,
-            [{
-                "id": "RJ123456",
-                "title": "Sample Work",
-                "isAdult": False,
-                "coverUrl": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
-            }],
+            [
+                {
+                    "id": "RJ123456",
+                    "title": "Sample Work",
+                    "isAdult": False,
+                    "coverUrl": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
+                },
+                {
+                    "id": "RJ654321",
+                    "title": "Fallback Work",
+                    "isAdult": False,
+                    "coverUrl": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ100000/RJ099999_img_smp1.jpg",
+                },
+            ],
         )
+
+    def test_download_product_emits_progress_on_stderr_without_polluting_stdout(self) -> None:
+        import io
+        from contextlib import asynccontextmanager, redirect_stderr
+
+        class _Headers:
+            def __init__(self, values: dict[str, str]):
+                self._values = {k.lower(): v for k, v in values.items()}
+
+            def get(self, key: str, default: str | None = None):
+                return self._values.get(key.lower(), default)
+
+        class _Resp:
+            def __init__(self, headers: dict[str, str], chunks: list[bytes], url: str):
+                self.headers = _Headers(headers)
+                self._chunks = chunks
+                self.url = url
+
+            async def aiter_content(self):
+                for chunk in self._chunks:
+                    yield chunk
+
+        @asynccontextmanager
+        async def _fake_single(url: str, jar, limit: int):
+            yield _Resp(
+                {"content-type": "application/zip", "content-length": "8"},
+                [b"PK\x03\x04", b"data"],
+                url,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            with redirect_stderr(err), \
+                 patch.object(worker, "_fetch_owned", AsyncMock(return_value=([{"id": "RJ123456", "isAdult": False}], []))), \
+                 patch.object(worker, "check_product_rating", AsyncMock()), \
+                 patch.object(worker, "response_for", _fake_single):
+                res = asyncio.run(
+                    worker.download_product({
+                        "op": "download",
+                        "productId": "RJ123456",
+                        "standardOnly": True,
+                        "maxBytes": 4096,
+                        "outputDir": tmp,
+                        "cookies": [
+                            {"name": "p", "value": "1", "domain": "play.dlsite.com", "path": "/"},
+                            {"name": "w", "value": "1", "domain": "www.dlsite.com", "path": "/"},
+                        ],
+                    })
+                )
+            self.assertTrue(res["ok"])
+            events = [
+                json.loads(line.removeprefix("VNV_PROGRESS "))
+                for line in err.getvalue().splitlines()
+                if line.startswith("VNV_PROGRESS ")
+            ]
+            self.assertTrue(any(e["phase"] == "downloading" and e["downloadedBytes"] == 8 and e["progress"] == 1.0 for e in events))
+
+        # Multipart emits downloading (with part/parts), packing, and verifying.
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            call_count = 0
+
+            @asynccontextmanager
+            async def _fake_multi(url: str, jar, limit: int):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    yield _Resp(
+                        {"content-type": "text/html"},
+                        [
+                            b'<a href="/home/download/split/=/product_id/RJ123456/number/1">p1</a>'
+                            b'<a href="/home/download/split/=/product_id/RJ123456/number/2">p2</a>'
+                        ],
+                        url,
+                    )
+                elif call_count == 2:
+                    yield _Resp(
+                        {"content-type": "application/octet-stream", "content-length": "8"},
+                        [b"PK\x03\x04abcd"],
+                        "https://download.dlsite.com/get/RJ123456.part1.zip",
+                    )
+                else:
+                    yield _Resp(
+                        {"content-type": "application/octet-stream", "content-length": "6"},
+                        [b"second"],
+                        "https://download.dlsite.com/get/RJ123456.part2.zip",
+                    )
+
+            with redirect_stderr(err), \
+                 patch.object(worker, "_fetch_owned", AsyncMock(return_value=([{"id": "RJ123456", "isAdult": False}], []))), \
+                 patch.object(worker, "check_product_rating", AsyncMock()), \
+                 patch.object(worker, "response_for", _fake_multi):
+                res = asyncio.run(
+                    worker.download_product({
+                        "op": "download",
+                        "productId": "RJ123456",
+                        "standardOnly": True,
+                        "maxBytes": 65536,
+                        "outputDir": tmp,
+                        "cookies": [
+                            {"name": "p", "value": "1", "domain": "play.dlsite.com", "path": "/"},
+                            {"name": "w", "value": "1", "domain": "www.dlsite.com", "path": "/"},
+                        ],
+                    })
+                )
+            self.assertTrue(res["ok"])
+            events = [
+                json.loads(line.removeprefix("VNV_PROGRESS "))
+                for line in err.getvalue().splitlines()
+                if line.startswith("VNV_PROGRESS ")
+            ]
+            self.assertTrue(any(e["phase"] == "downloading" and e.get("part") == 1 and e.get("parts") == 2 for e in events))
+            self.assertTrue(any(e["phase"] == "downloading" and e.get("part") == 2 and e.get("parts") == 2 for e in events))
+            self.assertTrue(any(e["phase"] == "packing" for e in events))
+            self.assertTrue(any(e["phase"] == "verifying" and e["progress"] == 1.0 for e in events))
 
 
 if __name__ == "__main__":

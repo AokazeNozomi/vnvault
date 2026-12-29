@@ -403,12 +403,21 @@ class ProviderTransport {
     Directory stage, {
     String? authorization,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
   }) async {
     if (expectedHash != null && !isSha256Hex(expectedHash)) {
       throw const FormatException('Invalid hash');
     }
     void checkCancelled() {
       if (cancelled?.call() == true) throw StateError('Download cancelled');
+    }
+
+    void report(DownloadProgress progress) {
+      try {
+        onProgress?.call(progress);
+      } on Object {
+        // Progress listeners must never break a transfer.
+      }
     }
 
     checkCancelled();
@@ -419,8 +428,23 @@ class ProviderTransport {
       // Keep partial bytes only for this authorized operation. A retry must
       // start at the exact byte offset and serve the rest of the same size.
       final elapsed = Stopwatch()..start();
+      final throttle = Stopwatch()..start();
       var offset = 0;
+      var received = 0;
       var total = -1;
+      void emitDownload({bool force = false}) {
+        if (!force && throttle.elapsedMilliseconds < 200) return;
+        throttle.reset();
+        report(
+          DownloadProgress(
+            phase: DownloadPhase.downloading,
+            downloadedBytes: received,
+            totalBytes: total > 0 ? total : null,
+            fraction: total > 0 ? (received / total).clamp(0.0, 1.0) : null,
+          ),
+        );
+      }
+
       for (var attempt = 1; ; attempt++) {
         checkCancelled();
         final remaining = const Duration(hours: 4) - elapsed.elapsed;
@@ -459,6 +483,8 @@ class ProviderTransport {
                 throw StateError('Unexpected resume response');
               }
             }
+            received = offset;
+            emitDownload(force: true);
             // Write with backpressure and keep socket errors separate from
             // file errors. A failed IOSink.addStream also fails close(),
             // which would hide the original retryable transport exception.
@@ -472,6 +498,8 @@ class ProviderTransport {
               await for (final chunk in bytes) {
                 checkCancelled();
                 await out.writeFrom(chunk);
+                received += chunk.length;
+                emitDownload();
               }
             } on HttpException {
               throw _Interrupted();
@@ -491,17 +519,39 @@ class ProviderTransport {
             throw StateError('Incomplete transfer');
           }
           offset = next;
+          received = next;
         }
       }
+      emitDownload(force: true);
       checkCancelled();
+      final fileSize = await file.length();
+      var hashed = 0;
+      throttle.reset();
+      void emitVerify({bool force = false}) {
+        if (!force && throttle.elapsedMilliseconds < 200) return;
+        throttle.reset();
+        report(
+          DownloadProgress(
+            phase: DownloadPhase.verifying,
+            downloadedBytes: hashed,
+            totalBytes: fileSize > 0 ? fileSize : null,
+            fraction: fileSize > 0 ? (hashed / fileSize).clamp(0.0, 1.0) : null,
+          ),
+        );
+      }
+
+      emitVerify(force: true);
       final digest = await sha256
           .bind(
             file.openRead().map((chunk) {
               checkCancelled();
+              hashed += chunk.length;
+              emitVerify();
               return chunk;
             }),
           )
           .single;
+      emitVerify(force: true);
       final computed = digest.toString();
       if (expectedHash != null && computed != expectedHash) {
         throw StateError('Product digest mismatch');

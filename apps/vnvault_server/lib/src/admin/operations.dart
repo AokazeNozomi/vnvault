@@ -130,7 +130,7 @@ class AdminService {
     _downloads =
         downloads ??
         DownloadQueue(
-          (purchase, id, cancelled) {
+          (purchase, id, cancelled, {onProgress}) {
             final currentInbox = _inbox;
             if (currentInbox == null) {
               throw StateError('Configure STORE_INBOX');
@@ -145,6 +145,7 @@ class AdminService {
                 accountId: purchase.account,
                 snapshot: purchase.snapshot,
                 cancelled: cancelled,
+                onProgress: onProgress,
               ),
             );
           },

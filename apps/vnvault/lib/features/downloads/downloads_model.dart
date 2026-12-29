@@ -2,6 +2,9 @@
 /// storage stats, and combined badge counts.
 library;
 
+import 'package:vnvault_client/validation.dart' show defaultStoreAccountId;
+
+import '../../core/formatting.dart';
 import '../../core/json.dart';
 import '../../i18n/strings.g.dart';
 
@@ -63,6 +66,16 @@ class AdminJob {
     required this.state,
     required this.submittedAt,
     required this.finishedAt,
+    this.store,
+    this.account,
+    this.productId,
+    this.title,
+    this.phase,
+    this.downloadedBytes,
+    this.totalBytes,
+    this.progress,
+    this.part,
+    this.parts,
     this.bytes,
     this.sha256,
     this.reason,
@@ -70,33 +83,148 @@ class AdminJob {
     this.canRetry = false,
   });
 
-  factory AdminJob.fromJson(Json json) => AdminJob(
-    id: json.field('id'),
-    label: json.field('label', json.field('id')),
-    state: json.field('state'),
-    submittedAt: json.field('submittedAt'),
-    finishedAt: json.field('finishedAt'),
-    bytes: json['bytes'] is num ? json['bytes'] as num : null,
-    sha256: json['sha256'] is String ? json['sha256'] as String : null,
-    reason: json['reason'] is String ? json['reason'] as String : null,
-    canCancel: json['canCancel'] == true,
-    canRetry: json['canRetry'] == true,
-  );
+  factory AdminJob.fromJson(Json json) {
+    String? nonEmptyString(String key) {
+      final raw = json[key];
+      return raw is String && raw.isNotEmpty ? raw : null;
+    }
+
+    int? nonNegativeInt(String key) {
+      final raw = json[key];
+      if (raw is int && raw >= 0) return raw;
+      return null;
+    }
+
+    int? positiveInt(String key) {
+      final raw = json[key];
+      if (raw is int && raw > 0) return raw;
+      return null;
+    }
+
+    final rawProgress = json['progress'];
+    final double? progress =
+        rawProgress is num && rawProgress.toDouble().isFinite
+        ? rawProgress.toDouble().clamp(0.0, 1.0)
+        : null;
+
+    return AdminJob(
+      id: json.field('id'),
+      label: json.field('label', json.field('id')),
+      state: json.field('state'),
+      submittedAt: json.field('submittedAt'),
+      finishedAt: json.field('finishedAt'),
+      store: nonEmptyString('store'),
+      account: nonEmptyString('account'),
+      productId: nonEmptyString('productId'),
+      title: nonEmptyString('title'),
+      phase: nonEmptyString('phase'),
+      downloadedBytes: nonNegativeInt('downloadedBytes'),
+      totalBytes: positiveInt('totalBytes'),
+      progress: progress,
+      part: positiveInt('part'),
+      parts: positiveInt('parts'),
+      bytes: json['bytes'] is num ? json['bytes'] as num : null,
+      sha256: json['sha256'] is String ? json['sha256'] as String : null,
+      reason: json['reason'] is String ? json['reason'] as String : null,
+      canCancel: json['canCancel'] == true,
+      canRetry: json['canRetry'] == true,
+    );
+  }
 
   final String id;
   final String label;
   final String state;
   final String submittedAt;
   final String finishedAt;
+  final String? store;
+  final String? account;
+  final String? productId;
+  final String? title;
+  final String? phase;
+  final int? downloadedBytes;
+  final int? totalBytes;
+  final double? progress;
+  final int? part;
+  final int? parts;
   final num? bytes;
   final String? sha256;
   final String? reason;
   final bool canCancel;
   final bool canRetry;
 
-  bool get isActive => state == 'queued' || state == 'running';
+  bool get isActive =>
+      state == 'queued' || state == 'running' || state == 'cancelling';
+
+  double? get effectiveProgress {
+    final p = progress;
+    if (p != null && p.isFinite) return p.clamp(0.0, 1.0);
+    final done = downloadedBytes;
+    final total = totalBytes;
+    if (done != null && total != null && total > 0) {
+      return (done / total).clamp(0.0, 1.0);
+    }
+    return null;
+  }
+
+  bool matchesStoreItem(String storeId, String accountId, String prodId) =>
+      store == storeId &&
+      (account ?? defaultStoreAccountId) == accountId &&
+      productId == prodId;
+
+  String localizedPhase([Translations? strings]) {
+    final s = strings ?? t;
+    if (state == 'cancelling') return s.downloadPhaseCancelling;
+    if (state == 'queued') return s.downloadPhaseQueued;
+    return switch (phase) {
+      'packing' => s.downloadPhasePacking,
+      'verifying' => s.downloadPhaseVerifying,
+      _ => s.downloadPhaseDownloading,
+    };
+  }
+
+  String progressDetails([Translations? strings]) {
+    final s = strings ?? t;
+    return formatTransferProgress(
+      progress: effectiveProgress,
+      downloadedBytes: downloadedBytes,
+      totalBytes: totalBytes,
+      part: part,
+      parts: parts,
+      strings: s,
+    );
+  }
 
   Object get identity => id.isNotEmpty ? id : (label, state, submittedAt);
+}
+
+String formatTransferProgress({
+  double? progress,
+  int? downloadedBytes,
+  int? totalBytes,
+  int? part,
+  int? parts,
+  Translations? strings,
+}) {
+  final s = strings ?? t;
+  final segments = <String>[];
+  if (part != null && parts != null && parts > 1) {
+    segments.add(s.downloadPartProgress(part: '$part', parts: '$parts'));
+  }
+  if (progress != null && progress.isFinite) {
+    final pct = (progress.clamp(0.0, 1.0) * 100).round();
+    segments.add(s.downloadPercent(percent: '$pct'));
+  }
+  if (downloadedBytes != null && totalBytes != null && totalBytes > 0) {
+    segments.add(
+      s.downloadBytesProgress(
+        downloaded: sizeLabel(downloadedBytes, unknown: s.unknownSize),
+        total: sizeLabel(totalBytes, unknown: s.unknownSize),
+      ),
+    );
+  } else if (downloadedBytes != null && downloadedBytes > 0) {
+    segments.add(sizeLabel(downloadedBytes, unknown: s.unknownSize));
+  }
+  return segments.join(' · ');
 }
 
 class AdminOverview {

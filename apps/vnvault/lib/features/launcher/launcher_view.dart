@@ -6,6 +6,7 @@ import '../../core/platform.dart';
 import '../../i18n/strings.g.dart';
 import '../../ui/glass_controls.dart';
 import '../connections/connection_controller.dart';
+import '../downloads/downloads_model.dart';
 import '../library/library_model.dart';
 import '../work/work_controller.dart';
 import 'launcher_controller.dart';
@@ -255,10 +256,21 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
       transfersControllerProvider.select(
         (s) => (
           queued: s.queue.any((d) => d.entry == n.id),
+          active: s.active == n.id,
           progress: s.active == n.id ? s.progress : null,
+          downloaded: s.active == n.id ? s.downloadedBytes : null,
+          total: s.active == n.id ? s.totalBytes : null,
         ),
       ),
     );
+    final downloadDetails = downloadState.active
+        ? formatTransferProgress(
+            progress: downloadState.progress,
+            downloadedBytes: downloadState.downloaded,
+            totalBytes: downloadState.total,
+            strings: t,
+          )
+        : '';
     final queued = downloadState.queued;
     final desktop = isDesktop;
     final disabled = queued || _busy;
@@ -346,7 +358,20 @@ class _LauncherViewState extends ConsumerState<LauncherView> {
         if (queued || _busy)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: LinearProgressIndicator(value: downloadState.progress),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: downloadState.progress),
+                if (downloadDetails.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    downloadDetails,
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
           ),
         if (_status != null)
           Padding(

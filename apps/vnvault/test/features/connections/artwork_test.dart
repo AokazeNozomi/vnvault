@@ -74,6 +74,14 @@ void main() {
       await expectLater(client.load(url), throwsStateError);
       expect(requests, ['/private-marker']);
       expect(client.image(url), client.image(url));
+      expect(
+        client.image(url, cacheKey: 'snap-1'),
+        client.image(url, cacheKey: 'snap-1'),
+      );
+      expect(
+        client.image(url, cacheKey: 'snap-1'),
+        isNot(client.image(url, cacheKey: 'snap-2')),
+      );
       final second = ArtworkClient();
       addTearDown(second.close);
       expect(client.image(url), isNot(second.image(url)));

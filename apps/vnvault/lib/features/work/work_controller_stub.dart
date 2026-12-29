@@ -2,7 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'work_repository_stub.dart';
 
-typedef Transfers = ({List<Download> queue, int? active, double? progress});
+typedef Transfers = ({
+  List<Download> queue,
+  int? active,
+  double? progress,
+  int? downloadedBytes,
+  int? totalBytes,
+});
 
 typedef ExtraSaveFilesForEntry = Future<List<String>> Function(
   int id,
@@ -19,7 +25,13 @@ final transfersControllerProvider =
 
 class TransfersController extends Notifier<Transfers> {
   @override
-  Transfers build() => (queue: const [], active: null, progress: null);
+  Transfers build() => (
+    queue: const [],
+    active: null,
+    progress: null,
+    downloadedBytes: null,
+    totalBytes: null,
+  );
 
   Future<void> enqueue({
     required int entry,

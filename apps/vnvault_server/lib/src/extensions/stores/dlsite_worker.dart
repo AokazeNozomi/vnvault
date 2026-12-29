@@ -24,8 +24,111 @@ final class DlsiteWorker {
 
   static const defaultMaxBytes = maxDownloadBytes;
   static const _maxStdoutBytes = 4 << 20;
+  static const _maxStderrLineBytes = 4096;
+  static const _progressPrefix = 'VNV_PROGRESS ';
   static const _allowedEnvironmentKeys = ['PATH', 'LANG', 'HOME', 'TMPDIR'];
   static final _productIdPattern = RegExp(r'^[RBV]J\d{6,8}$');
+
+  static DownloadProgress? parseProgressLine(
+    String line, {
+    required int maxBytes,
+  }) {
+    if (!line.startsWith(_progressPrefix) || line.length > _maxStderrLineBytes) {
+      return null;
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(line.substring(_progressPrefix.length));
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map<String, dynamic>) return null;
+    final phase = switch (decoded['phase']) {
+      'downloading' => DownloadPhase.downloading,
+      'packing' => DownloadPhase.packing,
+      'verifying' => DownloadPhase.verifying,
+      _ => null,
+    };
+    final downloadedBytes = decoded['downloadedBytes'];
+    if (phase == null ||
+        downloadedBytes is! int ||
+        downloadedBytes < 0 ||
+        downloadedBytes > maxBytes) {
+      return null;
+    }
+    final rawTotal = decoded['totalBytes'];
+    final int? totalBytes =
+        rawTotal is int && rawTotal > 0 && rawTotal <= maxBytes
+        ? rawTotal
+        : null;
+    final rawFraction = decoded['progress'];
+    final double? fraction =
+        rawFraction is num && rawFraction.toDouble().isFinite
+        ? rawFraction.toDouble().clamp(0.0, 1.0)
+        : null;
+    final rawPart = decoded['part'];
+    final rawParts = decoded['parts'];
+    final bool validParts =
+        rawPart is int &&
+        rawParts is int &&
+        rawParts >= 1 &&
+        rawParts <= 100 &&
+        rawPart >= 1 &&
+        rawPart <= rawParts;
+    return DownloadProgress(
+      phase: phase,
+      downloadedBytes: downloadedBytes,
+      totalBytes: totalBytes,
+      fraction: fraction,
+      part: validParts && rawParts > 1 ? rawPart : null,
+      parts: validParts && rawParts > 1 ? rawParts : null,
+    );
+  }
+
+  static Future<void> _consumeStderr(
+    Stream<List<int>> stream, {
+    required int maxBytes,
+    DownloadProgressCallback? onProgress,
+  }) async {
+    final lineBuffer = <int>[];
+    var dropLine = false;
+    void flushLine() {
+      if (dropLine || lineBuffer.isEmpty) {
+        lineBuffer.clear();
+        dropLine = false;
+        return;
+      }
+      if (onProgress != null) {
+        try {
+          final raw = utf8.decode(lineBuffer, allowMalformed: true);
+          final trimmed = raw.endsWith('\r')
+              ? raw.substring(0, raw.length - 1)
+              : raw;
+          final parsed = parseProgressLine(trimmed, maxBytes: maxBytes);
+          if (parsed != null) onProgress(parsed);
+        } on Object {
+          // Never allow progress parsing or listeners to break or leak stderr.
+        }
+      }
+      lineBuffer.clear();
+    }
+
+    await for (final chunk in stream) {
+      for (final byte in chunk) {
+        if (byte == 0x0A) {
+          flushLine();
+        } else if (!dropLine) {
+          if (lineBuffer.length >= _maxStderrLineBytes) {
+            lineBuffer.clear();
+            dropLine = true;
+          } else {
+            lineBuffer.add(byte);
+          }
+        }
+      }
+    }
+    flushLine();
+  }
 
   final String executable;
   final String scriptPath;
@@ -85,6 +188,7 @@ final class DlsiteWorker {
     Json payload, {
     required Duration timeout,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
   }) async {
     await _validatePaths();
     void checkCancelled() {
@@ -139,7 +243,11 @@ final class DlsiteWorker {
           stdoutBuffer.addAll(chunk);
         })
         .asFuture<void>();
-    final stderrDone = process.stderr.drain<void>();
+    final stderrDone = _consumeStderr(
+      process.stderr,
+      maxBytes: maxBytes,
+      onProgress: onProgress,
+    );
 
     try {
       process.stdin.add(utf8.encode(jsonEncode(payload)));
@@ -246,6 +354,7 @@ final class DlsiteWorker {
     required bool standardOnly,
     required Directory stage,
     bool Function()? cancelled,
+    DownloadProgressCallback? onProgress,
     Duration timeout = const Duration(hours: 4),
   }) async {
     final normalizedId = productId.trim().toUpperCase();
@@ -266,6 +375,7 @@ final class DlsiteWorker {
         },
         timeout: timeout,
         cancelled: cancelled,
+        onProgress: onProgress,
       );
       final digest = result['sha256'];
       if (digest is! String || !isSha256Hex(digest)) {

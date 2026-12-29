@@ -21,6 +21,7 @@ class StoreCatalogCache {
   StoreCatalogCache({required this.secrets, required this.standardOnly});
 
   static const _maxCachedSlices = 32;
+  static const _catalogSchemaVersion = 2;
 
   final ExtensionSecretStore secrets;
   final bool standardOnly;
@@ -224,6 +225,7 @@ class StoreCatalogCache {
         }
       }
       catalog = {
+        'schemaVersion': _catalogSchemaVersion,
         'items': products.values.toList(),
         'syncedAt': DateTime.now().toUtc().toIso8601String(),
       };
@@ -268,6 +270,13 @@ class StoreCatalogCache {
         await clear(id, accountId: accountId);
         return _emptyCatalog();
       } on TypeError {
+        if (requireProduct != null) {
+          throw StateError('Store unavailable');
+        }
+        await clear(id, accountId: accountId);
+        return _emptyCatalog();
+      }
+      if (decoded['schemaVersion'] != _catalogSchemaVersion) {
         if (requireProduct != null) {
           throw StateError('Store unavailable');
         }

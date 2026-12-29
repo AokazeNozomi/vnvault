@@ -224,13 +224,9 @@ class _ThisDeviceSection extends ConsumerWidget {
                     ? s.pausedAfterError
                     : s.queued,
             ].join(' · '),
-            badges: [
-              if (task.entry == state.active)
-                const SizedBox(
-                  width: 96,
-                  child: _ActiveTransferBar(),
-                ),
-            ],
+            footer: task.entry == state.active
+                ? const _ActiveTransferBar()
+                : null,
             actions: [
               if (task.paused)
                 IconButton(
@@ -259,10 +255,57 @@ class _ActiveTransferBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final progress = ref.watch(
-      transfersControllerProvider.select((s) => s.progress),
+    final colors = AppColors.of(context);
+    final transfer = ref.watch(
+      transfersControllerProvider.select(
+        (s) => (
+          progress: s.progress,
+          downloaded: s.downloadedBytes,
+          total: s.totalBytes,
+        ),
+      ),
     );
-    return LinearProgressIndicator(value: progress);
+    final details = formatTransferProgress(
+      progress: transfer.progress,
+      downloadedBytes: transfer.downloaded,
+      totalBytes: transfer.total,
+      strings: context.t,
+    );
+    return _ProgressFooter(
+      value: transfer.progress,
+      label: details,
+      color: colors.muted,
+    );
+  }
+}
+
+class _ProgressFooter extends StatelessWidget {
+  const _ProgressFooter({
+    required this.value,
+    required this.label,
+    required this.color,
+  });
+
+  final double? value;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(value: value, minHeight: 4),
+        ),
+        if (label.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(label, style: TextStyle(color: color, fontSize: 11.5)),
+        ],
+      ],
+    );
   }
 }
 
@@ -333,21 +376,37 @@ class _ServerJobRow extends ConsumerWidget {
       'cancelled' => (Icons.cancel_outlined, colors.muted),
       'failed' => (Icons.error_outline, colors.statusError),
       'running' => (Icons.downloading_rounded, colors.ink),
+      'cancelling' => (Icons.downloading_rounded, colors.statusWarning),
       _ => (Icons.pending_actions_outlined, colors.muted),
     };
+    final showLiveBar = job.state == 'running' || job.state == 'cancelling';
+    final progressDetails = showLiveBar ? job.progressDetails(s) : '';
 
     return ConsoleRow(
-      title: job.label,
+      title: job.title ?? job.label,
       icon: icon,
       iconColor: color,
-      badges: [StatusBadge(job.state, color: color)],
+      badges: [
+        StatusBadge(
+          job.isActive ? job.localizedPhase(s) : job.state,
+          color: color,
+        ),
+      ],
       subtitle: [
+        if (job.title != null) job.label,
         if (job.state == 'failed') ?localizedDownloadFailure(job.reason, s),
         if (submitted.isNotEmpty) submitted,
         if (finished.isNotEmpty) finished,
         if (job.bytes != null) sizeLabel(job.bytes, unknown: s.unknownSize),
         if (job.sha256 != null) s.sha256Prefix(hash: job.sha256!),
       ].join(' · '),
+      footer: showLiveBar
+          ? _ProgressFooter(
+              value: job.effectiveProgress,
+              label: progressDetails,
+              color: colors.muted,
+            )
+          : null,
       actions: [
         if (job.canCancel)
           ConsoleActionButton.prepared(

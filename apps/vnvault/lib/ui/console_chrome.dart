@@ -346,6 +346,7 @@ class ConsoleRow extends StatelessWidget {
     this.badges = const [],
     this.icon = Icons.article_outlined,
     this.iconColor,
+    this.footer,
     this.actions = const [],
     super.key,
   });
@@ -355,6 +356,7 @@ class ConsoleRow extends StatelessWidget {
   final List<Widget> badges;
   final IconData icon;
   final Color? iconColor;
+  final Widget? footer;
   final List<Widget> actions;
 
   @override
@@ -425,6 +427,10 @@ class ConsoleRow extends StatelessWidget {
                               fontSize: 12,
                             ),
                           ),
+                        ],
+                        if (footer != null) ...[
+                          const SizedBox(height: 8),
+                          footer!,
                         ],
                       ],
                     ),
