@@ -217,23 +217,22 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonRight1);
         await tester.pumpAndSettle();
         final installed = japanese ? 'インストール済み' : 'Installed';
+        final downloads = japanese ? 'ダウンロード' : 'Downloads';
         final settings = japanese ? '設定' : 'Settings';
         if (GameRuntime.supported) {
           expect(find.text(installed), findsWidgets);
           if (japanese) {
-            await tester.tap(find.text('ダウンロード').first);
+            await tester.tap(find.text(downloads).first);
             await tester.pumpAndSettle();
             expect(find.text('ダウンロード待ちの項目はありません'), findsOneWidget);
           }
-          await tester.tap(find.text(settings).first);
-          await tester.pumpAndSettle();
         } else {
           expect(find.byTooltip(installed), findsNothing);
-          expect(
-            find.byTooltip(japanese ? 'ダウンロード' : 'Downloads'),
-            findsNothing,
-          );
+          expect(find.text(installed), findsNothing);
+          expect(find.text(downloads), findsWidgets);
         }
+        await tester.tap(find.text(settings).first);
+        await tester.pumpAndSettle();
         expect(find.text(settings), findsWidgets);
         if (japanese) expect(find.text('透明度を下げる'), findsOneWidget);
         expect(tester.takeException(), isNull);

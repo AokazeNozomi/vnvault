@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vnvault/core/platform.dart';
 import 'package:vnvault/features/downloads/downloads_controller.dart';
 import 'package:vnvault/features/downloads/downloads_view.dart';
 import 'package:vnvault/features/settings/hosts_section.dart';
@@ -100,7 +101,10 @@ void main() {
 
       await server.pump(tester, const DownloadsView(), webOverride: false);
 
-      expect(find.text(t.thisDevice), findsOneWidget);
+      expect(
+        find.text(t.thisDevice),
+        isDesktop ? findsOneWidget : findsNothing,
+      );
       expect(find.text(t.serverStoreDownloads), findsOneWidget);
       expect(find.text(t.needsAttention), findsOneWidget);
       expect(find.textContaining(t.downloadSteamSessionRequired), findsOneWidget);
