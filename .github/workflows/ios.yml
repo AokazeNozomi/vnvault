@@ -1,11 +1,19 @@
-name: iOS simulator
+name: iOS
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      build-simulator:
+        description: Build the unsigned debug simulator bundle
+        type: boolean
+        required: false
+        default: true
   pull_request:
     paths:
       - 'apps/vnvault/**'
       - 'packages/**'
       - 'pubspec*'
+      - 'tool/package-ios.sh'
       - '.github/workflows/ios.yml'
 
 permissions:
@@ -13,10 +21,8 @@ permissions:
 
 jobs:
   compile:
-    runs-on: macos-26
-    defaults:
-      run:
-        working-directory: apps/vnvault
+    name: Build & package iOS
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,10 +32,26 @@ jobs:
           flutter-version: '3.50.4'
           cache: true
       - name: Resolve Flutter plugins
+        working-directory: apps/vnvault
         run: flutter pub get --enforce-lockfile --no-example
+      - name: Analyze launcher
+        working-directory: apps/vnvault
+        run: flutter analyze --no-pub --fatal-infos
       - name: Check launcher, phone and tablet layouts on the macOS test runner
+        working-directory: apps/vnvault
         run: flutter test --no-pub --dart-define=VNV_REVISION="$GITHUB_SHA"
       - name: Verify and extract GStreamer for iOS
+        working-directory: apps/vnvault
         run: bash ios/prepare_gstreamer.sh
-      - name: Compile without signing
+      - name: Compile simulator without signing
+        if: ${{ format('{0}', inputs.build-simulator) != 'false' }}
+        working-directory: apps/vnvault
         run: flutter build ios --simulator --debug --no-codesign --no-pub --dart-define=VNV_REVISION="$GITHUB_SHA"
+      - name: Package unsigned iOS IPA
+        run: bash tool/package-ios.sh --no-pub
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vnvault-iOS-arm64-unsigned
+          path: apps/vnvault/build/packages/vnvault-ios-arm64-unsigned.ipa*
+          if-no-files-found: error
+          compression-level: 0
