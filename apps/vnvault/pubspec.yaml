@@ -2,7 +2,7 @@ name: vnvault
 description: Gamepad-first visual novel library and launcher.
 publish_to: none
 resolution: workspace
-version: 0.1.0+1
+version: 0.2.0+2
 environment:
   sdk: ^3.14.3
 dependencies:

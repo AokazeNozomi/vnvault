@@ -1,7 +1,7 @@
 name: vnvault_server
 description: VNVault library service.
 publish_to: none
-version: 0.1.0
+version: 0.2.0
 resolution: workspace
 environment:
   sdk: ^3.14.0

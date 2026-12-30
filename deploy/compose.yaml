@@ -1,6 +1,6 @@
 services:
   server:
-    image: ${VNV_IMAGE:-vnvault:0.1.0}
+    image: ${VNV_IMAGE:-vnvault:0.2.0}
     build:
       context: ..
     user: "1000:10000"
