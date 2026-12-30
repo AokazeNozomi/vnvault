@@ -59,7 +59,8 @@ Future<void> ensureSafeDirectory(
   for (final segment in relativePath.split('/')) {
     final candidate = path.join(current, segment);
     final type = await FileSystemEntity.type(candidate, followLinks: false);
-    if (type == FileSystemEntityType.notFound) {
+    final created = type == FileSystemEntityType.notFound;
+    if (created) {
       await Directory(candidate).create();
     } else if (type != FileSystemEntityType.directory) {
       throw const FileSystemException('Unsafe destination');
@@ -68,6 +69,9 @@ Future<void> ensureSafeDirectory(
     if (!path.isWithin(libraryRoot, resolved) ||
         !path.equals(resolved, candidate)) {
       throw const FileSystemException('Unsafe destination');
+    }
+    if (created) {
+      await inheritDirectoryMode(resolved, current);
     }
     current = resolved;
   }
@@ -104,13 +108,139 @@ bool _isTransientFilesystemError(FileSystemException error) {
   return code == 2 || (Platform.isWindows && code == 32);
 }
 
+/// Derives a safe directory mode from [parentMode], inheriting `setgid`
+/// (`02000`) and `rwx` bits while dropping `setuid` (`04000`), `sticky`
+/// (`01000`), and world-write (`00002`), and ensuring owner `rwx` (`00700`).
+int derivedDirectoryModeFromParent(int parentMode) => (parentMode & 0x5FD) | 0x1C0;
+
+/// Derives a safe regular-file mode from [dirMode], stripping execute and all
+/// special bits (including `setgid`) and world-write, while ensuring owner
+/// `rw` (`00600`).
+int derivedFileModeFromDirectory(int dirMode) => (dirMode & 0x1B4) | 0x180;
+
+Future<String?> _findChmod() async {
+  if (await File('/usr/bin/chmod').exists()) return '/usr/bin/chmod';
+  if (await File('/bin/chmod').exists()) return '/bin/chmod';
+  return null;
+}
+
+Future<void> _runChmodBatched(
+  String chmod,
+  String modeOctal,
+  List<String> paths,
+) async {
+  const chunkSize = 200;
+  for (var i = 0; i < paths.length; i += chunkSize) {
+    final end = i + chunkSize < paths.length ? i + chunkSize : paths.length;
+    final chunk = paths.sublist(i, end);
+    try {
+      final result = await Process.run(
+        chmod,
+        [modeOctal, '--', ...chunk],
+        environment: const {'LC_ALL': 'C'},
+        includeParentEnvironment: false,
+      );
+      if (result.exitCode != 0) {
+        stderr.writeln(
+          'Permission alignment failed (exit ${result.exitCode}) for mode $modeOctal.',
+        );
+      }
+    } on ProcessException {
+      // Best-effort permission alignment on non-POSIX or restricted mounts.
+    } on FileSystemException {
+      // Best-effort permission alignment on non-POSIX or restricted mounts.
+    }
+  }
+}
+
+/// Aligns [directory]'s POSIX mode with [parentDirectory] using
+/// [derivedDirectoryModeFromParent]. No-op on Windows.
+Future<void> inheritDirectoryMode(
+  String directory,
+  String parentDirectory,
+) async {
+  if (Platform.isWindows) return;
+  final chmod = await _findChmod();
+  if (chmod == null) return;
+  final FileStat parentStat;
+  try {
+    parentStat = await FileStat.stat(parentDirectory);
+    if (await FileSystemEntity.type(directory, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return;
+    }
+  } on FileSystemException {
+    return;
+  }
+  if (parentStat.type != FileSystemEntityType.directory) return;
+  final dirMode = derivedDirectoryModeFromParent(parentStat.mode);
+  await _runChmodBatched(
+    chmod,
+    dirMode.toRadixString(8).padLeft(4, '0'),
+    [directory],
+  );
+}
+
+/// Aligns [rootDirectory] and every regular subdirectory/file within it to
+/// permissions inherited from [parentDirectory], never following or modifying
+/// symbolic links. No-op on Windows.
+Future<void> inheritDirectoryTreePermissions(
+  String rootDirectory,
+  String parentDirectory,
+) async {
+  if (Platform.isWindows) return;
+  final chmod = await _findChmod();
+  if (chmod == null) return;
+  final FileStat parentStat;
+  try {
+    parentStat = await FileStat.stat(parentDirectory);
+    if (await FileSystemEntity.type(rootDirectory, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return;
+    }
+  } on FileSystemException {
+    return;
+  }
+  if (parentStat.type != FileSystemEntityType.directory) return;
+  final dirMode = derivedDirectoryModeFromParent(parentStat.mode);
+  final fileMode = derivedFileModeFromDirectory(dirMode);
+  final dirs = <String>[rootDirectory];
+  final files = <String>[];
+  final pending = <Directory>[Directory(rootDirectory)];
+  while (pending.isNotEmpty) {
+    final current = pending.removeLast();
+    try {
+      await for (final entity in current.list(followLinks: false)) {
+        final type = await FileSystemEntity.type(
+          entity.path,
+          followLinks: false,
+        );
+        if (type == FileSystemEntityType.directory) {
+          dirs.add(entity.path);
+          pending.add(Directory(entity.path));
+        } else if (type == FileSystemEntityType.file) {
+          files.add(entity.path);
+        }
+      }
+    } on FileSystemException {
+      // Skip unreadable entries while aligning accessible paths.
+    }
+  }
+  await _runChmodBatched(
+    chmod,
+    dirMode.toRadixString(8).padLeft(4, '0'),
+    dirs,
+  );
+  await _runChmodBatched(
+    chmod,
+    fileMode.toRadixString(8).padLeft(4, '0'),
+    files,
+  );
+}
+
 Future<void> restoreOwnerPermissions(String directory) async {
   if (Platform.isWindows) return;
-  final chmod = await File('/usr/bin/chmod').exists()
-      ? '/usr/bin/chmod'
-      : await File('/bin/chmod').exists()
-      ? '/bin/chmod'
-      : null;
+  final chmod = await _findChmod();
   if (chmod == null) return;
   try {
     if (!await Directory(directory).exists()) return;

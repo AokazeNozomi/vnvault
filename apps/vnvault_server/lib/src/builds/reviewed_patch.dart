@@ -158,6 +158,7 @@ Future<void> prepareReviewedPatch({
           FileSystemEntityType.notFound) {
         throw StateError('Output path already exists');
       }
+      await inheritDirectoryTreePermissions(staged.path, output.parent.path);
       await staged.rename(output.path);
     } catch (_) {
       await staged.delete(recursive: true);

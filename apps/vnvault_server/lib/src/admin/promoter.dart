@@ -186,6 +186,7 @@ Future<({String destination, int files})> promoteStagedArchive({
         FileSystemEntityType.notFound) {
       throw DestinationExistsException();
     }
+    await inheritDirectoryTreePermissions(assembledRoot, parentPath);
     await assembled.rename(targetPath);
     assembled = null;
     return (destination: targetRelative, files: sortedNames.length);

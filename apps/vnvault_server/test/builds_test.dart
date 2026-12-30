@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:serverpod/serverpod.dart';
+import 'package:serverpod/serverpod.dart' hide FileStat;
 import 'package:test/test.dart';
 import 'package:vnvault_server/src/builds/archives/archive_extractor.dart';
 import 'package:vnvault_server/src/builds/catalog.dart';
@@ -458,6 +458,31 @@ void main() {
       );
       expect(await output.exists(), isFalse);
     }, skip: Platform.isWindows);
+
+    test('inherits group rwx/rw and setgid from 2770 parent directory', () async {
+      final parent = await Directory('${root.path}/shared-patches').create();
+      final chmod = await Process.run('chmod', ['2770', '--', parent.path]);
+      expect(chmod.exitCode, 0);
+      final parentMode = (await FileStat.stat(parent.path)).mode & 0xFFF;
+      output = Directory('${parent.path}/english');
+      await write('Series/One/Data/script', 'old');
+      await prepare((_, _, target) async {
+        await File('${target.path}/Data/script').writeAsString('translated');
+        return 0;
+      });
+      final outMode = (await FileStat.stat(output.path)).mode & 0xFFF;
+      final overlayMode =
+          (await FileStat.stat('${output.path}/english-overlay')).mode & 0xFFF;
+      final recipeMode =
+          (await FileStat.stat('${output.path}/english.vvpatch')).mode & 0xFFF;
+      expect(outMode & 0x1FF, 0x1F8 /* 0770 */);
+      expect(outMode & 0x400, parentMode & 0x400);
+      expect(overlayMode & 0x1FF, 0x1F8 /* 0770 */);
+      expect(overlayMode & 0x400, parentMode & 0x400);
+      expect(recipeMode, 0x1B0 /* 0660 */);
+    }, onPlatform: const {
+      'windows': Skip('POSIX mode bits require Linux/macOS'),
+    });
   });
 
   if (Platform.isLinux && File('/usr/bin/xdelta3').existsSync()) {

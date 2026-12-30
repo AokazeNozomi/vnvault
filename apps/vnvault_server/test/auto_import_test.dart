@@ -12,9 +12,11 @@ import 'package:vnvault_server/src/admin/commands.dart';
 import 'package:vnvault_server/src/admin/downloads.dart';
 import 'package:vnvault_server/src/admin/inbox.dart';
 import 'package:vnvault_server/src/admin/operations.dart';
+import 'package:vnvault_server/src/admin/promoter.dart';
 import 'package:vnvault_server/src/admin/staged_item_store.dart';
 import 'package:vnvault_server/src/extensions/extensions.dart';
 import 'package:vnvault_server/src/extensions/runtime/quickjs_worker.dart';
+import 'package:vnvault_server/src/filesystem/safe_filesystem.dart';
 import 'package:vnvault_server/src/generated/protocol.dart';
 import 'package:vnvault_server/src/library/entry_source_store.dart';
 import 'package:vnvault_server/src/library/scan.dart';
@@ -731,5 +733,204 @@ void main() {
       expect(sourceStore.rows[77]?.account, 'default');
       expect(sourceStore.rows[77]?.productId, '400');
     });
+  });
+
+  group('POSIX directory permission inheritance', () {
+    test('derives safe directory and file modes from parent mode', () {
+      expect(derivedDirectoryModeFromParent(0x5F8 /* 02770 */), 0x5F8);
+      expect(derivedDirectoryModeFromParent(0x1F8 /* 00770 */), 0x1F8);
+      expect(derivedDirectoryModeFromParent(0x5E8 /* 02750 */), 0x5E8);
+      expect(derivedDirectoryModeFromParent(0x1ED /* 00755 */), 0x1ED);
+      expect(derivedDirectoryModeFromParent(0x1C0 /* 00700 */), 0x1C0);
+      expect(derivedDirectoryModeFromParent(0x3FF /* 01777 */), 0x1FD);
+      expect(derivedDirectoryModeFromParent(0x9FF /* 04777 */), 0x1FD);
+      expect(derivedDirectoryModeFromParent(0x5FF /* 02777 */), 0x5FD);
+
+      expect(derivedFileModeFromDirectory(0x5F8 /* 02770 */), 0x1B0);
+      expect(derivedFileModeFromDirectory(0x1F8 /* 00770 */), 0x1B0);
+      expect(derivedFileModeFromDirectory(0x5E8 /* 02750 */), 0x1A0);
+      expect(derivedFileModeFromDirectory(0x1ED /* 00755 */), 0x1A4);
+      expect(derivedFileModeFromDirectory(0x1C0 /* 00700 */), 0x180);
+      expect(derivedFileModeFromDirectory(0x5FD /* 02775 */), 0x1B4);
+      expect(derivedFileModeFromDirectory(0x5FF /* 02777 */), 0x1B4);
+    });
+
+    Future<void> chmodMode(String octal, String targetPath) async {
+      final res = await Process.run('chmod', [octal, '--', targetPath]);
+      expect(res.exitCode, 0, reason: 'chmod $octal failed: ${res.stderr}');
+    }
+
+    Future<({StoreInbox inbox, String jobId, String digest, String stamp})>
+    stageZip(Directory root, Map<String, String> files, String jobId) async {
+      final library = Directory('${root.path}/library');
+      final inboxDir = await Directory('${root.path}/inbox').create();
+      final inbox = StoreInbox(inboxDir, library);
+      final bytes = _makeZip(files);
+      final digest = sha256.convert(bytes).toString();
+      await inbox.stage(jobId, () => false, (stage) async {
+        final sub = await stage.createTemp('store-');
+        return File('${sub.path}/$digest').writeAsBytes(bytes);
+      });
+      final described = await inbox.describeItem(jobId, digest);
+      return (
+        inbox: inbox,
+        jobId: jobId,
+        digest: digest,
+        stamp: described['stamp']! as String,
+      );
+    }
+
+    test(
+      'promoted game, nested subdir, and files inherit group rwx/rw and setgid from 2770 parent',
+      () async {
+        final root = Directory(
+          await testFolder('vnvault-perm-game-').resolveSymbolicLinks(),
+        );
+        final library = await Directory('${root.path}/library').create();
+        final managed = await Directory('${library.path}/managed').create();
+        await chmodMode('2770', library.path);
+        await chmodMode('2770', managed.path);
+        final parentMode = (await FileStat.stat(managed.path)).mode & 0xFFF;
+
+        final staged = await stageZip(root, {
+          'game.exe': 'exe-data',
+          'plugin/data.bin': 'plugin-data',
+        }, 'a' * 32);
+        await staged.inbox.promote(
+          staged.jobId,
+          staged.digest,
+          staged.stamp,
+          target: const GamePromotionTarget('Sample Game'),
+        );
+
+        final promotedDir = '${library.path}/managed/Sample Game';
+        final nestedDir = '$promotedDir/plugin';
+        final topMode = (await FileStat.stat(promotedDir)).mode & 0xFFF;
+        final nestedMode = (await FileStat.stat(nestedDir)).mode & 0xFFF;
+        final exeMode = (await FileStat.stat('$promotedDir/game.exe')).mode & 0xFFF;
+        final binMode = (await FileStat.stat('$nestedDir/data.bin')).mode & 0xFFF;
+
+        expect(topMode & 0x1FF, 0x1F8 /* 0770 */);
+        expect(topMode & 0x400, parentMode & 0x400);
+        expect(nestedMode & 0x1FF, 0x1F8 /* 0770 */);
+        expect(nestedMode & 0x400, parentMode & 0x400);
+        expect(exeMode, 0x1B0 /* 0660 */);
+        expect(binMode, 0x1B0 /* 0660 */);
+      },
+      onPlatform: const {
+        'windows': Skip('POSIX mode bits require Linux/macOS'),
+      },
+    );
+
+    test(
+      'ensureSafeDirectory creates missing managed/ with inherited 2770 mode',
+      () async {
+        final root = Directory(
+          await testFolder('vnvault-perm-missing-').resolveSymbolicLinks(),
+        );
+        final library = await Directory('${root.path}/library').create();
+        await chmodMode('2770', library.path);
+        final libMode = (await FileStat.stat(library.path)).mode & 0xFFF;
+
+        final staged = await stageZip(root, {
+          'game.exe': 'exe-data',
+        }, 'b' * 32);
+        await staged.inbox.promote(
+          staged.jobId,
+          staged.digest,
+          staged.stamp,
+          target: const GamePromotionTarget('First Game'),
+        );
+
+        final managedMode =
+            (await FileStat.stat('${library.path}/managed')).mode & 0xFFF;
+        final promotedMode =
+            (await FileStat.stat('${library.path}/managed/First Game')).mode &
+            0xFFF;
+        expect(managedMode & 0x1FF, 0x1F8 /* 0770 */);
+        expect(managedMode & 0x400, libMode & 0x400);
+        expect(promotedMode & 0x1FF, 0x1F8 /* 0770 */);
+        expect(promotedMode & 0x400, libMode & 0x400);
+      },
+      onPlatform: const {
+        'windows': Skip('POSIX mode bits require Linux/macOS'),
+      },
+    );
+
+    test(
+      'private 0700 parent does not widen promoted directory permissions',
+      () async {
+        final root = Directory(
+          await testFolder('vnvault-perm-private-').resolveSymbolicLinks(),
+        );
+        final library = await Directory('${root.path}/library').create();
+        final managed = await Directory('${library.path}/managed').create();
+        await chmodMode('0700', library.path);
+        await chmodMode('0700', managed.path);
+
+        final staged = await stageZip(root, {
+          'game.exe': 'exe-data',
+        }, 'c' * 32);
+        await staged.inbox.promote(
+          staged.jobId,
+          staged.digest,
+          staged.stamp,
+          target: const GamePromotionTarget('Private Game'),
+        );
+
+        final promotedMode =
+            (await FileStat.stat('${library.path}/managed/Private Game')).mode &
+            0xFFF;
+        final exeMode =
+            (await FileStat.stat('${library.path}/managed/Private Game/game.exe'))
+                .mode &
+            0xFFF;
+        expect(promotedMode, 0x1C0 /* 0700 */);
+        expect(exeMode, 0x180 /* 0600 */);
+      },
+      onPlatform: const {
+        'windows': Skip('POSIX mode bits require Linux/macOS'),
+      },
+    );
+
+    test(
+      'promoted patch directory inherits 2770 mode from Patches parent',
+      () async {
+        final root = Directory(
+          await testFolder('vnvault-perm-patch-').resolveSymbolicLinks(),
+        );
+        final library = await Directory('${root.path}/library').create();
+        final patches = await Directory('${library.path}/Patches/Series/One')
+            .create(recursive: true);
+        await chmodMode('2770', library.path);
+        await chmodMode('2770', '${library.path}/Patches');
+        await chmodMode('2770', '${library.path}/Patches/Series');
+        await chmodMode('2770', patches.path);
+        final parentMode = (await FileStat.stat(patches.path)).mode & 0xFFF;
+
+        final staged = await stageZip(root, {
+          'overlay/data.bin': 'patch-bytes',
+        }, 'd' * 32);
+        await staged.inbox.promote(
+          staged.jobId,
+          staged.digest,
+          staged.stamp,
+          target: const PatchPromotionTarget(
+            entryFolder: 'Series/One',
+            targetName: 'english',
+          ),
+        );
+
+        final patchDir = '${patches.path}/english';
+        final patchMode = (await FileStat.stat(patchDir)).mode & 0xFFF;
+        final dataMode = (await FileStat.stat('$patchDir/data.bin')).mode & 0xFFF;
+        expect(patchMode & 0x1FF, 0x1F8 /* 0770 */);
+        expect(patchMode & 0x400, parentMode & 0x400);
+        expect(dataMode, 0x1B0 /* 0660 */);
+      },
+      onPlatform: const {
+        'windows': Skip('POSIX mode bits require Linux/macOS'),
+      },
+    );
   });
 }
