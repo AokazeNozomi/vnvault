@@ -16,7 +16,9 @@ if [[ $(uname -s) != 'Darwin' ]]; then
   exit 1
 fi
 
-cd "$(dirname "$0")/../apps/vnvault"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+ver="$(bash "$script_dir/release-version.sh")"
+cd "$script_dir/../apps/vnvault"
 
 if [[ $no_pub == false ]]; then
   flutter pub get --enforce-lockfile --no-example
@@ -72,7 +74,7 @@ mkdir -p "$work/Payload"
 ditto "$app" "$work/Payload/Runner.app"
 find "$work/Payload" -name '.DS_Store' -delete
 
-ipa_name=vnvault-ios-arm64-unsigned.ipa
+ipa_name="vnvault-$ver-ios-arm64-unsigned.ipa"
 (cd "$work" && zip -qry "$ipa_name" Payload)
 
 unzip -tq "$work/$ipa_name"

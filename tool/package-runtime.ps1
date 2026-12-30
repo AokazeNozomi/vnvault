@@ -5,10 +5,20 @@ param(
     [Parameter(Mandatory)][string]$Release,
     [Parameter(Mandatory)][string]$RuntimeRoot,
     [Parameter(Mandatory)][string]$WebRtcRoot,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [string]$Version = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$ver = if ([string]::IsNullOrWhiteSpace($Version)) {
+    & (Join-Path $PSScriptRoot 'release-version.ps1')
+} else {
+    $Version.Trim()
+}
+$semverPattern = '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+if ($ver -cnotmatch $semverPattern) {
+    throw "Invalid release version: $ver"
+}
 $manifest = Join-Path $PSScriptRoot 'package-runtime.json'
 $spec = Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json
 $bundle = (Resolve-Path -LiteralPath $Release).Path
@@ -16,7 +26,8 @@ $runtime = (Resolve-Path -LiteralPath $RuntimeRoot).Path
 $rtc = (Resolve-Path -LiteralPath $WebRtcRoot).Path
 $outPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $target = [System.IO.Directory]::CreateDirectory($outPath).FullName
-$archive = Join-Path $target 'vnvault-windows-x64.zip'
+$archiveName = "vnvault-$ver-windows-x64.zip"
+$archive = Join-Path $target $archiveName
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ('vnvault-package-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
 
@@ -80,7 +91,7 @@ try {
 
     Copy-Item -LiteralPath $candidate -Destination $archive -Force
     $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$digest  vnvault-windows-x64.zip" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
+    "$digest  $archiveName" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
     Write-Output "$archive  $digest"
 } finally {
     $resolved = (Resolve-Path -LiteralPath $work).Path

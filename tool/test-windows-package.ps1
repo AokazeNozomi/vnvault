@@ -1,11 +1,18 @@
 # Test the extracted ZIP even when CI has no interactive user. Hidden windows
 # have no Process.MainWindowHandle, so identify the Flutter window by PID.
 [CmdletBinding()]
-param([string]$Archive = "$PSScriptRoot/../apps/vnvault/build/packages/vnvault-windows-x64.zip")
+param([string]$Archive = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($Archive)) {
+    $ver = & (Join-Path $PSScriptRoot 'release-version.ps1')
+    $Archive = Join-Path $PSScriptRoot "../apps/vnvault/build/packages/vnvault-$ver-windows-x64.zip"
+}
 $zip = (Resolve-Path -LiteralPath $Archive).Path
-if ((Get-FileHash -LiteralPath $zip).Hash -ne (Get-Content -LiteralPath "$zip.sha256").Split(' ')[0]) {
+$actualHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+$leaf = Split-Path $zip -Leaf
+$shaLine = (Get-Content -LiteralPath "$zip.sha256" -Raw -Encoding ascii).TrimEnd("`r", "`n")
+if ($shaLine -cne "$actualHash  $leaf") {
     throw 'Package checksum mismatch'
 }
 Add-Type -TypeDefinition @'

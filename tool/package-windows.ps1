@@ -38,8 +38,9 @@ try {
     & $Flutter build windows --release --no-pub @buildFlags
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 
+    $ver = & (Join-Path $PSScriptRoot 'release-version.ps1')
     & (Join-Path $PSScriptRoot 'package-runtime.ps1') -Release 'build/windows/x64/runner/Release' `
-        -RuntimeRoot $runtime -WebRtcRoot $env:FLUTTER_WEBRTC_LIBWEBRTC_DIR -Output 'build/packages'
+        -RuntimeRoot $runtime -WebRtcRoot $env:FLUTTER_WEBRTC_LIBWEBRTC_DIR -Output 'build/packages' -Version $ver
 } finally {
     Pop-Location
 }

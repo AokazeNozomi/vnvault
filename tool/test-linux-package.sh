@@ -6,11 +6,14 @@ case "$*" in
   --stream-probe) app=stream_probe; title=stream_probe ;;
   *) echo "Usage: $0 [--stream-probe]" >&2; exit 2 ;;
 esac
-cd "$(dirname "$0")/../apps/$app/build/packages"
-sha256sum -c "$app-linux-x64.tar.gz.sha256"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+ver="$(bash "$script_dir/release-version.sh")"
+archive="$app-$ver-linux-x64.tar.gz"
+cd "$script_dir/../apps/$app/build/packages"
+sha256sum -c "$archive.sha256"
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
-tar xzf "$app-linux-x64.tar.gz" -C "$root"
+tar xzf "$archive" -C "$root"
 cd "$root"
 if [[ $app == vnvault ]]; then
   test -x ./vnvault-supervisor

@@ -47,6 +47,12 @@ jobs:
       - name: Verify and extract the libwebrtc SDK
         shell: pwsh
         run: ./tool/package-webrtc.ps1
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $ver = & ./tool/release-version.ps1
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Analyze launcher
         working-directory: apps/vnvault
         run: flutter analyze --no-pub --fatal-infos
@@ -79,7 +85,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vnvault-${{ runner.os }}-x64
-          path: apps/vnvault/build/packages/*
+          path: apps/vnvault/build/packages/vnvault-${{ steps.version.outputs.version }}-${{ runner.os == 'Windows' && 'windows-x64.zip' || 'linux-x64.tar.gz' }}*
           if-no-files-found: error
           compression-level: 0
       - name: Build and check Linux streaming probe
@@ -91,6 +97,6 @@ jobs:
         if: runner.os == 'Linux'
         with:
           name: vnvault-stream-probe-Linux-x64
-          path: apps/stream_probe/build/packages/stream_probe-linux-x64.tar.gz*
+          path: apps/stream_probe/build/packages/stream_probe-${{ steps.version.outputs.version }}-linux-x64.tar.gz*
           if-no-files-found: error
           compression-level: 0

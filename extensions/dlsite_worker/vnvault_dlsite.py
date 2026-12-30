@@ -41,6 +41,29 @@ PLAY_HOST = "play.dlsite.com"
 DELIVERY_HOST = "download.dlsite.com"
 ALLOWED_HOSTS = frozenset({HOST, LOGIN_HOST, PLAY_HOST, DELIVERY_HOST})
 _COVER_HOSTS = frozenset({"img.dlsite.jp", "img.dlsite.com", "media.dlsite.com"})
+# DLsite official Games WorkType codes (excluding Voice/ASMR, Music, Manga,
+# CG, Books/Novels, Video, Materials, Tools, and Misc non-game works).
+_GAME_WORK_TYPES = frozenset({
+    "ACN",
+    "ADV",
+    "DNV",
+    "ETC",
+    "PZL",
+    "QIZ",
+    "RPG",
+    "SLN",
+    "STG",
+    "TBL",
+    "TYP",
+})
+
+
+def _is_game_work(work: Any) -> bool:
+    raw = getattr(work, "work_type", None)
+    code = getattr(raw, "value", raw)
+    if not isinstance(code, str):
+        return False
+    return code.strip().upper() in _GAME_WORK_TYPES
 
 
 def _normalize_cover_url(raw: Any) -> str | None:
@@ -516,6 +539,8 @@ async def _fetch_owned(play_cookies: list[Message]) -> tuple[list[Message], list
         items: list[Message] = []
         seen: set[str] = set()
         async for work, _ in client.purchases():
+            if not _is_game_work(work):
+                continue
             work_id = str(work.product_id or "").strip().upper()
             if not CODE.fullmatch(work_id) or work_id in seen:
                 continue

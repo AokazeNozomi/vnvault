@@ -14,6 +14,7 @@ on:
       - 'packages/**'
       - 'pubspec*'
       - 'tool/package-ios.sh'
+      - 'tool/release-version.sh'
       - '.github/workflows/ios.yml'
 
 permissions:
@@ -47,11 +48,14 @@ jobs:
         if: ${{ format('{0}', inputs.build-simulator) != 'false' }}
         working-directory: apps/vnvault
         run: flutter build ios --simulator --debug --no-codesign --no-pub --dart-define=VNV_REVISION="$GITHUB_SHA"
+      - name: Resolve release version
+        id: version
+        run: echo "version=$(bash tool/release-version.sh)" >> "$GITHUB_OUTPUT"
       - name: Package unsigned iOS IPA
         run: bash tool/package-ios.sh --no-pub
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vnvault-iOS-arm64-unsigned
-          path: apps/vnvault/build/packages/vnvault-ios-arm64-unsigned.ipa*
+          path: apps/vnvault/build/packages/vnvault-${{ steps.version.outputs.version }}-ios-arm64-unsigned.ipa*
           if-no-files-found: error
           compression-level: 0

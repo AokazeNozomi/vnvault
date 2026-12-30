@@ -73,15 +73,19 @@ jobs:
       - run: bash tool/test-prefix.sh
       - run: dart tool/check_server.dart
       - name: Compile host
+        id: host
         run: |
+          ver="$(bash tool/release-version.sh)"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          archive="vnvault-host-${ver}-linux-x64.tar.gz"
           dart compile exe apps/vnvault_host/bin/agent.dart -o "$RUNNER_TEMP/vnvault-agent"
           cd "$RUNNER_TEMP"
-          tar czf vnvault-host-linux-x64.tar.gz vnvault-agent
-          sha256sum vnvault-host-linux-x64.tar.gz > vnvault-host-linux-x64.tar.gz.sha256
+          tar czf "$archive" vnvault-agent
+          sha256sum "$archive" > "$archive.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vnvault-host-linux-x64
-          path: ${{ runner.temp }}/vnvault-host-linux-x64.tar.gz*
+          path: ${{ runner.temp }}/vnvault-host-${{ steps.host.outputs.version }}-linux-x64.tar.gz*
           if-no-files-found: error
           compression-level: 0
       - name: Compile web app

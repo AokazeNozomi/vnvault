@@ -21,7 +21,7 @@ class StoreCatalogCache {
   StoreCatalogCache({required this.secrets, required this.standardOnly});
 
   static const _maxCachedSlices = 32;
-  static const _catalogSchemaVersion = 2;
+  static const _catalogSchemaVersion = 3;
 
   final ExtensionSecretStore secrets;
   final bool standardOnly;
@@ -70,7 +70,7 @@ class StoreCatalogCache {
       secrets.purchasesFile(id, accountId: accountId).exists();
 
   /// Loads and caches the decrypted product map for a store account without
-  /// checking or clearing `schemaVersion`, so legacy v1 caches stay readable.
+  /// checking or clearing `schemaVersion`, so legacy caches stay readable.
   /// Returns `null` when unavailable, disabled, unconfigured, or corrupted.
   Future<Map<String, Json>?> _loadCachedSlice(
     Json data, {

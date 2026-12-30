@@ -1817,6 +1817,46 @@ void main() {
       );
       expect(await cacheFile.exists(), isFalse);
 
+      // 2d. schemaVersion: 2 snapshot -> readCachedProducts/findCachedProduct
+      // keep reading it, download stays fail-closed, and browse clears it so
+      // StoresController auto-resyncs games-only on upgrade to v3.
+      await secrets.writeSealed(
+        cacheFile,
+        jsonEncode({
+          'schemaVersion': 2,
+          'items': [
+            {'id': 'RJ100001', 'title': 'Old Item', 'isAdult': false},
+          ],
+          'syncedAt': '2026-12-29T00:00:00Z',
+        }),
+        aad: legacyContext,
+      );
+      expect(
+        await cache.findCachedProduct(data, 'RJ100001'),
+        containsPair('title', 'Old Item'),
+      );
+      await expectLater(
+        cache.loadOrRefresh(
+          data,
+          false,
+          1,
+          requireProduct: 'RJ100001',
+          run: (_, _) async => {},
+        ),
+        throwsStateError,
+      );
+      expect(await cacheFile.exists(), isTrue);
+      expect(
+        await cache.loadOrRefresh(
+          data,
+          false,
+          1,
+          run: (_, _) async => fail('Should not run sync'),
+        ),
+        {'items': <Json>[], 'more': false, 'syncedAt': '', 'snapshot': ''},
+      );
+      expect(await cacheFile.exists(), isFalse);
+
       // 3. Extensions.install clears default and secondary .purchases on approval change.
       final bundledDir = testFolder('vnv-bundled-upgrade-');
       final sourcesDir = Directory(p.join(bundledDir.path, 'sources'));

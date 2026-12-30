@@ -5,7 +5,10 @@ case "$*" in
   --stream-probe) app=stream_probe ;;
   *) echo "Usage: $0 [--stream-probe]" >&2; exit 2 ;;
 esac
-cd "$(dirname "$0")/../apps/$app"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+ver="$(bash "$script_dir/release-version.sh")"
+archive="$app-$ver-linux-x64.tar.gz"
+cd "$script_dir/../apps/$app"
 if [[ $(uname -sm) != 'Linux x86_64' ]]; then
   echo 'Packaging requires Linux x86_64.' >&2
   exit 1
@@ -53,6 +56,6 @@ if grep -q 'not found' <<<"$deps"; then
   exit 1
 fi
 mkdir -p build/packages
-tar -C "$bundle" -czf "build/packages/$app-linux-x64.tar.gz" .
+tar -C "$bundle" -czf "build/packages/$archive" .
 cd build/packages
-sha256sum "$app-linux-x64.tar.gz" | tee "$app-linux-x64.tar.gz.sha256"
+sha256sum "$archive" | tee "$archive.sha256"

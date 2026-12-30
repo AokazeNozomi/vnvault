@@ -293,7 +293,12 @@ class TestVnvaultDlsite(unittest.TestCase):
                     self.assertFalse(dest.exists())
 
     def test_fetch_owned_handles_whitespace_only_work_name(self) -> None:
-        work = SimpleNamespace(product_id="RJ123456", work_name="   ", age_category=1)
+        work = SimpleNamespace(
+            product_id="RJ123456",
+            work_name="   ",
+            age_category=1,
+            work_type="ADV",
+        )
 
         class _FakeClient:
             session = SimpleNamespace(cookies=SimpleNamespace(jar=CookieJar()))
@@ -375,12 +380,14 @@ class TestVnvaultDlsite(unittest.TestCase):
             product_id="RJ123456",
             work_name="Sample Work",
             age_category=1,
+            work_type="ADV",
             work_image="//img.dlsite.jp/modpub/images2/work/doujin/RJ124000/RJ123456_img_main.jpg",
         )
         fallback_work = SimpleNamespace(
             product_id="RJ654321",
             work_name="Fallback Work",
             age_category=1,
+            work_type=SimpleNamespace(value="DNV"),
             work_image=None,
             sample_images=[
                 "https://img.dlsite.jp/modpub/images2/work/doujin/RJ100000/RJ099999_img_mini.jpg",
@@ -426,6 +433,161 @@ class TestVnvaultDlsite(unittest.TestCase):
                 },
             ],
         )
+
+    def test_fetch_owned_filters_to_game_work_types_only(self) -> None:
+        from dlsite_async.work import WorkType
+
+        game_codes = (
+            "ACN",
+            "ADV",
+            "DNV",
+            "ETC",
+            "PZL",
+            "QIZ",
+            "RPG",
+            "SLN",
+            "STG",
+            "TBL",
+            "TYP",
+        )
+        non_game_codes = (
+            "SOU",
+            "MUS",
+            "MNG",
+            "SCM",
+            "ICG",
+            "WBT",
+            "VCM",
+            "NRE",
+            "PBC",
+            "MOV",
+            "IMT",
+            "AMT",
+            "TOL",
+            "ET3",
+        )
+        # Verify the test covers every WorkType enum member defined by dlsite_async.
+        self.assertEqual(
+            {member.value for member in WorkType},
+            set(game_codes) | set(non_game_codes),
+        )
+
+        works = []
+        expected_ids = []
+        idx = 100001
+        for code in game_codes:
+            wid = f"RJ{idx}"
+            idx += 1
+            wt = WorkType(code) if idx % 2 == 0 else f" {code.lower()} "
+            works.append(
+                SimpleNamespace(
+                    product_id=wid,
+                    work_name=f"Game {code}",
+                    age_category=1,
+                    work_type=wt,
+                )
+            )
+            expected_ids.append(wid)
+        for code in non_game_codes:
+            wid = f"RJ{idx}"
+            idx += 1
+            works.append(
+                SimpleNamespace(
+                    product_id=wid,
+                    work_name=f"NonGame {code}",
+                    age_category=1,
+                    work_type=WorkType(code),
+                )
+            )
+        works.append(
+            SimpleNamespace(
+                product_id=f"RJ{idx}",
+                work_name="None Type",
+                age_category=1,
+                work_type=None,
+            )
+        )
+        idx += 1
+        works.append(
+            SimpleNamespace(
+                product_id=f"RJ{idx}",
+                work_name="Missing Type",
+                age_category=1,
+            )
+        )
+        idx += 1
+        works.append(
+            SimpleNamespace(
+                product_id=f"RJ{idx}",
+                work_name="Unknown Type",
+                age_category=1,
+                work_type="XYZ",
+            )
+        )
+
+        class _FakeClient:
+            session = SimpleNamespace(cookies=SimpleNamespace(jar=CookieJar()))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def purchases(self):
+                for item in works:
+                    yield item, None
+
+        async def run():
+            with patch.object(worker, "play_client", AsyncMock(return_value=_FakeClient())), \
+                 patch.object(worker, "restore_session", return_value=CookieJar()), \
+                 patch.object(worker, "verify_access", AsyncMock(return_value=len(works))), \
+                 patch.object(worker, "export_session", return_value=[]):
+                return await worker._fetch_owned([{"domain": "play.dlsite.com"}])
+
+        items, _ = asyncio.run(run())
+        self.assertEqual([item["id"] for item in items], expected_ids)
+
+    def test_download_product_rejects_non_game_work(self) -> None:
+        voice_work = SimpleNamespace(
+            product_id="RJ200001",
+            work_name="Voice Track",
+            age_category=1,
+            work_type="SOU",
+        )
+
+        class _FakeClient:
+            session = SimpleNamespace(cookies=SimpleNamespace(jar=CookieJar()))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def purchases(self):
+                yield voice_work, None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(worker, "play_client", AsyncMock(return_value=_FakeClient())), \
+                 patch.object(worker, "restore_session", return_value=CookieJar()), \
+                 patch.object(worker, "verify_access", AsyncMock(return_value=1)), \
+                 patch.object(worker, "export_session", return_value=[]):
+                with self.assertRaises(worker.WorkerError) as ctx:
+                    asyncio.run(
+                        worker.download_product({
+                            "op": "download",
+                            "productId": "RJ200001",
+                            "standardOnly": False,
+                            "maxBytes": 4096,
+                            "outputDir": tmp,
+                            "cookies": [
+                                {"name": "p", "value": "1", "domain": "play.dlsite.com", "path": "/"},
+                                {"name": "w", "value": "1", "domain": "www.dlsite.com", "path": "/"},
+                            ],
+                        })
+                    )
+            self.assertEqual(ctx.exception.code, "unavailable")
 
     def test_download_product_emits_progress_on_stderr_without_polluting_stdout(self) -> None:
         import io

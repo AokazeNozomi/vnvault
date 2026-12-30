@@ -56,7 +56,7 @@ both saves survive, the recovery warning persists across restart and Retry
 works once the fixture resolves the interrupted restore.
 The ZIP startup check covers the packaged window separately.
 
-Check `apps/vnvault/build/packages/vnvault-windows-x64.zip` and its
+Check `apps/vnvault/build/packages/vnvault-<version>-windows-x64.zip` and its
 `.sha256` file. Extract the entire archive, install the x64 Visual C++
 runtime if needed, and launch `bin/vnvault.exe`. Preserve `lib` and `libexec`
 next to `bin`. The target needs no separate GStreamer installation.
@@ -84,7 +84,7 @@ good, bad and libav plugins. Run the script from the repository root.
 bash tool/package-linux.sh
 bash tool/test-linux-package.sh
 cd apps/vnvault/build/packages
-sha256sum -c vnvault-linux-x64.tar.gz.sha256
+sha256sum -c vnvault-<version>-linux-x64.tar.gz.sha256
 ```
 
 The startup check uses Xvfb, Xauth, D-Bus, xwininfo and software OpenGL.
@@ -122,7 +122,7 @@ render node. It uses a temporary home, prefix and virtual desktop under
 `/tmp`. Close other resource-intensive workloads first.
 
 ```sh
-bash tool/test-steamdeck.sh /path/to/vnvault-linux-x64.tar.gz
+bash tool/test-steamdeck.sh /path/to/vnvault-<version>-linux-x64.tar.gz
 ```
 
 The test checks a linked runtime rejection and an interrupted setup, then
@@ -134,7 +134,7 @@ the path to a trusted GE-Proton build and an existing UMU Steam Runtime 3
 directory. The test copies the runtime into its temporary home.
 
 ```sh
-bash tool/test-steamdeck.sh /path/to/vnvault-linux-x64.tar.gz \
+bash tool/test-steamdeck.sh /path/to/vnvault-<version>-linux-x64.tar.gz \
   /path/to/GE-Proton "$HOME/.local/share/umu/steamrt3"
 ```
 
@@ -161,9 +161,9 @@ from Desktop Mode with a fresh destination.
 ```sh
 launcher="$HOME/Applications/VNVault"
 "$launcher/vnvault-deck" --check
-sha256sum -c stream_probe-linux-x64.tar.gz.sha256
+sha256sum -c stream_probe-<version>-linux-x64.tar.gz.sha256
 mkdir -m 700 probe
-tar -xzf stream_probe-linux-x64.tar.gz -C probe
+tar -xzf stream_probe-<version>-linux-x64.tar.gz -C probe
 GST_PLUGIN_PATH_1_0="$launcher/.deck-runtime/plugins" ./probe/stream_probe
 ```
 
@@ -182,11 +182,11 @@ one fresh user-owned directory on the Deck. Use the same prerequisites as
 `test-steamdeck.sh` plus Python 3 and libX11. Prepare this directory once.
 
 ```sh
-sha256sum -c vnvault-linux-x64.tar.gz.sha256
-sha256sum -c stream_probe-linux-x64.tar.gz.sha256
+sha256sum -c vnvault-<version>-linux-x64.tar.gz.sha256
+sha256sum -c stream_probe-<version>-linux-x64.tar.gz.sha256
 mkdir -m 700 launcher probe
-tar -xzf vnvault-linux-x64.tar.gz -C launcher
-tar -xzf stream_probe-linux-x64.tar.gz -C probe
+tar -xzf vnvault-<version>-linux-x64.tar.gz -C launcher
+tar -xzf stream_probe-<version>-linux-x64.tar.gz -C probe
 ./launcher/vnvault-deck --setup
 ```
 
